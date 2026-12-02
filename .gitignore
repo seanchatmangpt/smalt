@@ -204,3 +204,8 @@ bench/tmp/
 # Lane hygiene
 _build-lane*/
 .venv/
+
+# Bench scratch & compiled native ports
+/_bench-*/
+/priv/smalt_shm_port
+*.go.append
