@@ -2,6 +2,12 @@ import Config
 
 config :smalt, skr_allow_legacy_header: true
 
+# V2611-460/461: lib/ has no literal credential fallback; test supplies its own.
+config :smalt,
+  hw_seed: "smalt-dev-seed",
+  web_pubsub_access_key: "smalt-wps-dev-access-key",
+  raid_root: :ephemeral
+
 # GL28-2: local runs opt in to the GraphLaw admission gate. With the base
 # engine_digest: nil + fail_closed: true unchanged, the enabled gate's
 # fail-closed refusal is the default path exercised under `mix test`.
@@ -10,6 +16,11 @@ config :smalt, :graphlaw_ex_gate, enabled: true
 # Existing test suite exercises routers without tokens: opt out of bearer
 # enforcement here; enforce-mode behaviour is covered by test/auth_enforce_test.exs.
 config :smalt, :auth_mode, :anonymous
+
+# V2611-4258/4259: local default AWS creds are opt-in. Legacy router tests sign
+# with fixed historical dates, so the skew window is lifted suite-wide; the
+# W304 test passes `max_skew:`/`now:` explicitly to exercise the real window.
+config :smalt, allow_default_aws_creds: true, sigv4_max_skew: :infinity
 
 # ---------------------------------------------------------------------------
 # Config-level ephemeral ports (test isolation, docs/TEST_ISOLATION.md §2)
@@ -71,13 +82,15 @@ config :smalt,
   # AZ-1: Kafka wire face — ephemeral under test; journal dir per-run tmp
   # (overridable via SMALT_TEST_KAFKA_PORT / SMALT_KAFKA_LOG_DIR).
   kafka_port: test_port.("KAFKA", 9092),
-  kafka_log_dir: System.get_env("SMALT_KAFKA_LOG_DIR") ||
-                   Path.join(System.tmp_dir!(), "smalt-kafka-journal-test-#{:rand.uniform(1_000_000_000)}"),
+  kafka_log_dir:
+    System.get_env("SMALT_KAFKA_LOG_DIR") ||
+      Path.join(System.tmp_dir!(), "smalt-kafka-journal-test-#{:rand.uniform(1_000_000_000)}"),
   # v26.11.6 L6 (disclosed, config not lane-owned): AoQ log journal dir —
   # same per-run tmp contract as kafka_log_dir (overridable via
   # SMALT_AOQ_LOG_DIR).
-  aoq_log_dir: System.get_env("SMALT_AOQ_LOG_DIR") ||
-                 Path.join(System.tmp_dir!(), "smalt-aoq-journal-test-#{:rand.uniform(1_000_000_000)}"),
+  aoq_log_dir:
+    System.get_env("SMALT_AOQ_LOG_DIR") ||
+      Path.join(System.tmp_dir!(), "smalt-aoq-journal-test-#{:rand.uniform(1_000_000_000)}"),
   # T02/T05 follow-up unblock (lane L02, disclosed): the SAML IdP face
   # (:saml_idp_port, fixed 9445 fallback in saml_idp.ex) and the OIDC IdP face
   # (:oidc_port, fixed 9446 fallback in oidc_idp.ex) bind FIXED ports in test —

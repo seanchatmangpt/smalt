@@ -218,7 +218,7 @@ defmodule Smalt.Store do
   end
 
   defp apply_put(table, key, payload) do
-    value = :erlang.binary_to_term(payload)
+    value = Smalt.SafeTerm.decode(payload)
     :ets.insert(table, {key, value})
     :ok
   rescue

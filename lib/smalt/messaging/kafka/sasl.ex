@@ -15,7 +15,9 @@ defmodule Smalt.Messaging.Kafka.Sasl do
     routable until authentication succeeds.
 
   Mechanisms: `:plain` (RFC 4616 — non-blank authcid + password, dev-STS
-  posture: any non-blank credential pair is admitted, blank is refused
+  posture: with `sasl_required` false any non-blank pair is admitted; with
+  `sasl_required: true` the pair must match `sasl_credentials` (constant-time,
+  none configured => refused). Blank is refused
   `{:refused, :invalid_client}`); `:anonymous` admitted only when
   configured AND `Smalt.Config.auth_mode()` is not `:enforce`.
 
@@ -73,10 +75,10 @@ defmodule Smalt.Messaging.Kafka.Sasl do
   """
   @spec authenticate(atom(), term()) :: {:ok, term()} | {:refused, atom()} | {:error, :malformed_plain}
   def authenticate(:plain, {:ok, _authzid, authcid, password}) do
-    if blank?(authcid) or blank?(password) do
-      {:refused, :invalid_client}
-    else
-      {:ok, authcid}
+    cond do
+      blank?(authcid) or blank?(password) -> {:refused, :invalid_client}
+      not required?() -> {:ok, authcid}
+      true -> verify_plain(authcid, password)
     end
   end
 
@@ -91,6 +93,39 @@ defmodule Smalt.Messaging.Kafka.Sasl do
   end
 
   def authenticate(_mechanism, _creds), do: {:refused, :unsupported_mechanism}
+
+  @doc """
+  Configured PLAIN credential store: `config :smalt, kafka: [sasl_credentials:
+  %{"user" => "password"}]` (map or keyword/list of `{user, password}`).
+  Empty when unconfigured.
+  """
+  @spec credentials() :: [{binary(), binary()}]
+  def credentials do
+    case Application.get_env(:smalt, :kafka, [])[:sasl_credentials] do
+      m when is_map(m) -> Enum.map(m, fn {u, p} -> {to_string(u), to_string(p)} end)
+      l when is_list(l) -> Enum.map(l, fn {u, p} -> {to_string(u), to_string(p)} end)
+      _ -> []
+    end
+  end
+
+  # With sasl_required: true the pair must match the configured store
+  # (V2611-2435). No store configured => refuse (fail closed). Every entry is
+  # compared (no early exit) with a constant-time compare.
+  defp verify_plain(authcid, password) do
+    matched =
+      Enum.reduce(credentials(), false, fn {u, p}, acc ->
+        user_ok = secure_eq?(u, authcid)
+        pass_ok = secure_eq?(p, password)
+        (user_ok and pass_ok) or acc
+      end)
+
+    if matched, do: {:ok, authcid}, else: {:refused, :invalid_client}
+  end
+
+  defp secure_eq?(a, b) do
+    # hash first so unequal lengths do not leak through compare timing
+    :crypto.hash_equals(:crypto.hash(:sha256, a), :crypto.hash(:sha256, b))
+  end
 
   defp blank?(b) when is_binary(b), do: b == ""
   defp blank?(nil), do: true

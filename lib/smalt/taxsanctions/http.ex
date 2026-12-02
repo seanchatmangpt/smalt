@@ -133,9 +133,15 @@ defmodule Smalt.TaxSanctions.Http do
   defp str(conn, key) do
     case conn.body_params[key] do
       v when is_binary(v) -> {:ok, v}
-      _ -> {:error, {:invalid, [String.to_atom(key)]}}
+      _ -> {:error, {:invalid, [key_atom(key)]}}
     end
   end
+
+  @doc false
+  # Literal clause map: no atom minting from input; unknown keys collapse to one fixed atom.
+  def key_atom("name"), do: :name
+  def key_atom("tin"), do: :tin
+  def key_atom(_), do: :unknown_field
 
   # whitelisted atomization (no atom minting from input)
   defp pick(%{} = m, keys) do

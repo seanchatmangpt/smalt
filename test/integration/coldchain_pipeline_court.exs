@@ -13,7 +13,14 @@
 Code.compile_file("test/integration/fixtures/coldchain/generate_fixtures.exs")
 
 defmodule ColdchainCourt do
-  @duckdb "/opt/homebrew/bin/duckdb"
+  @duckdb (case System.find_executable("duckdb") do
+             nil ->
+               IO.puts(:stderr, "LOUD_SKIP[3]: duckdb CLI not on PATH (brew install duckdb)")
+               System.halt(3)
+
+             path ->
+               path
+           end)
   @out_dir Path.expand("tmp/coldchain")
   @ast_path Path.expand("test/integration/fixtures/coldchain/cold_chain_ast.ttl")
   @tamper_dir Path.expand("tmp/coldchain-tampered")

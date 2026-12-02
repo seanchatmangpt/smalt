@@ -26,15 +26,17 @@ defmodule Smalt.ErpVectorsTest do
     assert Enum.sum(for %{"debit" => d} <- items, do: d) == Enum.sum(for %{"credit" => c} <- items, do: c)
   end
 
-  test "drives lib/smalt/erp when present" do
-    if File.dir?(Path.expand("../../lib/smalt/erp", __DIR__)) do
-      mods =
-        for {m, _} <- :code.all_loaded(), String.starts_with?(Atom.to_string(m), "Elixir.Smalt.Erp"), do: m
+  unless File.dir?(Path.expand("../../lib/smalt/erp", __DIR__)) do
+    @tag skip:
+           "LOUD_SKIP[3]: lib/smalt/erp directory is absent; land the Smalt.Erp modules under " <>
+             "lib/smalt/erp to enable this module court (fixture-shape tests above still run)"
+  end
 
-      assert mods != [], "lib/smalt/erp exists but no Smalt.Erp modules loaded"
-      IO.puts("[INFO] Smalt.Erp modules: #{inspect(mods)} (wire-level driving pending API)")
-    else
-      IO.puts("[SKIP] lib/smalt/erp absent; vectors validated against published shapes only")
-    end
+  test "drives lib/smalt/erp when present" do
+    mods =
+      for {m, _} <- :code.all_loaded(), String.starts_with?(Atom.to_string(m), "Elixir.Smalt.Erp"), do: m
+
+    assert mods != [], "lib/smalt/erp exists but no Smalt.Erp modules loaded"
+    IO.puts("[INFO] Smalt.Erp modules: #{inspect(mods)} (wire-level driving pending API)")
   end
 end

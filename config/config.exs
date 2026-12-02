@@ -101,6 +101,10 @@ config :smalt, :throttle_clock, nil
 # is the Kafka wire face's default in the same plane.
 config :smalt, :aoq, enabled: false, port: 9093, pqc: false
 
+# GAP-02 TCP-443 AoQ1 listener (Smalt.Aoq.TcpListener, wired last in Smalt.Application): DEFAULT OFF —
+# enabling also requires the opts key `config :smalt, :aoq_tcp_listener` (port:, cert_der:, key_der:), supplied by whoever enables the flag (transport/burn-in court or runtime.exs), never here; flag true with missing opts starts no child.
+config :smalt, enable_tcp443_aoq1: false
+
 # PQC posture (v26.11.6 lane 13): `pqc: false` is the DEFAULT — flipping to
 # true requires a PQC-capable NIF; `Smalt.Aoq.NifHolder` refuses typed
 # (`{:pqc_nif_incapable, impl}`) rather than quietly falling back to

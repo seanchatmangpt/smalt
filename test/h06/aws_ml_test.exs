@@ -21,8 +21,10 @@ defmodule Smalt.H06.AwsMlTest do
     auth =
       SigV4.sign(%{method: method, path: path, query: "", headers: base, body: body, access_key_id: @akid, secret: secret, region: "us-east-1", service: svc, amz_date: @date})
 
-    conn = conn(method, path, body)
-    conn = Enum.reduce([{"authorization", auth} | base], conn, fn {k, v}, c -> put_req_header(c, k, v) end)
+    # plug 1.20 refuses host via put_req_header: set conn.host and append the signed
+    # header list verbatim to req_headers (host stays in the signed header set).
+    conn = %{conn(method, path, body) | host: "#{svc}.us-east-1.amazonaws.com"}
+    conn = Enum.reduce([{"authorization", auth} | base], conn, fn {k, v}, c -> %{c | req_headers: c.req_headers ++ [{k, v}]} end)
     Router.call(conn, creds: %{@akid => @secret})
   end
 

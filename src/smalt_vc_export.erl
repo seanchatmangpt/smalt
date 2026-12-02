@@ -3,7 +3,7 @@
 %% binary -> same digest), sha256 digest + HMAC-SHA256 proof, the exact
 %% W3C VC 2.0 shape (@context credentials/v2 + provenance, types, issuer
 %% urn:smalt:sovereign:substrate, credentialSubject {id, receiptDigest,
-%% wordSize, byteSize}, DataIntegrityProof / blake3-sha256-rdfc-2026 /
+%% wordSize, byteSize}, DataIntegrityProof / hmac-sha256-rdfc-2026 /
 %% assertionMethod). The receipt term is the 40-word invariant:
 %% erts_debug:size(Receipt) =:= 40 heap words = 320 bytes.
 %% verify_vc/3 recomputes the HMAC over the canonical form (VC minus
@@ -38,7 +38,7 @@ mint_vc_jsonld(Id, Receipt, Key) when is_binary(Id), is_binary(Key) ->
     ProofValue = hmac_proof(VC0, Key),
     VC0#{<<"proof">> =>
              #{<<"type">> => <<"DataIntegrityProof">>,
-               <<"cryptosuite">> => <<"blake3-sha256-rdfc-2026">>,
+               <<"cryptosuite">> => <<"hmac-sha256-rdfc-2026">>,
                <<"proofPurpose">> => <<"assertionMethod">>,
                <<"verificationMethod">> =>
                    <<?ISSUER/binary, "#smalt-vc-key-1">>,

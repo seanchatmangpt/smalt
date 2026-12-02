@@ -128,14 +128,16 @@ defmodule Smalt.Integration.SwarmCourtTest do
       raise "swarm court poll deadline exceeded waiting for " <> desc
     end
 
-    case fun.() do
-      true ->
-        :ok
+    SmaltTest.AssertEventually.assert_eventually(
+      fn -> fun.() == true end,
+      timeout: max(deadline - now, 1),
+      interval: 5
+    )
 
-      _ ->
-        Process.sleep(5)
-        poll_until(fun, deadline, desc)
-    end
+    :ok
+  rescue
+    ExUnit.AssertionError ->
+      reraise "swarm court poll deadline exceeded waiting for " <> desc, __STACKTRACE__
   end
 
   # BK-POL: `:peer.start/1` returned `{:error, :not_alive}` under batch load
@@ -623,21 +625,25 @@ defmodule Smalt.Integration.SwarmCourtTest do
   # kexec that tolerates failure (pod down / terminating) → nil.
   # SLEEP-CLASS: POLL-STEP — bounded poll; returns elapsed ms since t0.
   defp poll_ms(t0_mono, deadline_mono, probe) do
-    case probe.() do
-      {:ok, result} ->
-        result
+    _ = t0_mono
+    timeout = max(deadline_mono - :erlang.monotonic_time(:millisecond), 1)
 
-      _ ->
-        if :erlang.monotonic_time(:millisecond) >= deadline_mono do
-          raise "kind crash leg: poll deadline exceeded"
-        end
+    {:ok, result} =
+      SmaltTest.AssertEventually.assert_eventually(
+        fn ->
+          case probe.() do
+            {:ok, _} = hit -> hit
+            _ -> false
+          end
+        end,
+        timeout: timeout,
+        interval: 250
+      )
 
-        # SLEEP-CLASS: POLL-STEP — one bounded step of the deadline-checked
-        # poll above; typed raise on exhaustion (the no-sleep doctrine's
-        # bounded poll on a real observable, BK-SLEEPX).
-        Process.sleep(250)
-        poll_ms(t0_mono, deadline_mono, probe)
-    end
+    result
+  rescue
+    e in ExUnit.AssertionError ->
+      reraise "kind crash leg: poll deadline exceeded (#{e.message})", __STACKTRACE__
   end
 
   # Kill `victim` while `carry` serves traffic; measure the recovery timeline
@@ -773,12 +779,16 @@ defmodule Smalt.Integration.SwarmCourtTest do
           )
 
         event = {System.system_time(:millisecond) - t0_wall, if(ok?, do: :ok, else: :fail)}
-        # SLEEP-CLASS: POLL-STEP — traffic-cadence step: the loop probes a
-        # real observable (Store.put round-trip) each iteration and exits
-        # promptly on the :stop message; the 300ms paces the generator, it
-        # never substitutes for an observation (BK-SLEEPX).
-        Process.sleep(300)
-        stream_traffic(parent, ctx, carry, key, t0_wall, i + 1, [event | acc])
+        # Traffic cadence: the generator is paced by a mailbox wait that
+        # also wakes immediately on :stop — no Process.sleep.
+        acc = [event | acc]
+
+        receive do
+          :stop ->
+            send(parent, {:traffic, Enum.reverse(acc)})
+        after
+          300 -> stream_traffic(parent, ctx, carry, key, t0_wall, i + 1, acc)
+        end
     end
   end
 

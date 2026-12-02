@@ -146,14 +146,18 @@ defmodule Smalt.ArmGateway.Providers.ManagementPoliciesRouter do
         {:ok, params, conn}
 
       _ ->
-        case Plug.Conn.read_body(conn) do
+        case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
           {:ok, raw, conn} ->
             case Smalt.JsonCompat.decode(raw) do
               {:ok, decoded} -> {:ok, decoded, conn}
               {:error, _} -> {:error, conn}
             end
 
-          _other ->
+          # Oversize: arm_error/4 answers 413 for a conn carrying this flag.
+          {:too_large, conn} ->
+            {:error, Plug.Conn.assign(conn, :smalt_body_too_large, true)}
+
+          {:error, _reason, conn} ->
             {:error, conn}
         end
     end
@@ -165,6 +169,17 @@ defmodule Smalt.ArmGateway.Providers.ManagementPoliciesRouter do
 
   defp policy_id(sub, rg, acct, name) do
     account_id(sub, rg, acct) <> "/managementPolicies/#{name}"
+  end
+
+  defp arm_error(%Plug.Conn{assigns: %{smalt_body_too_large: true}} = conn, _status, _code, _message) do
+    send_json(conn, 413,
+      Jason.encode!(%{
+        "error" => %{
+          "code" => "RequestEntityTooLarge",
+          "message" => "The request body exceeds the maximum allowed size.",
+          "innererror" => %{}
+        }
+      }))
   end
 
   defp arm_error(conn, status, code, message) do

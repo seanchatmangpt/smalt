@@ -114,8 +114,37 @@ defmodule Smalt.Powl2.ServiceBusRuleManager do
 
   defp insert_dlq(topic, msg) do
     key = System.unique_integer([:positive, :monotonic])
+    evict_dlq_to_cap(dlq_max() - 1)
     true = :ets.insert(@dlq, {key, topic, typed_msg(topic, msg)})
     key
+  end
+
+  @default_dlq_max 100_000
+
+  @doc "DLQ cap (`config :smalt, :sb_dlq_max`, default 100_000)."
+  @spec dlq_max() :: pos_integer()
+  def dlq_max do
+    case Application.get_env(:smalt, :sb_dlq_max) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> @default_dlq_max
+    end
+  end
+
+  # Oldest-first eviction (ordered_set + monotone key: :ets.first is oldest)
+  # until size <= room, so the table never exceeds the cap after insert.
+  defp evict_dlq_to_cap(room) do
+    if :ets.info(@dlq, :size) > room do
+      case :ets.first(@dlq) do
+        :"$end_of_table" ->
+          :ok
+
+        oldest ->
+          :ets.delete(@dlq, oldest)
+          evict_dlq_to_cap(room)
+      end
+    else
+      :ok
+    end
   end
 
   defp typed_msg(topic, msg) do

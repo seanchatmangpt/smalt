@@ -41,8 +41,33 @@ defmodule Smalt.AWS.DynamoDB.Router do
   end
 
   defp serve(conn, svc, opts) do
-    {:ok, body, conn} = read_body(conn, length: 16_000_000)
+    case Smalt.HTTP.CappedBody.read(conn, 16_000_000) do
+      {:ok, body, conn} -> serve_body(conn, svc, body, opts)
+      {:too_large, conn} -> too_large(conn, svc)
+      {:error, _reason, conn} -> deny_read(conn, svc)
+    end
+  end
 
+  defp too_large(conn, "sts") do
+    conn
+    |> put_resp_content_type("text/xml")
+    |> send_resp(413, STS.error_xml("RequestEntityTooLargeException", "Request body exceeds the maximum allowed size."))
+  end
+
+  defp too_large(conn, svc),
+    do: json(conn, 413, %{"__type" => "RequestEntityTooLargeException", "message" => "Request body exceeds the maximum allowed size."}, ct_for(svc))
+
+  defp deny_read(conn, "sts") do
+    conn |> put_resp_content_type("text/xml") |> send_resp(400, STS.error_xml("IncompleteSignature", "Request body could not be read."))
+  end
+
+  defp deny_read(conn, svc),
+    do: json(conn, 400, %{"__type" => "SerializationException", "message" => "Request body could not be read."}, ct_for(svc))
+
+  defp ct_for("kms"), do: "application/x-amz-json-1.1"
+  defp ct_for(_), do: "application/x-amz-json-1.0"
+
+  defp serve_body(conn, svc, body, opts) do
     verdict =
       if Keyword.get(opts, :verify, true),
         do: SigV4.verify(conn, body, creds(opts)),

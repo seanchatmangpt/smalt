@@ -118,14 +118,16 @@ defmodule Smalt.Integration.PeerTwoNodeCourtTest do
       raise "peer court poll deadline exceeded waiting for " <> desc
     end
 
-    case fun.() do
-      true ->
-        :ok
+    SmaltTest.AssertEventually.assert_eventually(
+      fn -> fun.() == true end,
+      timeout: max(deadline - now, 1),
+      interval: 5
+    )
 
-      _ ->
-        Process.sleep(5)
-        poll_until(fun, deadline, desc)
-    end
+    :ok
+  rescue
+    ExUnit.AssertionError ->
+      reraise "peer court poll deadline exceeded waiting for " <> desc, __STACKTRACE__
   end
 
   # BK-POL: `:peer.start_link/1` returned `{:error, :not_alive}` under batch

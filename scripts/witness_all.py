@@ -174,16 +174,78 @@ def classify(cmd):
             return None, "script missing: %s" % script
         return None, "python script not in SAFE_SCRIPTS"
     if head in READONLY_PREFIXES:
-        # pipelines: every segment must itself be a readonly prefix, else refuse
-        for seg in bare.split("|"):
-            try:
-                seg_parts = shlex.split(seg.strip())
-            except ValueError:
-                return None, "unparseable pipeline segment"
-            if not seg_parts or seg_parts[0] not in READONLY_PREFIXES:
-                return None, "pipeline segment outside readonly classes (%s)" % (seg_parts[0] if seg_parts else "?")
-        return "readonly", bare
+        # pipelines: every segment must itself be a readonly prefix, else refuse.
+        # No shell is spawned, so only a bare unquoted `|` is understood; every
+        # other metachar is refused with a typed reason.
+        segs, why = split_pipeline(bare)
+        if segs is None:
+            return None, why
+        for seg_parts in segs:
+            if seg_parts[0] not in READONLY_PREFIXES:
+                return None, "pipeline segment outside readonly classes (%s)" % seg_parts[0]
+        return "readonly", segs
     return None, "outside safe classes (%s)" % head
+
+
+_EXPANSION_RE = re.compile(r"\$[({A-Za-z_0-9@*#?!-]|`")
+
+
+def _unquoted_expansion(bare):
+    """True if an unquoted glob/brace/tilde char appears (shell=False would pass
+    it literally). Quote- and backslash-aware; tilde only counts at word start."""
+    quote = None
+    word_start = True
+    i = 0
+    while i < len(bare):
+        c = bare[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1
+            elif c == quote:
+                quote = None
+            word_start = False
+        elif c == "\\":
+            i += 1
+            word_start = False
+        elif c in "'\"":
+            quote = c
+            word_start = False
+        elif c in "*?[{" or (c == "~" and word_start):
+            return True
+        else:
+            word_start = c.isspace() or c == "|"
+        i += 1
+    return False
+
+
+def split_pipeline(bare):
+    """Return ([argv, ...], None) for a pipeline of simple commands joined by
+    bare `|`, else (None, typed_reason). Quoted metachars are literal."""
+    if _EXPANSION_RE.search(bare):
+        return None, "shell expansion ($ or backtick) refused (no shell)"
+    if _unquoted_expansion(bare):
+        return None, "glob/brace/tilde expansion needs a shell"
+    try:
+        lex = shlex.shlex(bare, posix=True, punctuation_chars=";&|<>()")
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return None, "unparseable pipeline"
+    segs, cur = [], []
+    for tok in tokens:
+        if tok == "|":
+            if not cur:
+                return None, "empty pipeline segment"
+            segs.append(cur)
+            cur = []
+        elif tok and all(c in ";&|<>()" for c in tok):
+            return None, "shell metachar %r refused (only bare | allowed)" % tok
+        else:
+            cur.append(tok)
+    if not cur:
+        return None, "empty pipeline segment"
+    segs.append(cur)
+    return segs, None
 
 
 def toolchain_env():
@@ -207,6 +269,39 @@ def toolchain_env():
     return env
 
 
+def run_pipeline(segs, timeout=60):
+    """Run argv segments as a pipe chain (shell=False). Result mimics
+    CompletedProcess: returncode is the last segment's (sh semantics)."""
+    procs = []
+    prev = None
+    try:
+        for i, argv in enumerate(segs):
+            last = i == len(segs) - 1
+            p = subprocess.Popen(
+                argv, cwd=REPO, stdin=prev, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True)
+            if prev is not None:
+                prev.close()
+            prev = p.stdout if not last else None
+            procs.append(p)
+        out, err = procs[-1].communicate(timeout=timeout)
+        errs = [err]
+        for p in procs[:-1]:
+            errs.append(p.stderr.read() if p.stderr else "")
+            p.wait(timeout=timeout)
+    except FileNotFoundError as e:
+        for p in procs:
+            p.kill()
+            p.wait()
+        return subprocess.CompletedProcess(segs, 127, "", str(e))
+    except subprocess.TimeoutExpired:
+        for p in procs:
+            p.kill()
+            p.wait()
+        raise
+    return subprocess.CompletedProcess(segs, procs[-1].returncode, out, "".join(errs))
+
+
 def run_class(cls, payload):
     env = toolchain_env()
     env["MIX_BUILD_ROOT"] = BUILD_ROOT
@@ -220,9 +315,8 @@ def run_class(cls, payload):
     if cls == "cargo-test":
         return subprocess.run(["cargo", "test"], cwd=GRAPHLAW, capture_output=True, text=True, timeout=1200)
     if cls == "readonly":
-        # payload is the classified-safe pipeline string; run under a shell
-        return subprocess.run(payload, cwd=REPO, shell=True,
-                              capture_output=True, text=True, timeout=60)
+        # payload is a list of per-segment argv; run as a Popen chain, no shell
+        return run_pipeline(payload)
     raise AssertionError(cls)
 
 

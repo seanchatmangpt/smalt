@@ -207,6 +207,38 @@ func TestKubeHealerActiveReconciliation(t *testing.T) {
 	}
 }
 
+func TestKubeHealerBindPollFailureKillsSpawnedProcess(t *testing.T) {
+	var spawned *exec.Cmd
+	opts := doctor.KubeHealerOptions{
+		NodePort: 30943,
+		HostPort: 9443,
+		ARMURL:   "http://127.0.0.1:9443/metadata/endpoints",
+		Fix:      true,
+		Dialer: func(network, address string, timeout time.Duration) (net.Conn, error) {
+			return nil, errors.New("connection refused")
+		},
+		HTTPGetter: func(ctx context.Context, u string) (*http.Response, error) {
+			return nil, errors.New("connection refused")
+		},
+		ProcessChecker: func(name string) bool { return name == "kind" },
+		CommandSpawner: func(name string, args ...string) (*exec.Cmd, error) {
+			spawned = exec.Command("sleep", "60")
+			if err := spawned.Start(); err != nil {
+				return nil, err
+			}
+			return spawned, nil
+		},
+	}
+
+	res, _ := doctor.CheckAndHealClusterEndpoint(context.Background(), opts)
+	if res.Status != doctor.StatusYellow {
+		t.Fatalf("expected YELLOW when bind never observed, got %s", res.Status)
+	}
+	if spawned == nil || spawned.ProcessState == nil {
+		t.Fatalf("expected spawned process killed and reaped, got %+v", spawned)
+	}
+}
+
 func TestKubeHealerSpawnerFailureFallsBackToDiagnostic(t *testing.T) {
 	opts := doctor.KubeHealerOptions{
 		NodePort:  30943,

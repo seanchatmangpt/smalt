@@ -277,9 +277,15 @@ defmodule Smalt.Egress.KinesisRoutes do
 
       case Enum.find(computed, fn {k, _v} -> k == "Authorization" end) do
         {"Authorization", computed_auth} ->
-          case extract_signature(computed_auth) do
-            sig when sig == parsed.signature -> :ok
-            _ -> {:resp, 403, "InvalidSignatureException", "signature mismatch"}
+          sig = extract_signature(computed_auth)
+
+          cond do
+            is_binary(sig) and is_binary(parsed.signature) and
+                Plug.Crypto.secure_compare(sig, parsed.signature) ->
+              :ok
+
+            true ->
+              {:resp, 403, "InvalidSignatureException", "signature mismatch"}
           end
 
         _ ->

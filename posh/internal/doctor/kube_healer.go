@@ -195,12 +195,16 @@ func CheckAndHealClusterEndpoint(ctx context.Context, opts KubeHealerOptions) (P
 		if opts.CommandSpawner != nil {
 			cmd, spawnErr := opts.CommandSpawner("kubectl", "port-forward", "--address", "127.0.0.1", "svc/smalt-backend", fmt.Sprintf("%d:%d", opts.HostPort, opts.HostPort))
 			if spawnErr == nil && cmd != nil {
-				// Anti-vacuity poll: wait up to 400ms for listener to bind
-				time.Sleep(100 * time.Millisecond)
+				// Anti-vacuity poll: wait up to 5s for listener to bind
 				hostAddr := fmt.Sprintf("127.0.0.1:%d", opts.HostPort)
-				for attempt := 0; attempt < 3; attempt++ {
+				deadline := time.Now().Add(5 * time.Second)
+				for {
 					if c, err := opts.Dialer("tcp", hostAddr, 100*time.Millisecond); err == nil {
 						c.Close()
+						if cmd.Process != nil {
+							// Reap the long-lived port-forward when it eventually exits.
+							go func(c *exec.Cmd) { _ = c.Wait() }(cmd)
+						}
 						res.Status = StatusGreen
 						res.Fixed = true
 						res.FixAction = fmt.Sprintf("reconciled cluster port-forwarding: spawned 'kubectl port-forward --address 127.0.0.1 svc/smalt-backend %d:%d' (PID %d)",
@@ -212,7 +216,16 @@ func CheckAndHealClusterEndpoint(ctx context.Context, opts KubeHealerOptions) (P
 						receipt.ActionTaken = res.FixAction
 						return res, receipt
 					}
-					time.Sleep(100 * time.Millisecond)
+					if !time.Now().Before(deadline) {
+						break
+					}
+					// SLEEP-CLASS: POLL-STEP
+					time.Sleep(10 * time.Millisecond)
+				}
+				// Bind never observed: do not leak the spawned process.
+				if cmd.Process != nil {
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
 				}
 			}
 		}

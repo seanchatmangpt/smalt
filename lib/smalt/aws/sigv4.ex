@@ -80,9 +80,11 @@ defmodule Smalt.AWS.SigV4 do
   end
 
   def parse_auth("AWS4-HMAC-SHA256 " <> rest) do
-    kv = rest |> String.split(",") |> Map.new(fn p -> p |> String.trim() |> String.split("=", parts: 2) |> List.to_tuple() end)
+    pairs = rest |> String.split(",") |> Enum.map(fn p -> p |> String.trim() |> String.split("=", parts: 2) end)
 
-    with %{"Credential" => cred, "SignedHeaders" => sh, "Signature" => sig} <- kv,
+    with true <- Enum.all?(pairs, &match?([_, _], &1)),
+         kv = Map.new(pairs, fn [k, v] -> {k, v} end),
+         %{"Credential" => cred, "SignedHeaders" => sh, "Signature" => sig} <- kv,
          [akid, date, region, service, "aws4_request"] <- String.split(cred, "/") do
       {:ok, %{akid: akid, date: date, region: region, service: service, signed: String.split(sh, ";"), signature: sig}}
     else
@@ -92,21 +94,81 @@ defmodule Smalt.AWS.SigV4 do
 
   def parse_auth(_), do: {:error, :malformed}
 
-  @doc "Verify a conn. Returns {:ok, akid} | {:error, :missing|:malformed|:unknown_key|:mismatch}."
-  def verify(conn, body, creds) do
+  @max_skew 900
+
+  @doc """
+  Default local credentials map: `%{"AKIDLOCAL" => "secretLocal"}` only when
+  `config :smalt, :allow_default_aws_creds, true` (set in dev/test config);
+  otherwise `%{}` so every key is refused. An explicit `:aws_creds` env wins.
+  """
+  def default_creds do
+    case Application.get_env(:smalt, :aws_creds) do
+      nil ->
+        if Application.get_env(:smalt, :allow_default_aws_creds, false),
+          do: %{"AKIDLOCAL" => "secretLocal"},
+          else: %{}
+
+      creds ->
+        creds
+    end
+  end
+
+  @doc """
+  Parse an `x-amz-date` basic-ISO8601 value ("20260101T000000Z") to unix seconds.
+
+      iex> Smalt.AWS.SigV4.parse_amz_date("20260101T000000Z")
+      {:ok, 1767225600}
+      iex> Smalt.AWS.SigV4.parse_amz_date("nope")
+      :error
+  """
+  def parse_amz_date(<<y::binary-4, mo::binary-2, d::binary-2, ?T, h::binary-2, mi::binary-2, s::binary-2, ?Z>>) do
+    with {:ok, date} <- Date.from_iso8601("#{y}-#{mo}-#{d}"),
+         {:ok, time} <- Time.from_iso8601("#{h}:#{mi}:#{s}"),
+         {:ok, dt} <- DateTime.new(date, time, "Etc/UTC") do
+      {:ok, DateTime.to_unix(dt)}
+    else
+      _ -> :error
+    end
+  end
+
+  def parse_amz_date(_), do: :error
+
+  defp check_headers(p, amz_date, opts) do
+    now = Keyword.get_lazy(opts, :now, fn -> System.system_time(:second) end)
+    skew = Keyword.get(opts, :max_skew, Application.get_env(:smalt, :sigv4_max_skew, @max_skew))
+
+    with true <- "host" in p.signed and "x-amz-date" in p.signed,
+         true <- String.starts_with?(amz_date, p.date),
+         {:ok, t} <- parse_amz_date(amz_date),
+         true <- skew == :infinity or abs(now - t) <= skew do
+      :ok
+    else
+      _ -> {:error, :mismatch}
+    end
+  end
+
+  @doc """
+  Verify a conn. Returns {:ok, akid} | {:error, :missing|:malformed|:unknown_key|:mismatch}.
+  opts: `now:` unix seconds (default system time), `max_skew:` seconds (default 900,
+  app env `:sigv4_max_skew`). A present `x-amz-content-sha256` other than
+  UNSIGNED-PAYLOAD / STREAMING-* must equal sha256(body) else `:mismatch`.
+  """
+  def verify(conn, body, creds, opts \\ []) do
     with [auth] <- Plug.Conn.get_req_header(conn, "authorization"),
          {:ok, p} <- parse_auth(auth),
          {:ok, secret} <- lookup(creds, p.akid),
-         [amz_date] <- Plug.Conn.get_req_header(conn, "x-amz-date") do
+         [amz_date] <- Plug.Conn.get_req_header(conn, "x-amz-date"),
+         :ok <- check_headers(p, amz_date, opts) do
       hdrs = for {k, v} <- conn.req_headers, do: {String.downcase(k), v}
       ph = case Plug.Conn.get_req_header(conn, "x-amz-content-sha256") do
         [h] -> h
         _ -> sha256_hex(body)
       end
+      body_ok = ph == "UNSIGNED-PAYLOAD" or String.starts_with?(ph, "STREAMING-") or ph == sha256_hex(body)
       scope = "#{p.date}/#{p.region}/#{p.service}/aws4_request"
       cr = canonical_request(conn.method, conn.request_path, conn.query_string, hdrs, p.signed, ph, p.service)
       expected = signing_key(secret, p.date, p.region, p.service) |> hmac(string_to_sign(amz_date, scope, cr)) |> Base.encode16(case: :lower)
-      if const_eq(expected, p.signature), do: {:ok, p.akid}, else: {:error, :mismatch}
+      if body_ok and const_eq(expected, p.signature), do: {:ok, p.akid}, else: {:error, :mismatch}
     else
       [] -> {:error, :missing}
       {:error, _} = e -> e

@@ -36,6 +36,16 @@ defmodule Smalt.ConfidentialLedger.Router do
   """
 
   use Plug.Router
+  use Plug.ErrorHandler
+
+  # Ledger entries are small JSON documents: 1 MiB cap (was 8_000_000).
+  @max_body_bytes 1_048_576
+  # Tail-scan bound for GET /app/transactions/latest (was 1_000_000 rows).
+  # OPEN: Service has no tail read (not owned by this lane); beyond this many
+  # transactions `latest` would answer with the last row of the bounded scan.
+  @latest_scan_limit 100_000
+
+  @fallback_500 ~s({"error":{"code":"InternalServerError"}})
 
   plug :fetch_query_params
   plug :match
@@ -51,6 +61,16 @@ defmodule Smalt.ConfidentialLedger.Router do
 
       {:ok, _} ->
         invalid_body(conn)
+
+      {:error, :too_large} ->
+        conn
+        |> put_resp_content_type("application/json")
+        |> send_resp(413, Jason.encode!(%{"error" => %{"code" => "BodyTooLarge"}}))
+
+      {:error, :timeout} ->
+        conn
+        |> put_resp_content_type("application/json")
+        |> send_resp(408, Jason.encode!(%{"error" => %{"code" => "RequestTimeout"}}))
 
       {:error, _} ->
         invalid_body(conn)
@@ -81,7 +101,7 @@ defmodule Smalt.ConfidentialLedger.Router do
   end
 
   get "/app/transactions/latest" do
-    case Smalt.ConfidentialLedger.Service.transactions(nil, nil, 1_000_000) do
+    case Smalt.ConfidentialLedger.Service.transactions(nil, nil, @latest_scan_limit) do
       {:ok, %{"transactions" => txs}} when txs != [] ->
         %{"transactionId" => id} = List.last(txs)
         entry(conn, id)
@@ -160,6 +180,12 @@ defmodule Smalt.ConfidentialLedger.Router do
         conn
         |> put_resp_content_type("application/json")
         |> send_resp(503, Jason.encode!(%{"error" => %{"code" => "LedgerDegraded"}}))
+
+      {:error, :invalid_contents} ->
+        invalid_body(conn)
+
+      {:error, _} ->
+        internal_error(conn)
     end
   end
 
@@ -176,7 +202,16 @@ defmodule Smalt.ConfidentialLedger.Router do
 
       {:error, {:integrity, _}} ->
         integrity_failure(conn)
+
+      {:error, _} ->
+        internal_error(conn)
     end
+  end
+
+  defp internal_error(conn) do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(500, @fallback_500)
   end
 
   defp json(conn, status, body) do
@@ -226,11 +261,57 @@ defmodule Smalt.ConfidentialLedger.Router do
   # No Plug.Parsers in front of this router (it is mounted standalone):
   # parse the raw body here so the face is self-contained.
   defp read_json(conn) do
-    with {:ok, body, _conn} <- Plug.Conn.read_body(conn),
+    with {:ok, body, _conn} <- Smalt.HTTP.CappedBody.read(conn, @max_body_bytes),
          {:ok, decoded} <- Jason.decode(body) do
       {:ok, decoded}
     else
+      {:too_large, _conn} -> {:error, :too_large}
+      {:error, :timeout, _conn} -> {:error, :timeout}
       _ -> {:error, :bad_body}
     end
   end
+
+  # Plug.ErrorHandler always re-raises after this returns; this renders the
+  # JSON error envelope first so a crash is never a naked adapter 500.
+  # Typed plug_status < 500 exceptions are left to the adapter. A fault inside
+  # the handler falls back to constant bytes.
+  defp handle_errors(conn, %{kind: kind, reason: reason, stack: stack}) do
+    require Logger
+
+    if kind == :error and Plug.Exception.status(reason) < 500 do
+      :ok
+    else
+      try do
+        Logger.error("confidential_ledger_router crash 500: #{Exception.format(kind, reason, stack)}")
+
+        if conn.state in [:unset, :set] do
+          conn
+          |> put_resp_header("x-ms-request-id", request_id())
+          |> put_resp_content_type("application/json")
+          |> send_resp(
+            500,
+            Jason.encode!(%{"error" => %{"code" => "InternalServerError"}})
+          )
+        end
+
+        :ok
+      rescue
+        secondary ->
+          Logger.error(
+            "confidential_ledger_router handle_errors FAULTED: " <>
+              Exception.format(:error, secondary, __STACKTRACE__)
+          )
+
+          if conn.state in [:unset, :set] do
+            conn
+            |> put_resp_content_type("application/json")
+            |> send_resp(500, @fallback_500)
+          end
+
+          :ok
+      end
+    end
+  end
+
+  defp request_id, do: Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
 end

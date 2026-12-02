@@ -143,6 +143,9 @@ def test_g5_long_poll(q):
     import threading
 
     def late_send():
+        # SLEEP-CLASS: TIME-ADVANCE — deliberate delay so the send lands while the
+        # main thread is blocked inside the 5s long-poll (mid-poll wake is the
+        # behavior under test); no observable exists for "receiver is parked".
         time.sleep(0.5)
         client.send_message(QueueUrl=q, MessageBody="midpoll-wake")
 

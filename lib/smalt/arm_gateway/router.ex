@@ -33,6 +33,10 @@ defmodule Smalt.ArmGateway.Router do
   defdelegate eg_topic_input_schema(topic), to: Smalt.ArmGateway.Plug.ResourceProviders
 
   plug(Plug.Logger)
+  # Hardening2: MIME-sniffing fence on every response (including halted
+  # pre-router rejections), stamped via register_before_send.
+  plug(:nosniff)
+  plug(:no_store)
   plug(:arm_cors)
   plug(:normalize_leading_empty_segment)
   # X-ARR-ClientCert mTLS gateway termination (WO-2 G2). No-op by default
@@ -155,6 +159,26 @@ defmodule Smalt.ArmGateway.Router do
       ["" | rest] -> %{conn | path_info: rest}
       _ -> conn
     end
+  end
+
+  defp nosniff(conn, _opts) do
+    register_before_send(conn, fn conn ->
+      put_resp_header(conn, "x-content-type-options", "nosniff")
+    end)
+  end
+
+  # Audit4: error and token-endpoint responses must never be cached by an
+  # intermediary. Stamped only when the producer did not set cache-control.
+  defp no_store(conn, _opts) do
+    register_before_send(conn, fn conn ->
+      token? = String.contains?(conn.request_path, "/oauth2/")
+
+      if (conn.status >= 400 or token?) and get_resp_header(conn, "cache-control") == [] do
+        put_resp_header(conn, "cache-control", "no-store")
+      else
+        conn
+      end
+    end)
   end
 
   defp arm_request_id(conn, _opts) do
@@ -380,7 +404,9 @@ defmodule Smalt.ArmGateway.Router do
           conn,
           400,
           "InvalidRequestBody",
-          "The request body could not be read: #{inspect(reason)}.",
+          # Hardening2: never leak inspect/exception text on the wire.
+          (Logger.warning("arm_gateway sb_atom_alias body read failed: #{inspect(reason)}")
+           "The request body could not be read."),
           path
         )
     end
@@ -412,6 +438,35 @@ defmodule Smalt.ArmGateway.Router do
     end
   end
 
+
+  # Hardening2: STS token endpoint is POST-only; any other mutating/reading
+  # method answers a typed 405 with an Allow header instead of the 404 catch-all.
+  # Inline envelope (NOT send_arm_error — the (status, code) corpus/ERROR_CODES
+  # fences pin that set; same idiom as throttled/1).
+  defp send_method_not_allowed(conn, allow) do
+    body =
+      Jason.encode!(%{
+        "error" => %{
+          "code" => "MethodNotAllowed",
+          "message" => "The HTTP method is not allowed for this resource.",
+          "innererror" => %{}
+        }
+      })
+
+    conn
+    |> put_resp_header("allow", allow)
+    |> put_resp_content_type("application/json")
+    |> send_resp(405, body)
+    |> halt()
+  end
+
+  match "/oauth2/v2.0/token", via: [:get, :put, :patch, :delete] do
+    send_method_not_allowed(conn, "POST")
+  end
+
+  match "/:tenant_id/oauth2/v2.0/token", via: [:get, :put, :patch, :delete] do
+    send_method_not_allowed(conn, "POST")
+  end
 
   # -- Catch-all (proper ARM envelope) -------------------------------------------
   match _ do

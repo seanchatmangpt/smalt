@@ -78,7 +78,7 @@ defmodule Smalt.Test.SigV4.SigV4VectorsTest do
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
     conn(:post, path <> "?" <> raw_query, vec["body"])
-    |> Plug.Conn.put_req_header("host", "localhost")
+    |> Map.put(:host, "localhost")
     |> Plug.Conn.put_req_header("authorization", vec["authorization"])
     |> then(fn c -> Enum.reduce(headers, c, fn {k, v}, c -> Plug.Conn.put_req_header(c, k, v) end) end)
     |> Plug.Conn.put_req_header("x-amz-target", "R3IProbeAction")
@@ -91,7 +91,7 @@ defmodule Smalt.Test.SigV4.SigV4VectorsTest do
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
     conn(:get, vec["path"] <> "?" <> vec["raw_query"], nil)
-    |> Plug.Conn.put_req_header("host", "localhost")
+    |> Map.put(:host, "localhost")
     |> Plug.Conn.put_req_header("authorization", vec["authorization"])
     |> then(fn c -> Enum.reduce(headers, c, fn {k, v}, c -> Plug.Conn.put_req_header(c, k, v) end) end)
     |> Plug.Conn.put_req_header("x-amz-target", "R3IProbeAction")
@@ -113,7 +113,7 @@ defmodule Smalt.Test.SigV4.SigV4VectorsTest do
       assert conn.status == 400,
              "#{vec["name"]}: expected auth to pass (400 InvalidActionException after verify), got #{conn.status}"
 
-      assert Jason.decode!(conn.resp_body)["code"] == "InvalidActionException"
+      assert error_code(conn) == "InvalidActionException"
     end)
   end
 
@@ -123,7 +123,7 @@ defmodule Smalt.Test.SigV4.SigV4VectorsTest do
     Enum.each(doc["canonical_query_vectors"], fn vec ->
       # The encoder law is asserted via the aws_signature-consistent unreserved
       # set: re-encode the decoded raw query and compare to expected_canonical.
-      decoded = URI.decode_query(vec["raw_query"])
+      decoded = vec["raw_query"] |> URI.query_decoder() |> Enum.to_list()
       got = encode_query(decoded)
       assert got == vec["expected_canonical"], "#{vec["name"]}: #{got} != #{vec["expected_canonical"]}"
     end)
@@ -138,20 +138,20 @@ defmodule Smalt.Test.SigV4.SigV4VectorsTest do
       case {vec["kind"], conn.status} do
         # Divergences (KD-SIGV4-1/2): smalt accepts where arcus rejects.
         {"drop_header", 400} ->
-          assert Jason.decode!(conn.resp_body)["code"] == "InvalidActionException"
+          assert error_code(conn) == "InvalidActionException"
 
         {"signed_headers_order", 400} ->
-          assert Jason.decode!(conn.resp_body)["code"] == "InvalidActionException"
+          assert error_code(conn) == "InvalidActionException"
 
         # Lawful rejections through the real path.
         {kind, 403} ->
-          assert Jason.decode!(conn.resp_body)["code"] == "InvalidSignatureException",
+          assert error_code(conn) == "InvalidSignatureException",
                  "#{vec["name"]} (#{kind}): expected typed 403, got #{conn.status} #{conn.resp_body}"
 
         {kind, other} ->
           flunk("#{vec["name"]} (#{kind}): unexpected status #{other}")
       end
-    end
+    end)
   end
 
   # RFC3986 strict URI encode matching the arcus awsURIEncode law and the
@@ -179,4 +179,11 @@ defmodule Smalt.Test.SigV4.SigV4VectorsTest do
     |> Enum.sort()
     |> Enum.join("&")
   end
+
+  # The wire error code is carried as `__type` ("com.amazonaws.kinesis#Code") on this path.
+  defp error_code(conn) do
+    body = Jason.decode!(conn.resp_body)
+    body["code"] || body |> Map.get("__type", "") |> String.split("#") |> List.last()
+  end
+
 end

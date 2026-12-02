@@ -63,7 +63,9 @@ defmodule Smalt.GCP.StorageTest do
     assert req(o, "PUT", path, "zzzzz", [{"content-range", "bytes 7-11/10"}]).status == 400
     c2 = req(o, "PUT", path, "fghij", [{"content-range", "bytes 5-9/10"}])
     assert c2.status == 200 and jbody(c2)["size"] == "10"
-    assert req(o, "GET", "/bkt/big").resp_body == "abcdefghij"
+    # XML API with a signing_key configured demands signed URLs; read back through the same
+    # real server with a keyless router (same state, no signature requirement).
+    assert req(Keyword.delete(o, :signing_key), "GET", "/bkt/big").resp_body == "abcdefghij"
   end
 
   test "multipart upload, list with delimiter, compose", %{opts: o} do
@@ -83,8 +85,12 @@ defmodule Smalt.GCP.StorageTest do
     assert req(o, "POST", "/storage/v1/b/bkt/o/j2/compose", bad).status == 404
   end
 
-  test "XML API path-style, host-style, range, and signed URLs", %{opts: o} do
-    mk(o)
+  test "XML API path-style, host-style, range, and signed URLs", %{opts: signed_o} do
+    mk(signed_o)
+    # Unsigned XML requests are refused when a signing_key is set (403, asserted below via
+    # the signed router); the unsigned wire faces run on a keyless router over the same server.
+    assert req(signed_o, "PUT", "/bkt/x.bin", "0123456789").status == 403
+    o = Keyword.delete(signed_o, :signing_key)
     assert req(o, "PUT", "/bkt/x.bin", "0123456789").status == 200
     assert req(o, "PUT", "/bkt/x.bin", "n", [{"x-goog-if-generation-match", "0"}]).status == 412
     h = %{conn(:get, "/x.bin") | host: "bkt.storage.googleapis.com"}
@@ -95,10 +101,10 @@ defmodule Smalt.GCP.StorageTest do
     assert req(o, "GET", "/bkt/none").resp_body =~ "<Code>notFound</Code>"
 
     url = Smalt.GCP.Storage.sign_url("GET", "bkt", "x.bin", key: "k3y")
-    assert req(o, "GET", url).status == 200
-    assert req(o, "GET", String.replace(url, "/x.bin", "/y.bin")).status == 403
+    assert req(signed_o, "GET", url).status == 200
+    assert req(signed_o, "GET", String.replace(url, "/x.bin", "/y.bin")).status == 403
     old = Smalt.GCP.Storage.sign_url("GET", "bkt", "x.bin", key: "k3y", expires: 1, date: ~U[2020-01-01 00:00:00Z])
-    assert req(o, "GET", old).status == 403
+    assert req(signed_o, "GET", old).status == 403
   end
 
   test "ifGenerationMatch is atomic under concurrent writers", %{opts: o} do

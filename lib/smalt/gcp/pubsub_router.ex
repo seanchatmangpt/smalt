@@ -83,21 +83,24 @@ defmodule Smalt.Gcp.PubSubRouter do
   defp dispatch(_conn, _m, _p, _c, _r), do: nil
 
   # ---- plumbing
+  @max_body 10 * 1024 * 1024
+
   defp with_body(conn, fun) do
-    {:ok, raw, conn} = read_body(conn)
+    case Smalt.HTTP.CappedBody.read_json(conn, @max_body) do
+      {:ok, body, conn} when is_map(body) ->
+        reply(conn, fun.(body))
 
-    case decode(raw) do
-      {:ok, body} -> reply(conn, fun.(body))
-      :error -> reply(conn, {:error, 400, "INVALID_ARGUMENT", "request body is not valid JSON"})
-    end
-  end
+      {:ok, _, conn} ->
+        reply(conn, {:error, 400, "INVALID_ARGUMENT", "request body is not valid JSON"})
 
-  defp decode(""), do: {:ok, %{}}
+      {:bad_json, conn} ->
+        reply(conn, {:error, 400, "INVALID_ARGUMENT", "request body is not valid JSON"})
 
-  defp decode(raw) do
-    case Jason.decode(raw) do
-      {:ok, m} when is_map(m) -> {:ok, m}
-      _ -> :error
+      {:too_large, conn} ->
+        reply(conn, {:error, 413, "FAILED_PRECONDITION", "request body too large"})
+
+      {:error, _, conn} ->
+        reply(conn, {:error, 400, "INVALID_ARGUMENT", "request body could not be read"})
     end
   end
 

@@ -20,6 +20,13 @@
 # 0 clean / 1 burn failure / 3 usage or preflight.
 set -euo pipefail
 
+for _tool in lsof; do # exactly the external tools this script calls
+  command -v "$_tool" >/dev/null 2>&1 || {
+    echo "[SKIP] soak: required tool '$_tool' not found on PATH" >&2
+    exit 3
+  }
+done
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 

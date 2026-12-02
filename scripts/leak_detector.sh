@@ -10,8 +10,19 @@
 #   the boot window.
 #
 # Detection only — never kills (that is `scripts/port_sweep.sh -y`).
-# Exit 0 = clean, 1 = orphans detected, 2 = port_sweep wrapper failure.
+# Exit 0 = clean, 1 = orphans detected, 2 = port_sweep wrapper failure,
+# 3 = LOUD_SKIP (lsof/pgrep absent).
 set -uo pipefail
+
+# V2611-351 fail-loud guard: without lsof every tree_listening() probe is false
+# (false ORPHANs) and port_sweep's port checks read "free" (false PASS).
+# Refuse with typed LOUD_SKIP rc 3 instead.
+for tool in lsof pgrep; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "leak_detector: required tool '$tool' absent — refusing to fake-pass (rc=3)" >&2
+    exit 3
+  }
+done
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 LOCK=/tmp/smalt-substrate.lock
 STATE_DIR=/tmp/smalt-substrate-state

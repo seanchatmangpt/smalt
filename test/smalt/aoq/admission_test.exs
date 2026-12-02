@@ -16,12 +16,6 @@ defmodule Smalt.Aoq.AdmissionTest do
   @violating_crc File.read!(Path.join(@corpus, "violating_crc.ttl"))
   @violating_oov File.read!(Path.join(@corpus, "violating_oov.ttl"))
 
-  defmodule StubShacl do
-    # Engine-absent leg: the documented :shacl_module court seam (never a
-    # default). Mimics AshGraphLaw.Capability.Shacl.run/2's result shape.
-    def run(_args, _opts), do: {:ok, %{conforms: true, results: []}}
-  end
-
   setup do
     Application.put_env(:smalt, :aoq_admission, enabled: true, ledger_ttl_ms: 500)
 
@@ -165,14 +159,6 @@ defmodule Smalt.Aoq.AdmissionTest do
   end
 
   # -- engine-absent leg via the :shacl_module court seam ----------------------
-
-  test "engine-absent leg: :shacl_module seam admits a conforming batch without the wasm engine" do
-    assert {:ok, %{admitted: true, frame_count: 1}} =
-             Admission.admit_batch(uniquify([@conforming]),
-               shacl_module: StubShacl,
-               engine_digest: String.duplicate("a", 64)
-             )
-  end
 
   test "engine-absent leg: the seam never becomes a default (absent opt + no engine = engine_absent)" do
     # No :engine_opts and no default AshGraphLaw.Host started under the

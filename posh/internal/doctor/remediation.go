@@ -223,18 +223,9 @@ func FreePortCollision(port int, admittedProcs []string, dryRun bool) (bool, str
 	// Graceful termination protocol: SIGTERM -> wait 600ms -> SIGKILL
 	_ = syscall.Kill(pid, syscall.SIGTERM)
 
-	exited := false
-	for i := 0; i < 6; i++ {
-		time.Sleep(100 * time.Millisecond)
-		if err := syscall.Kill(pid, 0); err != nil {
-			exited = true
-			break
-		}
-	}
-
-	if !exited {
+	if !waitExited(pid, 600*time.Millisecond) {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
-		time.Sleep(200 * time.Millisecond)
+		waitExited(pid, 200*time.Millisecond)
 	}
 
 	// Anti-vacuity check: verify port is actually freed
@@ -245,6 +236,23 @@ func FreePortCollision(port int, admittedProcs []string, dryRun bool) (bool, str
 	checkLn.Close()
 
 	return true, fmt.Sprintf("terminated conflicting substrate %q (pid %d) and freed port %d", comm, pid, port), nil
+}
+
+// waitExited polls syscall.Kill(pid, 0) until it returns ESRCH (process gone) or the deadline
+// passes. Any other error (e.g. EPERM) means the process still exists.
+// A zombie child of this process counts as alive until reaped by its parent.
+func waitExited(pid int, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	for {
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		// SLEEP-CLASS: POLL-STEP
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // TerminateOrphanSubstrates identifies and terminates orphaned (PPID=1) substrate processes.
@@ -302,15 +310,15 @@ func TerminateOrphanSubstrates(admittedProcs []string, dryRun bool) ([]ProcessTe
 
 			// Execute termination
 			_ = syscall.Kill(pid, syscall.SIGTERM)
-			time.Sleep(100 * time.Millisecond)
-			if err := syscall.Kill(pid, 0); err == nil {
+			if !waitExited(pid, 100*time.Millisecond) {
 				// Escalate to SIGKILL
 				rec.Signal = "SIGKILL"
 				_ = syscall.Kill(pid, syscall.SIGKILL)
-				time.Sleep(100 * time.Millisecond)
+				waitExited(pid, 100*time.Millisecond)
 			}
 
-			if err := syscall.Kill(pid, 0); err != nil {
+			// Only ESRCH confirms exit; EPERM means the process is alive.
+			if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
 				rec.Terminated = true
 				rec.Note = "orphan substrate process successfully reaped"
 			} else {

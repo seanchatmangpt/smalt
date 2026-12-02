@@ -52,6 +52,8 @@ STS_IDP_FILE="$ROOT/lib/smalt/identity/oidc_idp.ex"
 WORK="$(mktemp -d /tmp/tf-cleanroom.XXXXXX)"
 SUB_LOG="$WORK/substrate.log"
 PID_FILE="$WORK/substrate.pid"
+BOOTED=0      # set to 1 only once this script launches the substrate
+PROBE_BIN=""  # trust-probe binary; removed by cleanup() on every exit path
 
 LANE=391
 BUILD_ROOT="_build-lane$LANE"
@@ -104,13 +106,17 @@ receipt() {
   echo "============== T5 CLEAN-ROOM RECEIPT =============="
   echo "-- stages (monotonic elapsed) --"
   local i
-  for i in "${!STEP_NAMES[@]}"; do
-    printf '%-40s %-18s %8sms\n' "${STEP_NAMES[$i]}" "${STEP_STATUS[$i]:-}" "${STEP_MS[$i]:-?}"
-  done
+  if [ "${#STEP_NAMES[@]}" -gt 0 ]; then
+    for i in "${!STEP_NAMES[@]}"; do
+      printf '%-40s %-18s %8sms\n' "${STEP_NAMES[$i]}" "${STEP_STATUS[$i]:-}" "${STEP_MS[$i]:-?}"
+    done
+  fi
   echo "-- family rows --"
-  for i in "${!ROW_NAMES[@]}"; do
-    printf '%-18s %-10s %s\n' "${ROW_NAMES[$i]}" "${ROW_VERDICTS[$i]}" "${ROW_NOTES[$i]}"
-  done
+  if [ "${#ROW_NAMES[@]}" -gt 0 ]; then
+    for i in "${!ROW_NAMES[@]}"; do
+      printf '%-18s %-10s %s\n' "${ROW_NAMES[$i]}" "${ROW_VERDICTS[$i]}" "${ROW_NOTES[$i]}"
+    done
+  fi
   echo "=================================================="
 }
 
@@ -140,6 +146,9 @@ cleanup() {
   if declare -F tf_mirror_env_cleanup >/dev/null 2>&1; then
     tf_mirror_env_cleanup
   fi
+  [ -z "${PROBE_BIN:-}" ] || rm -f "$PROBE_BIN" "${PROBE_BIN%.bin}"
+  # Collision-refusal / preflight-skip paths never booted: never touch foreign listeners.
+  [ "$BOOTED" -eq 1 ] || return 0
   if [ -f "$PID_FILE" ]; then
     pid="$(cat "$PID_FILE" 2>/dev/null || true)"
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -245,6 +254,7 @@ record "preflight: lane ports $ARM_PORT-$MCP_PORT free" "PASS"
 #          TLS cert env, lock fd closed (9>&-), SMALT_* port env.
 # ---------------------------------------------------------------------------
 : > "$SUB_LOG"
+BOOTED=1
 EVAL="Application.put_env(:smalt, :arm_port, $ARM_PORT); \
 Application.put_env(:smalt, :egress_port, $EGRESS_PORT); \
 Application.put_env(:smalt, :amqp_port, $AMQP_PORT); \
@@ -316,9 +326,11 @@ if [ -n "$ZS_TOKEN" ]; then
     fail_run 1 "zero-state witness FAILED: resources GET http $HTTP_CODE, value=$N_RES"
   fi
 else
-  echo "[cleanroom] zero-state witness: STS token unavailable — skipping witness probe (boot-liveness already proven by bind)"
+  echo "[SKIP] zero-state witness: STS token unavailable — witness probe NOT run (boot-liveness proven by bind only)" >&2
+  row "zero-state" "SKIP-LOUD" "STS token unavailable; resources-GET witness not run"
+  record "stage1: zero-state witness (resources GET)" "SKIP"
 fi
-record "stage1: zero-state witness (resources GET)" "PASS"
+[ -z "$ZS_TOKEN" ] || record "stage1: zero-state witness (resources GET)" "PASS"
 
 # ---------------------------------------------------------------------------
 # Stage 2. Zero-touch trust gate (2026-10-16 operator ruling): the shim probe
@@ -482,10 +494,12 @@ if [ -f "$EXS_HARNESS" ]; then
   else
     EXS_RC=$?
   fi
-  if [ "$EXS_RC" -eq 0 ]; then
-    row "exs-harness" "PASS" "$(grep -c '"verdict":"PASS"' "$WORK/exs.log" 2>/dev/null || echo 0)/$(grep -c '"verdict"' "$WORK/exs.log" 2>/dev/null || echo 0) rows PASS; log $WORK/exs.log"
+  EXS_PASS_N="$(grep -c '"verdict":"PASS"' "$WORK/exs.log" 2>/dev/null || true)"; EXS_PASS_N="${EXS_PASS_N:-0}"
+  EXS_ROWS_N="$(grep -c '"verdict"' "$WORK/exs.log" 2>/dev/null || true)"; EXS_ROWS_N="${EXS_ROWS_N:-0}"
+  if [ "$EXS_RC" -eq 0 ] && [ "$EXS_ROWS_N" -gt 0 ] && [ "$EXS_PASS_N" -eq "$EXS_ROWS_N" ]; then
+    row "exs-harness" "PASS" "$EXS_PASS_N/$EXS_ROWS_N rows PASS; log $WORK/exs.log"
   else
-    row "exs-harness" "FAIL" "exit $EXS_RC; tail: $(tail -n 5 "$WORK/exs.log" | tr '\n' ' ' | cut -c1-200)"
+    row "exs-harness" "FAIL" "exit $EXS_RC; rows $EXS_PASS_N/$EXS_ROWS_N PASS (need rows>0, pass==total); tail: $(tail -n 5 "$WORK/exs.log" | tr '\n' ' ' | cut -c1-200)"
   fi
 else
   row "exs-harness" "SKIP-LOUD" "$EXS_HARNESS missing (parallel lane)"
@@ -502,10 +516,12 @@ if [ -f "$MJS_HARNESS" ]; then
   else
     MJS_RC=$?
   fi
-  if [ "$MJS_RC" -eq 0 ]; then
-    row "mjs-harness" "PASS" "$(grep -c '"verdict":"PASS"' "$WORK/mjs.log" 2>/dev/null || echo 0)/$(grep -c '"verdict"' "$WORK/mjs.log" 2>/dev/null || echo 0) rows PASS; log $WORK/mjs.log"
+  MJS_PASS_N="$(grep -c '"verdict":"PASS"' "$WORK/mjs.log" 2>/dev/null || true)"; MJS_PASS_N="${MJS_PASS_N:-0}"
+  MJS_ROWS_N="$(grep -c '"verdict"' "$WORK/mjs.log" 2>/dev/null || true)"; MJS_ROWS_N="${MJS_ROWS_N:-0}"
+  if [ "$MJS_RC" -eq 0 ] && [ "$MJS_ROWS_N" -gt 0 ] && [ "$MJS_PASS_N" -eq "$MJS_ROWS_N" ]; then
+    row "mjs-harness" "PASS" "$MJS_PASS_N/$MJS_ROWS_N rows PASS; log $WORK/mjs.log"
   else
-    row "mjs-harness" "FAIL" "exit $MJS_RC; tail: $(tail -n 5 "$WORK/mjs.log" | tr '\n' ' ' | cut -c1-200)"
+    row "mjs-harness" "FAIL" "exit $MJS_RC; rows $MJS_PASS_N/$MJS_ROWS_N PASS (need rows>0, pass==total); tail: $(tail -n 5 "$WORK/mjs.log" | tr '\n' ' ' | cut -c1-200)"
   fi
 else
   row "mjs-harness" "SKIP-LOUD" "$MJS_HARNESS missing (parallel lane)"
@@ -558,18 +574,24 @@ if [ -n "$RES_TOKEN" ]; then
 else
   RESIDUE_FAIL="STS token POST failed: $(cat "$WORK/curl-err" 2>/dev/null | head -c 120)"
 fi
-record "stage8a: subscription GET residue" "PASS"
+if [ -n "$RESIDUE_FAIL" ]; then
+  record "stage8a: subscription GET residue" "FAIL"
+else
+  record "stage8a: subscription GET residue" "PASS"
+fi
 
 STS_STSS_NOW="$(shasum -a 256 "$STS_STSS_FILE" | awk '{print $1}')"
 STS_IDP_NOW="$(shasum -a 256 "$STS_IDP_FILE" | awk '{print $1}')"
 if [ "$STS_STSS_NOW" = "$STS_STSS_PIN" ] && [ "$STS_IDP_NOW" = "$STS_IDP_PIN" ]; then
   echo "[residue] sts-face pin gate: PASS (digests unchanged within the run)"
   row "sts-face-pin" "PASS" "oidc_sts.ex + oidc_idp.ex digests stable across the run"
+  record "stage8b: sts-face pin gate" "PASS"
 else
-  RESIDUE_FAIL="STS face tampered mid-run: oidc_sts.ex $STS_STSS_PIN->$STS_STSS_NOW oidc_idp.ex $STS_IDP_PIN->$STS_IDP_NOW"
-  row "sts-face-pin" "FAIL" "$RESIDUE_FAIL"
+  PIN_FAIL="STS face tampered mid-run: oidc_sts.ex $STS_STSS_PIN->$STS_STSS_NOW oidc_idp.ex $STS_IDP_PIN->$STS_IDP_NOW"
+  RESIDUE_FAIL="${RESIDUE_FAIL:+$RESIDUE_FAIL; }$PIN_FAIL"
+  row "sts-face-pin" "FAIL" "$PIN_FAIL"
+  record "stage8b: sts-face pin gate" "FAIL"
 fi
-record "stage8b: sts-face pin gate" "PASS"
 
 if [ -n "$RESIDUE_FAIL" ]; then
   fail_run 1 "residue audit: $RESIDUE_FAIL"

@@ -13,7 +13,14 @@
 #  lanes' in-flight lib/ edits — same rationale as COLD-1.)
 
 defmodule Gld1Court do
-  @duckdb "/opt/homebrew/bin/duckdb"
+  @duckdb (case System.find_executable("duckdb") do
+             nil ->
+               IO.puts(:stderr, "LOUD_SKIP[3]: duckdb CLI not on PATH (brew install duckdb)")
+               System.halt(3)
+
+             path ->
+               path
+           end)
   @dump Path.expand("test/integration/fixtures/gld1/orders_dump.sql")
   @dump_sha "c5c65bd153391752d05a56b3d9311a0492d90f21e44da4d28a82637afeed1990"
   @out_dir Path.expand("tmp/gld1")

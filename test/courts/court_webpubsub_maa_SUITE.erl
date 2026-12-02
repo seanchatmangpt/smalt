@@ -64,7 +64,14 @@ run() ->
     %% ===== LEG 5: MAA correct quote -> 40-word receipt =====
     Reticle = crypto:hash(sha256, <<"trusted-reticle-v1">>),
     ok = smalt_maa_attestation:pin_reticle_hash(Reticle),
-    Opts = #{nonce => 42, timestamp => 1700000000000},
+    PQCSig = crypto:strong_rand_bytes(128),
+    Opts = #{nonce => 42, timestamp => 1700000000000, pqc_sig => PQCSig},
+    {error, missing_pqc_signature} =
+        smalt_maa_attestation:attest_environment(
+          sevsnpvm, Reticle, #{nonce => 42, timestamp => 1700000000000}),
+    {error, invalid_pqc_signature} =
+        smalt_maa_attestation:attest_environment(
+          sevsnpvm, Reticle, #{nonce => 42, timestamp => 1700000000000, pqc_sig => <<0:1024>>}),
     {ok, Receipt} =
         smalt_maa_attestation:attest_environment(sevsnpvm, Reticle, Opts),
     40 = smalt_maa_attestation:receipt_words(Receipt),

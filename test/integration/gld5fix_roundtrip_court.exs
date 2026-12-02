@@ -12,15 +12,22 @@
 #   * P7: a correctness court finally drives `SqlIngest.to_csv` end-to-end.
 #
 # Chicago discipline: real collaborators only — the real
-# `Smalt.SqlIngest` parse/serialize, the real `/opt/homebrew/bin/duckdb`
-# CLI process, assertions on duckdb-resident state. No mocks, no sleeps,
+# `Smalt.SqlIngest` parse/serialize, the real `duckdb` CLI (resolved
+# from PATH) process, assertions on duckdb-resident state. No mocks, no sleeps,
 # stdlib only (no Jason).
 #
 # Run: elixir test/integration/gld5fix_roundtrip_court.exs
 # Context: solo
 
 defmodule Gld5fix.Court do
-  @duckdb "/opt/homebrew/bin/duckdb"
+  @duckdb (case System.find_executable("duckdb") do
+             nil ->
+               IO.puts(:stderr, "LOUD_SKIP[3]: duckdb CLI not on PATH (brew install duckdb)")
+               System.halt(3)
+
+             path ->
+               path
+           end)
   @dir Path.expand("tmp/gld5fix", File.cwd!())
   @csv Path.join(@dir, "hostile.csv")
   @db Path.join(@dir, "duck.db")

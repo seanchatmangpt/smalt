@@ -131,8 +131,14 @@ defmodule Smalt.Egress.ServiceBusRestRoutes do
   # ---------------------------------------------------------------------------
 
   defp send_message(conn, _arm) do
-    {:ok, body, conn} = Plug.Conn.read_body(conn)
+    case Smalt.HTTP.CappedBody.read(conn, 4 * 1024 * 1024) do
+      {:ok, body, conn} -> send_message_body(conn, body)
+      {:too_large, conn} -> sb_error(conn, 413, "MessageSizeExceeded", "request body exceeds 4 MiB")
+      {:error, reason, conn} -> sb_error(conn, 400, "BadRequest", "unreadable request body: #{inspect(reason)}")
+    end
+  end
 
+  defp send_message_body(conn, body) do
     case check_brokered_encoding(conn) do
       :ok ->
         opts = enqueue_opts(conn)

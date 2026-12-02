@@ -12,6 +12,7 @@ cd "$ROOT"
 JUSTFILE="Justfile"
 RESULTS=()   # rows: stage|verdict|detail
 FAILED=0
+SKIPS=0
 
 row() { RESULTS+=("$1|$2|$3"); }
 
@@ -31,11 +32,26 @@ run_stage() {
 }
 
 # skip_stage NAME REASON
-skip_stage() { row "$1" "SKIP" "$2"; echo ""; echo "=== [STAGE] $1 ==="; echo "[SKIP] $2"; }
+skip_stage() { SKIPS=$((SKIPS + 1)); row "$1" "SKIP" "$2"; echo ""; echo "=== [STAGE] $1 ==="; echo "[SKIP] $2"; }
+# optout_stage NAME REASON: an explicit, documented operator opt-out (enforce flag unset). Loud, but
+# not counted toward SKIPS: only unexplained skips (missing recipe/tool) degrade the exit code.
+optout_stage() { row "$1" "SKIP" "$2"; echo ""; echo "=== [STAGE] $1 ==="; echo "[SKIP-OPTOUT] $2"; }
 
 # recipe_visible NAME -> 0 if the recipe exists in the parsed Justfile.
+JUST_LIST_OUT="$(just --justfile "$JUSTFILE" --list 2>/dev/null)"
+JUST_LIST_RC=$?
+if [ "$JUST_LIST_RC" -ne 0 ]; then
+  echo "[VERIFY-ALL] FAIL: 'just --list' exited $JUST_LIST_RC; recipe stages cannot be resolved (refusing to SKIP them)" >&2
+  exit 1
+fi
 recipe_visible() {
-  just --justfile "$JUSTFILE" --list 2>/dev/null | awk '{print $1}' | grep -qx "$1"
+  local line first
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    first="${line%%[[:space:]]*}"
+    [ "$first" = "$1" ] && return 0
+  done <<< "$JUST_LIST_OUT"
+  return 1
 }
 
 # -----------------------------------------------------------------------------
@@ -87,7 +103,7 @@ fi
 #      fixtures (10x breach, unmanifested rename).
 # -----------------------------------------------------------------------------
 if recipe_visible "test-budget"; then
-  stage "test-budget" just test-budget
+  run_stage "test-budget" -- just --justfile "$JUSTFILE" test-budget
 else
   skip_stage "test-budget" "recipe 'test-budget' not in Justfile (justfile.d/28-test-budget.just missing)"
 fi
@@ -155,14 +171,14 @@ fi
 
 # -----------------------------------------------------------------------------
 # (g) sleep-gate (NO-SLEEP-DOCTRINE Law 3, v26.10.18 B8) — enforce-gated.
-# Honest red pending the repair WOs (docs/NO_SLEEP_DOCTRINE.md adoption step 5):
-# SKIP is loud with the live violation count; SLEEP_GATE_ENFORCE=1 enforces.
+# Fail-closed by default (CLAUDE.md). Explicit opt-out only via
+# SLEEP_GATE_SKIP=1, which is recorded as a loud SKIP with the live count.
 # -----------------------------------------------------------------------------
-if [ "${SLEEP_GATE_ENFORCE:-0}" = "1" ]; then
-  run_stage "sleep-gate" -- python3 scripts/sleep_gate.py
-else
+if [ "${SLEEP_GATE_SKIP:-0}" = "1" ]; then
   n=$(python3 scripts/sleep_gate.py 2>/dev/null | head -1 | grep -oE '^[^0-9]*([0-9]+)' | grep -oE '[0-9]+' || echo "?")
-  skip_stage "sleep-gate" "honest-red pending repair WOs (${n:-?} unclassified sites); SLEEP_GATE_ENFORCE=1 to enforce"
+  optout_stage "sleep-gate" "explicit SLEEP_GATE_SKIP=1 opt-out (${n:-?} unclassified sites)"
+else
+  run_stage "sleep-gate" -- python3 scripts/sleep_gate.py
 fi
 
 # -----------------------------------------------------------------------------
@@ -177,8 +193,8 @@ if [ "${HAVE_ENFORCE:-0}" = "1" ]; then
   run_stage "have-guard" -- just --justfile "$JUSTFILE" have-guard
   run_stage "have-telemetry" -- just --justfile "$JUSTFILE" have-telemetry
 else
-  skip_stage "have-guard" "un-enforced pending cron install (just have-install-crontab); HAVE_ENFORCE=1 to enforce"
-  skip_stage "have-telemetry" "un-enforced pending cron install; HAVE_ENFORCE=1 to enforce"
+  optout_stage "have-guard" "un-enforced pending cron install (just have-install-crontab); HAVE_ENFORCE=1 to enforce"
+  optout_stage "have-telemetry" "un-enforced pending cron install; HAVE_ENFORCE=1 to enforce"
 fi
 
 # -----------------------------------------------------------------------------
@@ -198,5 +214,9 @@ if [ $FAILED -gt 0 ]; then
   echo "[VERIFY-ALL] FAIL: $FAILED stage(s) failed."
   exit 1
 fi
-echo "[VERIFY-ALL] PASS: all stages passed or skipped with reason."
+if [ "$SKIPS" -gt 0 ]; then
+  echo "[VERIFY-ALL] PARTIAL: $SKIPS gate stage(s) skipped"
+  exit 3
+fi
+echo "[VERIFY-ALL] PASS: all stages passed."
 exit 0

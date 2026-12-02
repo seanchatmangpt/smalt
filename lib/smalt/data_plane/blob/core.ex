@@ -1123,10 +1123,14 @@ defmodule Smalt.DataPlane.Blob.Core do
     now = now_ms(opts)
     range = header_value(headers, "x-ms-range") || header_value(headers, "range") || ""
 
-    with {:ok, first, last} <- parse_page_range(range),
+    with :ok <- check_blob_name(blob_name),
+         {:ok, first, last} <- parse_page_range(range),
          {:ok, container_meta} <- Store.get(:smalt_blob_containers, "#{account}/#{container}"),
+         :ok <- check_content(content),
+         :ok <- check_put_size(content),
          {:ok, blob} <- Store.get(:smalt_blobs, blob_key),
          :ok <- check_page_alignment(first, last, byte_size(content)),
+         :ok <- check_page_extent(last),
          :ok <-
            if(Worm.worm_blocked?(container_meta, "overwrite", now),
              do: {:worm, container_meta},
@@ -1158,6 +1162,7 @@ defmodule Smalt.DataPlane.Blob.Core do
     else
       {:worm, container_meta} -> {:error, :worm_locked, nil, Worm.worm_message(container_meta, now)}
       {:error, 400, code, msg} -> {:error, 400, code, msg}
+      {:error, :too_large, msg} -> {:error, 413, "RequestBodyTooLarge", msg}
       :error -> {:error, 404, "BlobNotFound", "The specified blob does not exist."}
     end
   end
@@ -1236,6 +1241,18 @@ defmodule Smalt.DataPlane.Blob.Core do
        "The page range must be 512-byte aligned and match the content length."}
     end
   end
+
+  # Blob content is held in memory, so the attacker-controlled x-ms-range end
+  # must not drive zero-padding past a bounded page-blob extent (checked
+  # BEFORE pad_zeros allocates).
+  @max_page_blob_bytes 8 * 1024 * 1024
+
+  defp check_page_extent(last) when last + 1 > @max_page_blob_bytes,
+    do:
+      {:error, :too_large,
+       "The page range end exceeds the #{@max_page_blob_bytes}-byte page blob limit (RequestBodyTooLarge)."}
+
+  defp check_page_extent(_), do: :ok
 
   defp pad_zeros(bin, total) when byte_size(bin) >= total, do: bin
 

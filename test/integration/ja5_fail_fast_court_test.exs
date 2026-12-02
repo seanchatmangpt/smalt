@@ -154,8 +154,12 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
 
     code2 = error_code(resp_body(conn2))
 
-    assert code2 == "RequestBodyTooLarge" or resp_body(conn2) == "",
-           "expected typed code RequestBodyTooLarge (or transport-close empty body), got #{inspect(code2)} body=#{inspect(resp_body(conn2))}"
+    # Content-Length is declared (httpc always sends it for a binary body), so
+    # storage_catch_all put_blob_read_body takes {:more, >=8_000_000, _} and
+    # answers the typed JSON 413 envelope deterministically; an empty body
+    # would mean a transport close, not the capped-read path.
+    assert code2 == "RequestBodyTooLarge",
+           "expected typed code RequestBodyTooLarge, got #{inspect(code2)} body=#{inspect(resp_body(conn2))}"
 
     # Deep assert: the oversized blob was never admitted into the store.
     assert blob_not_stored?(account, container, "toobig.bin", port),

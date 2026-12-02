@@ -238,7 +238,13 @@ func (s *Server) Listen() error {
 			return fmt.Errorf("listen tcp %s: %w", s.tcpAddr, err)
 		}
 		s.lnTcp = tl
-		s.srvTcp = &http.Server{Handler: s.mux, ReadHeaderTimeout: 0}
+		s.srvTcp = &http.Server{
+				Handler:           s.mux,
+				ReadHeaderTimeout: 3 * time.Second,
+				ReadTimeout:       3 * time.Second,
+				WriteTimeout:      5 * time.Second,
+				IdleTimeout:       30 * time.Second,
+			}
 	}
 	return nil
 }

@@ -89,15 +89,24 @@ defmodule Smalt.ArmGateway.CostManagement do
   `:cost`; optional `:resource_id`, `:currency`, `:tags`.
   Returns the count admitted.
   """
-  @spec seed_events(String.t(), [map()]) :: non_neg_integer()
+  @spec seed_events(String.t(), [map()]) :: non_neg_integer() | {:error, :row_cap_exceeded}
   def seed_events(sub_id, events) when is_binary(sub_id) and is_list(events) do
     ensure_table()
 
-    Enum.each(events, fn ev ->
-      true = :ets.insert(@table, {sub_id, make_key(), normalize_event(ev)})
-    end)
+    # Per-subscription cap (`config :smalt, :arm_cost_events_max`, default
+    # 10_000). The batch is refused whole when it would exceed the cap.
+    cap = Application.get_env(:smalt, :arm_cost_events_max, 10_000)
+    current = :ets.select_count(@table, [{{sub_id, :_, :_}, [], [true]}])
 
-    length(events)
+    if current + length(events) > cap do
+      {:error, :row_cap_exceeded}
+    else
+      Enum.each(events, fn ev ->
+        true = :ets.insert(@table, {sub_id, make_key(), normalize_event(ev)})
+      end)
+
+      length(events)
+    end
   end
 
   @doc "Drops every usage event for `sub_id` (test isolation seam)."

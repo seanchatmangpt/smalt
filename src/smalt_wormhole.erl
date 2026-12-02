@@ -56,14 +56,18 @@ freeze_universe(Id, Quads) when is_list(Quads) ->
     SnapshotBin = term_to_binary(Quads),
     Hash = crypto:hash(sha256, SnapshotBin),
     Prev = prev_entry(Id, Tns),
-    Deltas = delta_vs_prev(Prev, Quads),
-    true = ets:insert(?TAB, #wormhole{t_ns = Tns,
-                                      seal_ref = {Id, Tns},
-                                      universe_hash = Hash,
-                                      quad_count = length(Quads),
-                                      snapshot_bin = SnapshotBin}),
-    ok = append_deltas(Id, Tns, Deltas),
-    {ok, {Id, Tns}, Hash, length(Quads)}.
+    case delta_vs_prev(Prev, Quads) of
+        {error, wormhole_tamper_detected} = Err ->
+            Err;
+        Deltas ->
+            true = ets:insert(?TAB, #wormhole{t_ns = Tns,
+                                              seal_ref = {Id, Tns},
+                                              universe_hash = Hash,
+                                              quad_count = length(Quads),
+                                              snapshot_bin = SnapshotBin}),
+            ok = append_deltas(Id, Tns, Deltas),
+            {ok, {Id, Tns}, Hash, length(Quads)}
+    end.
 
 %% nearest PRIOR entry of THIS Id (monotonic ns strictly increases, so
 %% t_ns < Tns means strictly earlier in time).
@@ -88,9 +92,13 @@ scan_prev(_Other, _Id) -> none.
 delta_vs_prev(none, Quads) ->
     [{add, Quads}];
 delta_vs_prev({W, _Tns}, Quads) ->
-    Prev = binary_to_term(W#wormhole.snapshot_bin),
-    [{add, lists:subtract(Quads, Prev)},
-     {drop, lists:subtract(Prev, Quads)}].
+    case safe_decode(W#wormhole.snapshot_bin) of
+        {ok, Prev} when is_list(Prev) ->
+            [{add, lists:subtract(Quads, Prev)},
+             {drop, lists:subtract(Prev, Quads)}];
+        _ ->
+            {error, wormhole_tamper_detected}
+    end.
 
 append_deltas(_Id, _Tns, []) -> ok;
 append_deltas(Id, Tns, [{Kind, Quads} | Rest]) ->
@@ -131,11 +139,44 @@ nearest_prior(Id, TargetTns) ->
 verify(Id, Tns, #wormhole{seal_ref = {Id, Tns}, universe_hash = H,
                           snapshot_bin = Bin}) ->
     case crypto:hash(sha256, Bin) of
-        H -> {ok, binary_to_term(Bin)};
+        H ->
+            case safe_decode(Bin) of
+                {ok, Quads} when is_list(Quads) -> {ok, Quads};
+                _ -> {error, wormhole_tamper_detected}
+            end;
         _ -> {error, wormhole_tamper_detected}
     end;
 verify(_Id, _Tns, _Record) ->
     {error, wormhole_tamper_detected}.
+
+%% Safe decode: [safe] refuses unknown atoms (and, via the walk, any
+%% fun/pid/port/ref). The sha256 seal is stored beside the snapshot, so
+%% it detects accidental corruption only; it authenticates nothing.
+-spec safe_decode(binary()) -> {ok, term()} | error.
+safe_decode(Bin) when is_binary(Bin) ->
+    try binary_to_term(Bin, [safe]) of
+        T -> case plain_term(T) of true -> {ok, T}; false -> error end
+    catch
+        error:_ -> error
+    end;
+safe_decode(_) -> error.
+
+%% A delta must decode plain AND be a list; anything else is tamper.
+-spec safe_decode_list(binary()) -> {ok, list()} | error.
+safe_decode_list(Bin) ->
+    case safe_decode(Bin) of
+        {ok, L} when is_list(L) -> {ok, L};
+        _ -> error
+    end.
+
+plain_term(T) when is_function(T); is_pid(T); is_port(T); is_reference(T) ->
+    false;
+plain_term([H | T]) -> plain_term(H) andalso plain_term(T);
+plain_term(T) when is_tuple(T) -> plain_term(tuple_to_list(T));
+plain_term(T) when is_map(T) ->
+    lists:all(fun({K, V}) -> plain_term(K) andalso plain_term(V) end,
+              maps:to_list(T));
+plain_term(_) -> true.
 
 %% O(k) residual replay: for every freeze strictly after the anchor and
 %% up to the target, verify that snapshot's integrity, then apply its
@@ -169,8 +210,15 @@ done(Id, _AnchorTns, Quads, K) ->
 apply_deltas(Id, Tns, Quads) ->
     Key = {Id, Tns},
     Frames = smalt_arm_adapters:read_frames(wormhole, Key),
-    Adds = [binary_to_term(B) || {add, B, _} <- Frames],
-    Drops = [binary_to_term(B) || {drop, B, _} <- Frames],
+    Adds0 = [safe_decode_list(B) || {add, B, _} <- Frames],
+    Drops0 = [safe_decode_list(B) || {drop, B, _} <- Frames],
+    case lists:member(error, Adds0 ++ Drops0) of
+        true -> {error, wormhole_tamper_detected};
+        false -> apply_decoded(Quads, [Q || {ok, Q} <- Adds0],
+                               [Q || {ok, Q} <- Drops0])
+    end.
+
+apply_decoded(Quads, Adds, Drops) ->
     case {Adds, Drops} of
         {[], []} ->
             %% every crossed freeze MUST have journaled its delta — a

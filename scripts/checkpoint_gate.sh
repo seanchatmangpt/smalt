@@ -30,10 +30,16 @@ fi
 hits=0
 for f in "${files[@]}"; do
     case "$f" in *.md) continue ;; scripts/checkpoint_gate.sh) continue ;; esac
+    rc=0
+    blob="$(git show ":$f" 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "checkpoint-gate: ERROR git show ':$f' failed (rc=$rc): $blob" >&2
+        exit 2
+    fi
     while IFS= read -r lineno; do
         echo "checkpoint-gate: REFUSED $f:$lineno carries ${MARKER} marker"
         hits=$((hits + 1))
-    done < <(git show ":$f" 2>/dev/null | grep -n -F -- "$MARKER" | cut -d: -f1)
+    done < <(printf '%s\n' "$blob" | grep -n -F -- "$MARKER" | cut -d: -f1 || true)
 done
 
 if [ "$hits" -gt 0 ]; then

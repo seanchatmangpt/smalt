@@ -8,6 +8,8 @@ defmodule Smalt.GCP.Storage do
   with GCS reason vocabulary (`notFound`, `conflict`, `conditionNotMet`, `invalid`).
   """
 
+  require Logger
+
   @type state :: %{
           gen: non_neg_integer(),
           buckets: map(),
@@ -270,7 +272,13 @@ defmodule Smalt.GCP.Storage do
       DateTime.from_naive(nd, "Etc/UTC")
     end
   rescue
-    _ -> :error
+    e in [ArgumentError, FunctionClauseError] ->
+      Logger.debug("gcs signed url: bad stamp: " <> Exception.message(e))
+      :error
+
+    e ->
+      Logger.warning("gcs signed url: unexpected stamp error: " <> Exception.message(e))
+      :error
   end
   defp parse_stamp(_), do: :error
 

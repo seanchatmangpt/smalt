@@ -224,9 +224,9 @@ defmodule Smalt.Messaging.OffsetJournal do
     receipt::binary-size(16)
   >>) do
     try do
-      dialect = :erlang.binary_to_term(d_bin)
-      group = :erlang.binary_to_term(g_bin)
-      topic = :erlang.binary_to_term(t_bin)
+      dialect = Smalt.SafeTerm.decode(d_bin)
+      group = Smalt.SafeTerm.decode(g_bin)
+      topic = Smalt.SafeTerm.decode(t_bin)
       {:ok, dialect, group, topic, partition, offset, epoch, receipt}
     rescue
       _ -> :error

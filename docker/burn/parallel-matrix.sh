@@ -35,6 +35,13 @@
 # Exit 0 clean / 1 not all-clean / 2 preflight refusal / 3 usage.
 set -euo pipefail
 
+for _tool in lsof; do # exactly the external tools this script calls on the host
+  command -v "$_tool" >/dev/null 2>&1 || {
+    echo "[SKIP] parallel-matrix: required tool '$_tool' not found on PATH" >&2
+    exit 3
+  }
+done
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 cd "$ROOT"
@@ -221,8 +228,13 @@ preflight() {
   echo "[BURN-MATRIX] preflight OK: 0 published host ports (netns isolation)"
   # Baseline the host's own listeners (a dev substrate may legitimately hold
   # canonical ports); the falsifier asserts no NEW host listeners post-run.
-  lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk '{print $9}' | sort -u \
-    > "$RESULTS_DIR/host-baseline.txt" || true
+  command -v lsof >/dev/null 2>&1 || {
+    echo "[SKIP] parallel-matrix: lsof absent, cannot capture host baseline" >&2
+    exit 3
+  }
+  # lsof exits 1 when no listeners match; that is a valid empty baseline.
+  { lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null || true; } | awk '{print $9}' | sort -u \
+    > "$RESULTS_DIR/host-baseline.txt"
 }
 
 # --- AZB-17 anti-vacuity court: shared network + shared DETS volume ----------
@@ -466,8 +478,12 @@ echo "[BURN-MATRIX] canary: cross-reads = 0 across $TOTAL cells"
 
 # Host-side falsifier check: after all waves, no NEW host listener on a
 # canonical smalt port vs the pre-run baseline (the netns law's host half).
-lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk '{print $9}' | sort -u \
-  > "$RESULTS_DIR/host-after.txt" || true
+command -v lsof >/dev/null 2>&1 || {
+  echo "[SKIP] parallel-matrix: lsof absent, cannot capture host-after listeners" >&2
+  exit 3
+}
+{ lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null || true; } | awk '{print $9}' | sort -u \
+  > "$RESULTS_DIR/host-after.txt"
 HOST_HITS=0
 for port in 9443 9444 8443 5672 5673 9545; do
   if grep -q ":$port " "$RESULTS_DIR/host-after.txt" && ! grep -q ":$port " "$RESULTS_DIR/host-baseline.txt" 2>/dev/null; then

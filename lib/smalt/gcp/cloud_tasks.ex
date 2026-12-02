@@ -36,7 +36,8 @@ defmodule Smalt.GCP.CloudTasks do
   end
 
   def create_task(project, loc, queue, body) do
-    with {:ok, q} <- get_queue(project, loc, queue) do
+    with {:ok, q} <- get_queue(project, loc, queue),
+         :ok <- Functions.validate_entry_point(body["functionEntryPoint"]) do
       tid = Map.get(body, "name") |> task_id()
       key = tkey(project, loc, queue, tid)
 

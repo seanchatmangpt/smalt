@@ -37,6 +37,8 @@ type Supervisor struct {
 	activeCmd  *exec.Cmd
 	mu         sync.Mutex
 	closed     bool
+	stop       chan struct{}
+	drainWG    sync.WaitGroup
 }
 
 // NewSupervisor initializes the supervisor and pre-binds the socket.
@@ -93,6 +95,7 @@ func NewSupervisor(opts SupervisorOptions) (*Supervisor, error) {
 		opts:       opts,
 		listener:   ln,
 		socketFile: sockFile,
+		stop:       make(chan struct{}),
 	}, nil
 }
 
@@ -149,15 +152,63 @@ func (s *Supervisor) SpawnWorker() (*exec.Cmd, error) {
 
 	// Graceful drain of previous worker
 	if oldCmd != nil && oldCmd.Process != nil {
-		go func(p *os.Process) {
-			// Give new worker a brief moment to enter Accept()
-			time.Sleep(35 * time.Millisecond)
-			_ = p.Signal(syscall.SIGTERM)
-			_ = oldCmd.Wait()
-		}(oldCmd.Process)
+		s.drainWG.Add(1)
+		go func(old *exec.Cmd) {
+			defer s.drainWG.Done()
+			// Dialability proves only that the socket is live (the supervisor's own
+			// listener fd accepts into the backlog), not that the new worker is in Accept().
+			if !waitDialable("unix", s.opts.SocketPath, 5*time.Second) {
+				fmt.Fprintf(s.opts.Stderr, "posh dev: socket %s not dialable; keeping previous worker (pid %d)\n",
+					s.opts.SocketPath, old.Process.Pid)
+				// Retain the old worker until Close, then drain it.
+				<-s.stop
+			}
+			terminateWithDeadline(old, drainKillAfter)
+		}(oldCmd)
 	}
 
 	return cmd, nil
+}
+
+// drainKillAfter is the grace period between SIGTERM and SIGKILL for a drained worker.
+const drainKillAfter = 5 * time.Second
+
+// terminateWithDeadline sends SIGTERM, escalates to SIGKILL after grace, and reaps the process.
+func terminateWithDeadline(c *exec.Cmd, grace time.Duration) {
+	if c == nil || c.Process == nil {
+		return
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = c.Wait()
+		close(exited)
+	}()
+	_ = c.Process.Signal(syscall.SIGTERM)
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-exited:
+	case <-timer.C:
+		_ = c.Process.Kill()
+		<-exited
+	}
+}
+
+// waitDialable polls a dial on network/addr until it succeeds or the deadline passes.
+// It reports whether a dial succeeded.
+func waitDialable(network, addr string, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	for {
+		if c, err := net.DialTimeout(network, addr, 100*time.Millisecond); err == nil {
+			c.Close()
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		// SLEEP-CLASS: POLL-STEP
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // Reload rebuilds the code and performs a zero-downtime hot-swap.
@@ -219,9 +270,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			return nil
 		case path := <-watcher.Events():
 			fmt.Fprintf(s.opts.Stderr, "posh dev: change detected in %s, reloading...\n", path)
-			if err := s.Reload(ctx); err != nil {
-				// Error already rendered via diagnostic engine
-			}
+			// Reload errors are already rendered via the diagnostic engine.
+			_ = s.Reload(ctx)
 		case err := <-watcher.Errors():
 			fmt.Fprintf(s.opts.Stderr, "posh dev: watcher error: %v\n", err)
 		}
@@ -236,11 +286,13 @@ func (s *Supervisor) Close() error {
 		return nil
 	}
 	s.closed = true
+	close(s.stop)
 
-	if s.activeCmd != nil && s.activeCmd.Process != nil {
-		_ = s.activeCmd.Process.Signal(syscall.SIGTERM)
-		_ = s.activeCmd.Wait()
+	if s.activeCmd != nil {
+		terminateWithDeadline(s.activeCmd, drainKillAfter)
 	}
+	// Join drain goroutines (they never take s.mu).
+	s.drainWG.Wait()
 
 	if s.socketFile != nil {
 		_ = s.socketFile.Close()

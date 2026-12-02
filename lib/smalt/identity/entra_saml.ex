@@ -40,14 +40,18 @@ defmodule Smalt.Identity.EntraSaml do
   @name_id_format_default "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified"
   @validity_seconds 5 * 60
   @clock_skew_seconds 60
-  @logout_request_re ~r/(<[\w.:-]*LogoutRequest\b.*<\/[\w.:-]*LogoutRequest>)/s
 
   plug Plug.Parsers,
     parsers: [:urlencoded],
-    pass: ["*/*"]
+    pass: ["*/*"],
+    length: 65_536
 
+  plug :secure_headers
   plug :match
   plug :dispatch
+
+  @doc false
+  def secure_headers(conn, opts), do: SamlIdp.secure_headers(conn, opts)
 
   get "/metadata" do
     conn
@@ -297,7 +301,7 @@ defmodule Smalt.Identity.EntraSaml do
   defp verify_slo_signature(request_xml, conn) do
     cond do
       SamlSlo.signed?(request_xml) ->
-        case SamlSlo.verify_enveloped_signature(request_xml, @logout_request_re) do
+        case SamlSlo.verify_logout_signature(request_xml) do
           :ok -> :ok
           {:error, _reason} -> {:error, "INVALID_SIGNATURE"}
         end

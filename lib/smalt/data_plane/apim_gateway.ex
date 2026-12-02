@@ -60,6 +60,7 @@ defmodule Smalt.DataPlane.ApimGateway do
   # would otherwise warn "set but never used" at the fail-closed compile.
   @rate_table :smalt_apim_rate
   @default_backend_timeout_ms 30_000
+  @max_forward_body_bytes 8_000_000
 
   # Hop-by-hop / connection-managed request headers never forwarded
   # (RFC 9110 §7.6.1); content-length/host are recomputed by Finch.
@@ -567,6 +568,9 @@ defmodule Smalt.DataPlane.ApimGateway do
          {:ok, resp} <- backend_request(conn, backend, rest, body) do
       relay(conn, resp)
     else
+      {:error, :body_too_large} ->
+        send_resp(conn, 413, "request body exceeds #{@max_forward_body_bytes} bytes")
+
       # backend_request/4 normalizes every failure to a binary reason.
       {:error, reason} ->
         backend_down(conn, reason)
@@ -579,9 +583,9 @@ defmodule Smalt.DataPlane.ApimGateway do
         {:ok, nil, conn}
 
       _ ->
-        case read_body(conn) do
+        case read_body(conn, length: @max_forward_body_bytes) do
           {:ok, body, conn} -> {:ok, body, conn}
-          {:more, body, conn} -> {:ok, body, conn}
+          {:more, _body, _conn} -> {:error, :body_too_large}
           {:error, reason} -> {:error, "backend request body unreadable: #{inspect(reason)}"}
         end
     end
@@ -596,7 +600,21 @@ defmodule Smalt.DataPlane.ApimGateway do
 
     timeout_ms = Application.get_env(:smalt, :apim_backend_timeout_ms, @default_backend_timeout_ms)
 
-    do_backend_request(method_atom(conn.method), url, headers, body, timeout_ms)
+    with :ok <- egress_check(url) do
+      do_backend_request(method_atom(conn.method), url, headers, body, timeout_ms)
+    end
+  end
+
+  # V2611: egress guard, default OFF (`config :smalt, :egress_guard, true` enables).
+  defp egress_check(url) do
+    if Application.get_env(:smalt, :egress_guard, false) do
+      case Smalt.EgressRouter.Peers.guard(url) do
+        :ok -> :ok
+        {:refused, reason} -> {:error, "backend egress refused: #{reason}"}
+      end
+    else
+      :ok
+    end
   end
 
   # The HTTP leg to the operation backend. Finch is the primary transport

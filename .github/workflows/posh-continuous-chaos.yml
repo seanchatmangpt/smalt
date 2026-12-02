@@ -158,8 +158,14 @@ jobs:
             go-cache-${{ runner.os }}-
 
       - name: Execute Fuzz Target (${{ matrix.target.fuzz }})
+        env:
+          DURATION_RAW: ${{ github.event.inputs.fuzz_duration || (github.event_name == 'schedule' && '5m' || '12s') }}
         run: |
-          DURATION="${{ github.event.inputs.fuzz_duration || (github.event_name == 'schedule' && '5m' || '12s') }}"
+          DURATION="$DURATION_RAW"
+          if ! [[ "$DURATION" =~ ^[0-9]+[smh]$ ]]; then
+            echo "invalid fuzz_duration: refusing" >&2
+            exit 1
+          fi
           echo "Fuzzing target ${{ matrix.target.fuzz }} in ${{ matrix.target.pkg }} for $DURATION..."
           go test ${{ matrix.target.pkg }} -fuzz=^${{ matrix.target.fuzz }}$ -fuzztime="$DURATION"
 

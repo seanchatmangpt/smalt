@@ -39,8 +39,15 @@ defmodule Smalt.Messaging.PartitionLog do
 
   Replay law: kafka-shaped payloads restore their broker-stamped base
   offset (bytes 0..7); bare payloads carry no offset field, so replay
-  assigns the serve-order offset (the current hwm of `{topic, partition}`),
-  which reproduces the original append-order offsets deterministically.
+  assigns the journal-order offset (a per-pass cursor per `{topic, partition}`
+  advancing by the parser's record count), which reproduces the original
+  append-order offsets deterministically and makes replay idempotent over an
+  intact table (frames already present by `{topic, partition, base}` are
+  skipped).
+
+  Index ownership: the ordered index (`<batches>_idx`) is created and owned by
+  the log server only; readers never create tables and see an empty result if
+  the index is absent.
   """
 
   use GenServer
@@ -60,18 +67,151 @@ defmodule Smalt.Messaging.PartitionLog do
 
   # -- stateless read helpers (over the named tables) ------------------------------
 
-  @doc "Idempotently ensure the instance's tables exist (server-owned)."
+  @doc """
+  Idempotently ensure the batches/next tables exist. The ordered index table
+  is NEVER created here: it is owned by the log server (created in `init/1`),
+  so a reader process can never become its owner and take it down on exit.
+  """
   @spec ensure_tables({atom(), atom()} | keyword()) :: :ok
   def ensure_tables(tables) do
     {batches, next} = table_pair(tables)
+    # Caller-created tables (any process other than the log server) carry
+    # `heir: :init`, so a short-lived reader that wins the creation race can
+    # never take the tables down with it when it exits.
+    new_table(batches, :set, :init)
+    new_table(next, :set, :init)
+    :ok
+  end
 
-    if :ets.info(batches) == :undefined do
-      :ets.new(batches, [:set, :named_table, :public, read_concurrency: true])
+  # Race-tolerant creation: a concurrent creator makes :ets.new raise
+  # ArgumentError (name taken), which is the success case here.
+  defp new_table(name, type, heir) do
+    if :ets.info(name) == :undefined do
+      opts = [type, :named_table, :public, read_concurrency: true]
+
+      opts =
+        case heir && Process.whereis(heir) do
+          pid when is_pid(pid) -> [{:heir, pid, []} | opts]
+          _ -> opts
+        end
+
+      try do
+        :ets.new(name, opts)
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
-    if :ets.info(next) == :undefined do
-      :ets.new(next, [:set, :named_table, :public, read_concurrency: true])
+    :ok
+  end
+
+  # Ownership law: each shared table is owned by the log server, or by a
+  # process that has named an heir (so it outlives its creator).
+  # Non-fatal policy: a shared table owned by another live process without an
+  # heir (e.g. created by a sibling server) is warned about, never a boot stop.
+  @typedoc """
+  Ownership class of a shared table relative to a log server pid:
+  `:owned` (the server owns it), `:heir_protected` (owned by `:init` after its
+  reader creator exited, or a live owner that named an heir), `:foreign_no_heir`
+  (a live other process owns it and no heir is named: it dies with that
+  process), `:absent`.
+  """
+  @type ownership :: :owned | :heir_protected | :foreign_no_heir | :absent
+
+  @doc """
+  Classify `table` against `server` (default: the calling process).
+  """
+  @spec ownership_status(atom(), pid() | nil) :: ownership()
+  def ownership_status(table, server \\ self()) do
+    case :ets.info(table, :owner) do
+      :undefined ->
+        :absent
+
+      owner when owner == server ->
+        :owned
+
+      owner ->
+        if owner == Process.whereis(:init) or :ets.info(table, :heir) != :none do
+          :heir_protected
+        else
+          :foreign_no_heir
+        end
     end
+  end
+
+  @doc """
+  Introspect ownership of the batches/next/index tables of an instance:
+  `%{table => ownership()}`. `server` is the log server's registered name or pid.
+  """
+  @spec table_ownership({atom(), atom()} | keyword(), GenServer.server()) :: %{
+          atom() => ownership()
+        }
+  def table_ownership(
+        tables \\ [batches: :smalt_kafka_batches, next: :smalt_kafka_next],
+        server \\ __MODULE__
+      ) do
+    {batches, next} = table_pair(tables)
+
+    pid =
+      case server do
+        p when is_pid(p) -> p
+        name -> GenServer.whereis(name)
+      end
+
+    Map.new([batches, next, index_table(batches)], fn t -> {t, ownership_status(t, pid)} end)
+  end
+
+  # Non-fatal by design (Kafka.Log / Aoq.Storage legitimately share the named
+  # tables): classify each table, log the foreign-no-heir case, and return the
+  # classification map. Never a boot stop.
+  defp verify_ownership(names) do
+    Map.new(names, fn t ->
+      status = ownership_status(t)
+
+      if status == :foreign_no_heir do
+        Logger.warning(
+          "partition_log: table #{inspect(t)} owned by #{inspect(:ets.info(t, :owner))} without heir; continuing"
+        )
+      end
+
+      {t, status}
+    end)
+  end
+
+  defp trim_watermark(batches, topic, p) do
+    case :ets.lookup(index_table(batches), {:trimmed, topic, p}) do
+      [{_, w}] when is_integer(w) -> w
+      _ -> 0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  @doc "Name of the shared ordered index table derived from the batches table name."
+  @spec index_table(atom()) :: atom()
+  def index_table(batches), do: :"#{batches}_idx"
+
+  # Upsert index rows + per-partition counters from the batches table, then
+  # delete stale rows. Never empties the index, so concurrent readers always
+  # see a populated (old or new) index. `{:trimmed, t, q}` watermark rows are
+  # retention state, not derived from batches, and are preserved.
+  defp rebuild_index(batches, idx) do
+    keys = :ets.select(batches, [{{{:"$1", :"$2", :"$3"}, :_}, [], [{{:"$1", :"$2", :"$3"}}]}])
+    desired = MapSet.new(keys)
+    counts = Enum.frequencies_by(keys, fn {t, q, _} -> {t, q} end)
+
+    Enum.each(keys, fn k -> :ets.insert(idx, {k}) end)
+    Enum.each(counts, fn {{t, q}, n} -> :ets.insert(idx, {{:count, t, q}, n}) end)
+
+    :ets.select(idx, [{{{:"$1", :"$2", :"$3"}}, [], [{{:"$1", :"$2", :"$3"}}]}])
+    |> Enum.each(fn k ->
+      unless MapSet.member?(desired, k), do: :ets.delete(idx, {elem(k, 0), elem(k, 1), elem(k, 2)})
+    end)
+
+    :ets.select(idx, [{{{:count, :"$1", :"$2"}, :_}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.each(fn {t, q} ->
+      unless Map.has_key?(counts, {t, q}), do: :ets.delete(idx, {:count, t, q})
+    end)
 
     :ok
   end
@@ -81,11 +221,14 @@ defmodule Smalt.Messaging.PartitionLog do
           non_neg_integer()
   def high_watermark(tables, topic, p) do
     {_batches, next} = table_pair(tables)
-    ensure_tables(tables)
 
-    case :ets.lookup(next, {topic, p}) do
-      [{{_, _}, n}] when is_integer(n) -> n
-      _ -> 0
+    try do
+      case :ets.lookup(next, {topic, p}) do
+        [{{_, _}, n}] when is_integer(n) -> n
+        _ -> 0
+      end
+    rescue
+      ArgumentError -> 0
     end
   end
 
@@ -99,16 +242,74 @@ defmodule Smalt.Messaging.PartitionLog do
         ]
   def fetch(tables, topic, p, fetch_offset) do
     {batches, _next} = table_pair(tables)
-    ensure_tables(tables)
+    idx = index_table(batches)
 
-    :ets.tab2list(batches)
-    |> Enum.filter(fn {{t, q, base}, %{count: c}} ->
-      t == topic and q == p and base + c > fetch_offset
-    end)
-    |> Enum.sort_by(fn {{_, _, base}, _} -> base end)
-    |> Enum.map(fn {{_t, _q, base}, %{raw: raw, count: c}} ->
-      %{base_offset: base, count: c, raw: raw}
-    end)
+    try do
+      start =
+        case :ets.prev(idx, {topic, p, fetch_offset + 1}) do
+          {^topic, ^p, _} = k -> k
+          _ -> :ets.next(idx, {topic, p, -1})
+        end
+
+      collect(batches, idx, topic, p, fetch_offset, start, [])
+    rescue
+      # Index/batches absent (server not started or mid-restart): empty, never
+      # a reader-created table.
+      ArgumentError -> []
+    end
+  end
+
+  defp collect(_b, _i, _t, _p, _off, :"$end_of_table", acc), do: Enum.reverse(acc)
+
+  defp collect(b, i, t, p, off, {t, p, base} = k, acc) do
+    acc =
+      case :ets.lookup(b, k) do
+        [{_, %{raw: raw, count: c}}] when base + c > off ->
+          [%{base_offset: base, count: c, raw: raw} | acc]
+
+        _ ->
+          acc
+      end
+
+    collect(b, i, t, p, off, :ets.next(i, k), acc)
+  end
+
+  defp collect(_b, _i, _t, _p, _off, _other, acc), do: Enum.reverse(acc)
+
+  @doc """
+  Like `fetch/4` but typed on retention trim: when `fetch_offset` is below the
+  earliest retained base of a partition that has been trimmed, returns
+  `{:error, :offset_trimmed, earliest}`; otherwise `{:ok, batches}`.
+  """
+  @spec fetch_checked(
+          {atom(), atom()} | keyword(),
+          String.t(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) ::
+          {:ok, [%{base_offset: non_neg_integer(), count: pos_integer(), raw: binary()}]}
+          | {:error, :offset_trimmed, non_neg_integer()}
+  def fetch_checked(tables, topic, p, fetch_offset) do
+    {batches, _next} = table_pair(tables)
+
+    # Trimmed-up-to watermark per partition, written only by drop_oldest.
+    wm = trim_watermark(batches, topic, p)
+
+    if fetch_offset < wm do
+      {:error, :offset_trimmed, wm}
+    else
+      rows = fetch(tables, topic, p, fetch_offset)
+
+      # Re-read after the fetch: a trim that landed in between may have
+      # dropped rows at/after fetch_offset, so the result would silently skip.
+      wm2 = trim_watermark(batches, topic, p)
+
+      if fetch_offset < wm2 do
+        {:error, :offset_trimmed, wm2}
+      else
+        {:ok, rows}
+      end
+    end
   end
 
   # -- write path (the named GenServer, single-writer law) --------------------------
@@ -150,10 +351,21 @@ defmodule Smalt.Messaging.PartitionLog do
       replayed: 0
     }
 
-    ensure_tables(state.tables)
-    replayed = do_replay_sealed(state)
+    # Server-created tables are owned by this process (no heir); tables a
+    # reader already created carry an heir and survive their creator.
+    new_table(batches_table, :set, nil)
+    new_table(next_table, :set, nil)
+    # The index is server-owned: created here, in the log process.
+    new_table(index_table(batches_table), :ordered_set, nil)
 
-    if replayed > 0 do
+    _classes = verify_ownership([batches_table, next_table, index_table(batches_table)])
+
+    # Rows left in a heir-owned (reader-created) table by a previous server run
+    # are folded into the fresh server-owned index by reconcile/1.
+    replayed = do_replay_sealed(state)
+    reconcile(state)
+
+    if is_integer(replayed) and replayed > 0 do
       Logger.info("[#{state.log_prefix}] replayed #{replayed} batch(es) from sealed journal")
     end
 
@@ -175,7 +387,9 @@ defmodule Smalt.Messaging.PartitionLog do
 
   @impl true
   def handle_call(:replay_sealed, _from, state) do
-    {:reply, do_replay_sealed(state), state}
+    n = do_replay_sealed(state)
+    reconcile(state)
+    {:reply, n, state}
   end
 
   # -- internals -----------------------------------------------------------------
@@ -209,6 +423,7 @@ defmodule Smalt.Messaging.PartitionLog do
           }})
 
           :ets.insert(next_table(state), {{topic, p}, base + count})
+          trim_retention(state, topic, p, base)
           fan_out(state.fan_out, topic, p, records)
           {:ok, base, count}
 
@@ -218,6 +433,89 @@ defmodule Smalt.Messaging.PartitionLog do
           # fake ack. (prose verbatim)
           {:error, {:journal_down, reason}}
       end
+    end
+  end
+
+  @default_max_batches 1_000_000
+
+  @doc """
+  Retention cap per partition: `Application.get_env(:smalt, :partition_log_max_batches)`,
+  default #{@default_max_batches}. Non-positive-integer values fall back to the default.
+  """
+  @spec max_batches() :: pos_integer()
+  def max_batches do
+    case Application.get_env(:smalt, :partition_log_max_batches, @default_max_batches) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> @default_max_batches
+    end
+  end
+
+  # Retention: keep only the newest `max_batches()` batches of {topic, p}.
+  # Only the batches table is trimmed; the next-offset row (high watermark)
+  # is untouched, so offsets stay monotonic and hwm never regresses. Fetch
+  # of a trimmed offset returns the surviving batches (base + count >
+  # fetch_offset filter), never a crash. The O(1) table-size check keeps
+  # the below-cap path free of scans.
+  #
+  # Per-partition accounting lives in a server-owned, public-read ordered_set
+  # index (`<batches>_idx`): rows `{{topic, p, base}}` (oldest = smallest key,
+  # O(log n)), one counter row `{{:count, topic, p}, n}`, and one retention
+  # watermark row `{{:trimmed, topic, p}, up_to}` (offsets below `up_to` were
+  # trimmed; set only by drop_oldest). The index is created in init/1 and
+  # rebuilt by upsert+delete-stale in reconcile/1 (covers journal-replayed
+  # batches), so readers never see it empty. Each produce is O(log n); only
+  # the partition's own count gates the trim.
+  defp trim_retention(state, topic, p, base) do
+    batches = batches_table(state)
+    idx = index_table(batches)
+    ckey = {:count, topic, p}
+
+    :ets.insert(idx, {{topic, p, base}})
+    n = :ets.update_counter(idx, ckey, 1, {ckey, 0})
+
+    drop_oldest(batches, idx, topic, p, n - max_batches())
+    :ok
+  end
+
+  # Rebuild index + counters from the batches table (covers replayed batches),
+  # then enforce the retention cap on every partition — durable across restart.
+  defp reconcile(state) do
+    batches = batches_table(state)
+    idx = index_table(batches)
+    rebuild_index(batches, idx)
+
+    :ets.select(idx, [{{{:count, :"$1", :"$2"}, :"$3"}, [], [{{:"$1", :"$2", :"$3"}}]}])
+    |> Enum.each(fn {t, q, n} -> drop_oldest(batches, idx, t, q, n - max_batches()) end)
+
+    :ok
+  end
+
+  defp drop_oldest(_batches, _idx, _topic, _p, excess) when excess <= 0, do: :ok
+
+  defp drop_oldest(batches, idx, topic, p, excess) do
+    case :ets.next(idx, {topic, p, -1}) do
+      {^topic, ^p, b} = k when is_integer(b) ->
+        c =
+          case :ets.lookup(batches, k) do
+            [{_, %{count: c}}] when is_integer(c) -> c
+            _ -> 1
+          end
+
+        # Watermark first: a reader seeing the batch gone must see the trim.
+        wkey = {:trimmed, topic, p}
+        prev = case :ets.lookup(idx, wkey) do
+          [{_, w}] -> w
+          _ -> 0
+        end
+
+        :ets.insert(idx, {wkey, max(prev, b + c)})
+        :ets.delete(idx, k)
+        :ets.delete(batches, k)
+        :ets.update_counter(idx, {:count, topic, p}, -1)
+        drop_oldest(batches, idx, topic, p, excess - 1)
+
+      _ ->
+        :ok
     end
   end
 
@@ -283,65 +581,103 @@ defmodule Smalt.Messaging.PartitionLog do
 
   defp stored_count(_), do: {:ok, 1}
 
+  # Always returns a replayed-frame count (integer). Discovery refusals are
+  # logged typed and count as 0 — never an {:error, _} leaking into callers.
+  # Bare-payload offsets are assigned from a per-pass ordinal cursor (journal
+  # order), not the live hwm, so replaying onto an intact table is idempotent.
   defp do_replay_sealed(%{dir: dir, log_prefix: prefix} = state) do
-    with {:ok, segs} <- JournalReader.discover_sealed_segments(dir) do
-      Enum.reduce(segs, 0, fn seg, acc ->
-        case JournalReader.read_sealed_segment(seg) do
-          {:ok, frames} ->
-            Enum.reduce(frames, acc, fn f, n ->
-              if f.event_type == state.event_type, do: restore_frame(state, f, n + 1), else: n
-            end)
+    case JournalReader.discover_sealed_segments(dir) do
+      {:ok, segs} ->
+        {n, _cursor} = replay_segments(state, segs)
+        n
 
-          {:error, reason} ->
-            # Sealed-reader integrity refusal is fail-closed upstream: a
-            # refusal here logs typed and skips the segment — replay is
-            # best-effort at boot because the reader already quarantined
-            # completeness failures; integrity failures remain loud.
-            # (prose verbatim)
-            Logger.error(
-              "[#{prefix}] sealed segment replay refused (#{Path.basename(seg)}): #{inspect(reason)}"
-            )
-
-            acc
-        end
-      end)
+      other ->
+        Logger.error("[#{prefix}] sealed segment discovery refused: #{inspect(other)}")
+        0
     end
   end
 
-  defp restore_frame(state, f, n) do
+  defp replay_segments(%{log_prefix: prefix} = state, segs) do
+    Enum.reduce(segs, {0, %{}}, fn seg, acc ->
+      case JournalReader.read_sealed_segment(seg) do
+        {:ok, frames} ->
+          Enum.reduce(frames, acc, fn f, {n, cur} = a ->
+            if f.event_type == state.event_type do
+              restore_frame(state, f, n, cur)
+            else
+              a
+            end
+          end)
+
+        {:error, reason} ->
+          # Sealed-reader integrity refusal is fail-closed upstream: a
+          # refusal here logs typed and skips the segment — replay is
+          # best-effort at boot because the reader already quarantined
+          # completeness failures; integrity failures remain loud.
+          Logger.error(
+            "[#{prefix}] sealed segment replay refused (#{Path.basename(seg)}): #{inspect(reason)}"
+          )
+
+          acc
+      end
+    end)
+  end
+
+  defp restore_frame(state, f, n, cursor) do
     {batches, next} = state.tables
-    base = base_offset_of(state, f)
+    {base, count, cursor} = frame_base(state, f, cursor)
     key = {f.key, f.table_id, base}
 
-    count =
-      case stored_count(f.payload) do
-        {:ok, c} -> c
-        _ -> 1
-      end
+    # Frames below the retention watermark were dropped on purpose: never
+    # resurrect them (the cursor above still advanced, keeping offsets exact).
+    # Only actually-inserted frames count toward the replay total.
+    cond do
+      base < trim_watermark(batches, f.key, f.table_id) ->
+        {n, cursor}
 
-    unless :ets.member(batches, key) do
-      :ets.insert(batches, {key, %{raw: f.payload, count: count, event_type: f.event_type}})
+      :ets.member(batches, key) ->
+        {n, cursor}
 
-      {t, q, base} = key
-      cur = high_watermark(state.tables, t, q)
-      if base + count > cur, do: :ets.insert(next, {{t, q}, base + count})
+      true ->
+        :ets.insert(batches, {key, %{raw: f.payload, count: count, event_type: f.event_type}})
+
+        {t, q, base} = key
+        cur = high_watermark(state.tables, t, q)
+        if base + count > cur, do: :ets.insert(next, {{t, q}, base + count})
+        {n + 1, cursor}
     end
-
-    n
   end
 
-  # Base-offset face of a stored frame (replay law, moduledoc): kafka-shaped
-  # payloads carry the broker-stamped base in bytes 0..7 (verbatim); bare
-  # payloads (AoQ face) carry none, so replay assigns the serve-order
-  # offset — the current hwm of {topic, partition}.
-  defp base_offset_of(state, f) do
+  # Base offset + record count of a stored frame (replay law, moduledoc).
+  # Kafka-shaped payloads carry the broker-stamped base in bytes 0..7. Bare
+  # payloads (AoQ face) carry none: replay assigns the journal-order offset
+  # from a per-pass cursor per {topic, partition} (the original append-order
+  # offsets), advancing by the parser-reported record count.
+  defp frame_base(state, f, cursor) do
     if kafka_batch_shape?(f.payload) do
-      case f.payload do
-        <<base::signed-integer-size(64), _::binary>> -> base
-        _ -> 0
-      end
+      count =
+        case stored_count(f.payload) do
+          {:ok, c} -> c
+          _ -> 1
+        end
+
+      base =
+        case f.payload do
+          <<base::signed-integer-size(64), _::binary>> -> base
+          _ -> 0
+        end
+
+      {base, count, cursor}
     else
-      high_watermark(state.tables, f.key, f.table_id)
+      count =
+        case parser(state.parser, f.payload) do
+          {:ok, c, _} when is_integer(c) and c > 0 -> c
+          _ -> 1
+        end
+
+      ck = {f.key, f.table_id}
+      base = Map.get(cursor, ck, 0)
+      {base, count, Map.put(cursor, ck, base + count)}
     end
   end
 

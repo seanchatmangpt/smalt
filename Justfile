@@ -147,11 +147,11 @@ eh-smoke:
 mutation-court:
     @python3 scripts/mutation_court.py
 
-# Six fail-closed invariant gates (cosmos ETag CAS, blob WORM, ledger chain,
-# queue capacity, lock clamp, appconfig ETag CAS), each booting its own
+# Seven fail-closed invariant gates (cosmos ETag CAS, blob WORM, ledger chain,
+# queue capacity, lock clamp, appconfig ETag CAS, test-isolation leak), each booting its own
 # substrate on private ports. Non-vacuity: a gate exits 0 only if the positive
 # capture passes AND every negative fixture is refused (gates/common.py:9-13).
-# Receipts: tmp/invariant-gates/<gate>-receipt.json (6, written fresh).
+# Receipts: tmp/invariant-gates/<gate>-receipt.json (7, written fresh).
 @invariant-gates:
     python3 scripts/invariant_gates.py
 
@@ -328,4 +328,11 @@ import 'justfile.d/65-ports.just'
 
 # Cross-repo Meta Court (smalt slice)
 meta-court:
-    python3 /Users/sac/ggen-marketplace/scripts/meta_court.py --repo smalt
+    #!/usr/bin/env bash
+    set -u
+    MP="${GGEN_MARKETPLACE:-../ggen-marketplace}"
+    if [ ! -f "$MP/scripts/meta_court.py" ]; then
+        echo "[LOUD_SKIP] ggen-marketplace not found at $MP; set GGEN_MARKETPLACE"
+        exit 3
+    fi
+    exec python3 "$MP/scripts/meta_court.py" --repo smalt

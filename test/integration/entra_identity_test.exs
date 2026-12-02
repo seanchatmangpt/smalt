@@ -9,6 +9,7 @@ defmodule Smalt.Identity.EntraIdentityTest do
   """
 
   use ExUnit.Case, async: false
+  import SmaltTest.AssertEventually, only: [assert_eventually: 2]
 
   alias Smalt.Identity.AcaIdentity
   alias Smalt.Identity.EntraClaims
@@ -23,7 +24,6 @@ defmodule Smalt.Identity.EntraIdentityTest do
   @redis_aud "https://redis.azure.com/"
   @sp "http://127.0.0.1:18080"
   @acs "http://127.0.0.1:18080/saml/acs"
-  @logout_request_re ~r/(<[\w.:-]*LogoutRequest\b.*<\/[\w.:-]*LogoutRequest>)/s
 
   # ==================================================================
   # EntraClaims - the exact claims.ts contract
@@ -296,35 +296,29 @@ defmodule Smalt.Identity.EntraIdentityTest do
   defp unique, do: :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)
 
   # Real HTTP over the private Bandit listeners (bounded poll, no sleeps).
-  defp wait_until(url), do: wait_until(url, 500)
-  defp wait_until(_url, 0), do: flunk("listener never came up")
+  defp wait_until(url) do
+    assert_eventually(
+      fn ->
+        match?({:ok, _}, :httpc.request(:get, {String.to_charlist(url), []}, [], []))
+      end,
+      timeout: 5_000,
+      interval: 10
+    )
 
-  defp wait_until(url, tries) do
-    case :httpc.request(:get, {String.to_charlist(url), []}, [], []) do
-      {:ok, _} -> :ok
-      {:error, _} ->
-        Process.sleep(10) # SLEEP-CLASS: POLL-STEP (bounded listener poll)
-        wait_until(url, tries - 1)
-    end
+    :ok
   end
 
-  defp wait_until_token(base), do: wait_until_token(base, 500)
-  defp wait_until_token(_base, 0), do: flunk("identity listener never came up")
-
-  defp wait_until_token(base, tries) do
+  defp wait_until_token(base) do
     url = String.to_charlist(base <> "/?api-version=2019-08-01&resource=x")
-
     hdrs = [{~c"x-identity-header", ~c"probe"}]
-    case :httpc.request(:get, {url, hdrs}, [], []) do
-      {:ok, {{_, 400, _}, _, _}} -> :ok
-      {:ok, {{_, _, _}, _, _}} -> :ok
-      {:error, _} ->
-        # SLEEP-CLASS: POLL-STEP — bounded retry backoff step inside the
-        # wait_until_token poll loop; the observable is the HTTP request
-        # outcome itself, re-probed each iteration with a 500-try bound.
-        Process.sleep(10)
-        wait_until_token(base, tries - 1)
-    end
+
+    assert_eventually(
+      fn -> match?({:ok, {{_, _, _}, _, _}}, :httpc.request(:get, {url, hdrs}, [], [])) end,
+      timeout: 5_000,
+      interval: 10
+    )
+
+    :ok
   end
 
   defp http_get(url) do

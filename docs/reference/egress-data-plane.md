@@ -61,7 +61,11 @@ Generated from `docs/ERROR_CODES.md` `egress` / `egress-auth` rows:
   SecretNotFound, TransactionNotFound
 - 409: ContainerAlreadyExists, ContainerLocked, WriteConflict
 - 412: PreconditionFailed
-- 413: RequestBodyTooLarge
+- 413: RequestBodyTooLarge (body cap 8,000,000 bytes: `@max_body_bytes` at
+  `lib/smalt/cosmos_authz_plug.ex:14` emits 413 `RequestEntityTooLarge` at `:145`;
+  the same 8,000,000 `@max_read_body_bytes` at `lib/smalt/egress_router.ex:592`
+  caps the GCP JSON body read, where an oversize body is treated as an empty
+  payload (`egress_router.ex:603-604`), not a 413)
 - 415: UnsupportedMediaType
 - 416: InvalidRange
 - 5xx: 500 BlobResponseEncodeFailure / InternalError,

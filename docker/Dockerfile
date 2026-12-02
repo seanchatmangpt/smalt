@@ -159,7 +159,14 @@ RUN mix release smalt --path /app/_release
 COPY config/env /tmp/burn-env/
 RUN for d in /app/_release/releases/*/; do mkdir -p "$d/env" \
       && cp /tmp/burn-env/*.exs "$d/env/" ; done && rm -rf /tmp/burn-env
-EXPOSE 9443 9444 8443 5672 5673 9545
-CMD ["/app/_release/bin/smalt", "start"]
 # POSH membrane binary (POSH-005 sidecar) rides the release image.
 COPY --from=posh-build /posh-src/bin/posh /posh/bin/posh
+# W233: unprivileged runtime user (uid 10001). Chown only runtime-writable
+# paths (release dir, /smalt cert dir); deps/_build stay root-owned, readable.
+RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app -h /tmp app \
+ && mkdir -p /smalt/.smalt \
+ && chown 10001:10001 /smalt /smalt/.smalt \
+ && chown -R 10001:10001 /app/_release
+USER 10001:10001
+EXPOSE 9443 9444 8443 5672 5673 9545
+CMD ["/app/_release/bin/smalt", "start"]

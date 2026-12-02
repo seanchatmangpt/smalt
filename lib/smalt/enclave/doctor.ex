@@ -174,23 +174,9 @@ defmodule Smalt.Enclave.Doctor do
       op_id = op_key()
       poll_to_terminal(op_id, topic_api, opts)
 
-      # SHIM-COURT: scope the retention-0 setting so a following check sees
-      # the original env (previously leaked :lro_retention_ms 0 permanently).
-      prior_retention = Application.get_env(:smalt, :lro_retention_ms)
-      Application.put_env(:smalt, :lro_retention_ms, 0)
-
-      try do
-        # SLEEP-CLASS: SIGNALABLE-PENDING-REDESIGN — eviction_pass reads env
-        # synchronously instead (settle-delay removal); redesign:
-        # docs/jira/v26.10.18/rewrite-drafts/lib-redesign-wasm-lro.md
-        Process.sleep(10)
-        :ok = Smalt.ArmGateway.LRO.Sweeper.eviction_pass()
-      after
-        case prior_retention do
-          nil -> Application.delete_env(:smalt, :lro_retention_ms)
-          value -> Application.put_env(:smalt, :lro_retention_ms, value)
-        end
-      end
+      # Explicit retention-0 pass: no global env mutation and no settle delay
+      # (retention 0 is inclusive of the cutoff millisecond).
+      :ok = Smalt.ArmGateway.LRO.Sweeper.eviction_pass(0)
 
       after_state = snapshot()
 
@@ -259,9 +245,7 @@ defmodule Smalt.Enclave.Doctor do
           raise "doctor: LRO op #{path} never reached terminality: #{inspect(body)}"
         end
 
-        # SLEEP-CLASS: SIGNALABLE-PENDING-REDESIGN — poll step; candidate to
-        # fold into LRO.await shared poll primitive; redesign:
-        # docs/jira/v26.10.18/rewrite-drafts/lib-redesign-wasm-lro.md
+        # SLEEP-CLASS: POLL-STEP — bounded poll step on LRO status, deadline-checked above.
         Process.sleep(20)
         do_poll(path, api, opts, deadline)
 

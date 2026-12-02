@@ -5,6 +5,7 @@ defmodule Smalt.GCP.Storage.Server do
   `call/2` applies `fun :: state -> {:ok, st, reply} | {:ok, st} | {:incomplete, st, n} | {:error, _}`.
   """
   use GenServer
+  require Logger
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, :ok, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -29,7 +30,9 @@ defmodule Smalt.GCP.Storage.Server do
         {:error, _} = e -> {:reply, e, st}
       end
     rescue
-      e -> {:reply, {:error, %{status: 500, reason: "backendError", message: Exception.message(e)}}, st}
+      e ->
+        Logger.error("GCS storage handler crashed: " <> Exception.format(:error, e, __STACKTRACE__))
+        {:reply, {:error, %{status: 500, reason: "backendError", message: "Internal error"}}, st}
     end
   end
 end

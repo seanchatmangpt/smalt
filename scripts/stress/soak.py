@@ -234,9 +234,29 @@ def boot_substrate():
     cmd = ["elixir", "--sname", SUB_NODE, "--cookie", COOKIE, "-S", "mix", "run",
            "--no-start", "-e", eval_code, "--no-halt"]
     return subprocess.Popen(cmd, cwd=REPO, env=env,
-                            stdout=open("/tmp/soak-substrate.log", "ab"),
+                            stdout=open(os.path.join(private_dir(STATE_DIR), "soak-substrate.log"), "ab"),
                             stderr=subprocess.STDOUT,
                             start_new_session=True)  # own group: killpg teardown (lens-5 cycle 2)
+
+
+def private_dir(path):
+    """Create/validate a 0700 dir owned by the current uid; refuse (exit 1)
+    on a symlink, non-dir, or foreign-owned path (pre-planted /tmp dir)."""
+    if os.path.islink(path):
+        print(f"[soak] ERROR: refusing symlinked dir {path}", file=sys.stderr)
+        sys.exit(1)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if not os.path.isdir(path) or st.st_uid != os.getuid():
+        print(f"[soak] ERROR: {path} not a dir owned by uid {os.getuid()}",
+              file=sys.stderr)
+        sys.exit(1)
+    os.chmod(path, 0o700)
+    return path
+
+
+# Stable per-user 0700 dir: soak log (append) + results persist across runs.
+STATE_DIR = f"/tmp/smalt-stress-{os.getuid()}"
 
 
 def ets_snapshot():
@@ -444,11 +464,12 @@ def main():
     for r in reasons:
         print(f"  - {r}")
 
-    with open("/tmp/soak-results.json", "w") as f:
+    results_path = os.path.join(private_dir(STATE_DIR), "soak-results.json")
+    with open(results_path, "w") as f:
         json.dump({"verdict": verdict, "reasons": reasons, "reqs": reqs,
                    "by_cat": by_cat, "errors": errors,
                    "error_rate": error_rate, "samples": soak.samples}, f, indent=1)
-    print("[soak] raw samples -> /tmp/soak-results.json")
+    print(f"[soak] raw samples -> {results_path}")
 
     if proc:
         _substrate.kill_substrate(proc)  # group kill (lens-5 cycle 2)

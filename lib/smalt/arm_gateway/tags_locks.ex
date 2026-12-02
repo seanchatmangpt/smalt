@@ -102,9 +102,17 @@ defmodule Smalt.ArmGateway.TagsLocks do
             incoming = tags_in(body)
             merged = merge_tags(Map.get(rec, "tags") || %{}, incoming, mode)
             rec = Map.put(rec, "tags", normalize_tags(merged))
-            Store.put(:smalt_resources, res_id_low(res_id), rec)
-            ProviderState.touch_lifecycle(res_id)
-            {:ok, rec}
+
+            # Cap check (touch_lifecycle) precedes the store write: a refused
+            # write persists nothing.
+            case ProviderState.touch_lifecycle(res_id) do
+              :ok ->
+                Store.put(:smalt_resources, res_id_low(res_id), rec)
+                {:ok, rec}
+
+              {:error, :row_cap_exceeded} ->
+                :row_cap_exceeded
+            end
 
           :error ->
             :error

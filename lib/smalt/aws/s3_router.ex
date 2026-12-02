@@ -26,8 +26,14 @@ defmodule Smalt.AWS.S3.Router do
   end
 
   defp serve(conn, opts) do
-    {:ok, body, conn} = read_body(conn, length: 64_000_000)
+    case Smalt.HTTP.CappedBody.read(conn, 64_000_000) do
+      {:ok, body, conn} -> serve_body(conn, body, opts)
+      {:too_large, conn} -> error(conn, 413, "EntityTooLarge", "Your proposed upload exceeds the maximum allowed size")
+      {:error, _reason, conn} -> error(conn, 400, "IncompleteBody", "The request body terminated unexpectedly")
+    end
+  end
 
+  defp serve_body(conn, body, opts) do
     case if(Keyword.get(opts, :verify, true), do: SigV4.verify(conn, body, Keyword.fetch!(opts, :creds)), else: {:ok, nil}) do
       {:ok, _} -> route(conn, body, opts)
       {:error, :mismatch} -> error(conn, 403, "SignatureDoesNotMatch", "The request signature we calculated does not match the signature you provided.")
@@ -49,14 +55,32 @@ defmodule Smalt.AWS.S3.Router do
     end
   end
 
+  # nil passes through as {:ok, nil}; non-integer text is :error (never raises).
+  defp parse_int(nil), do: {:ok, nil}
+
+  defp parse_int(s) when is_binary(s) do
+    with true <- Regex.match?(~r/\A[0-9]+\z/, s),
+         {n, ""} <- Integer.parse(s) do
+      {:ok, n}
+    else
+      _ -> :error
+    end
+  end
+
+  defp invalid_argument(conn, msg), do: error(conn, 400, "InvalidArgument", msg)
+
   defp bucket(conn, "PUT", b, _q, s), do: reply(conn, Server.update(s, &S3.create_bucket(&1, b)), fn _ -> send_resp(put_resp_header(conn, "location", "/" <> b), 200, "") end)
   defp bucket(conn, "HEAD", b, _q, s), do: reply(conn, Server.read(s, &S3.head_bucket(&1, b)), fn _ -> send_resp(conn, 200, "") end, true)
   defp bucket(conn, "DELETE", b, _q, s), do: reply(conn, Server.update(s, &S3.delete_bucket(&1, b)), fn _ -> send_resp(conn, 204, "") end)
 
   defp bucket(conn, "GET", b, q, s) do
-    o = %{prefix: q["prefix"], delimiter: q["delimiter"], start_after: q["continuation-token"] || q["start-after"],
-          max_keys: if(q["max-keys"], do: String.to_integer(q["max-keys"]))}
-    reply(conn, Server.read(s, &S3.list_objects(&1, b, o)), fn r -> xml(conn, 200, list_xml(b, q, r)) end)
+    with {:ok, max_keys} <- parse_int(q["max-keys"]) do
+      o = %{prefix: q["prefix"], delimiter: q["delimiter"], start_after: q["continuation-token"] || q["start-after"],
+            max_keys: max_keys}
+      reply(conn, Server.read(s, &S3.list_objects(&1, b, o)), fn r -> xml(conn, 200, list_xml(b, q, r)) end)
+    else
+      :error -> invalid_argument(conn, "max-keys must be an integer")
+    end
   end
 
   defp bucket(conn, _, _, _, _), do: error(conn, 405, "MethodNotAllowed", "The specified method is not allowed against this resource.")
@@ -70,14 +94,25 @@ defmodule Smalt.AWS.S3.Router do
 
   defp object(conn, "POST", b, k, %{"uploadId" => id}, body, s, o) do
     parts = Regex.scan(~r/<Part>\s*<PartNumber>(\d+)<\/PartNumber>\s*<ETag>(.*?)<\/ETag>\s*<\/Part>/s, body)
-            |> Enum.map(fn [_, n, e] -> {String.to_integer(n), String.replace(e, "&quot;", "\"")} end)
+            |> Enum.flat_map(fn [_, n, e] ->
+              case parse_int(n) do
+                {:ok, num} when is_integer(num) -> [{num, String.replace(e, "&quot;", "\"")}]
+                _ -> []
+              end
+            end)
     reply(conn, Server.update(s, &S3.complete_multipart(&1, id, parts, %{min_part: Keyword.get(o, :min_part, 5 * 1024 * 1024)})), fn obj ->
       xml(conn, 200, ~s(<CompleteMultipartUploadResult><Bucket>#{esc(b)}</Bucket><Key>#{esc(k)}</Key><ETag>#{esc(obj.etag)}</ETag></CompleteMultipartUploadResult>))
     end)
   end
 
   defp object(conn, "PUT", _b, _k, %{"uploadId" => id, "partNumber" => n}, body, s, _o) do
-    reply(conn, Server.update(s, &S3.upload_part(&1, id, String.to_integer(n), body)), fn e -> send_resp(put_resp_header(conn, "etag", e), 200, "") end)
+    case parse_int(n) do
+      {:ok, num} when is_integer(num) ->
+        reply(conn, Server.update(s, &S3.upload_part(&1, id, num, body)), fn e -> send_resp(put_resp_header(conn, "etag", e), 200, "") end)
+
+      _ ->
+        invalid_argument(conn, "Part number must be an integer between 1 and 10000, inclusive")
+    end
   end
 
   defp object(conn, "DELETE", _b, _k, %{"uploadId" => id}, _body, s, _o), do: reply(conn, Server.update(s, &S3.abort_multipart(&1, id)), fn _ -> send_resp(conn, 204, "") end)

@@ -49,6 +49,9 @@ defmodule Smalt.ConfidentialLedger.Service do
   alias Smalt.Sync.Receipt
 
   @certify_interval_ms 2_000
+  @max_txs 1_000_000
+  # certify does segment I/O; the default 5s call timeout is too tight
+  @certify_call_timeout_ms 30_000
 
   ## -- client API -------------------------------------------------------------
 
@@ -63,7 +66,7 @@ defmodule Smalt.ConfidentialLedger.Service do
   `{:ok, tx_id}` (`"N.1"`) or `{:error, :ledger_degraded}` — a degraded sink
   records no transaction (never silently committed).
   """
-  @spec append(term()) :: {:ok, String.t()} | {:error, :ledger_degraded}
+  @spec append(term()) :: {:ok, String.t()} | {:error, :ledger_degraded | :invalid_contents}
   def append(contents) do
     GenServer.call(__MODULE__, {:append, contents})
   end
@@ -72,8 +75,8 @@ defmodule Smalt.ConfidentialLedger.Service do
   Forces one certification pass (the seal-ladder read). Exposed for courts
   and for callers that must not wait for the tick.
   """
-  @spec certify() :: :ok
-  def certify, do: GenServer.call(__MODULE__, :certify)
+  @spec certify() :: :ok | {:error, {:segments_refused, pos_integer()}}
+  def certify, do: GenServer.call(__MODULE__, :certify, @certify_call_timeout_ms)
 
   @doc """
   `{:ok, %{"transactionId" => id, "contents" => contents, "state" => "Committed" | "Pending"}}`,
@@ -181,6 +184,7 @@ defmodule Smalt.ConfidentialLedger.Service do
        dir: dir,
        sink: sink,
        interval: interval,
+       max_txs: Keyword.get(opts, :max_txs, @max_txs),
        issuer: Keyword.get(opts, :issuer, "urn:smalt:acl:default_ledger"),
        # tx_id => %{seq, contents, state: :pending | {:committed, seg_name}}
        txs: %{},
@@ -199,18 +203,31 @@ defmodule Smalt.ConfidentialLedger.Service do
   @impl true
   def handle_call({:append, contents}, _from, state) do
     case sink_mode(state.sink) do
+      :active when map_size(state.txs) >= state.max_txs ->
+        # bounded state: a full in-memory index refuses (503 via the router's
+        # :ledger_degraded arm) rather than growing without limit
+        {:reply, {:error, :ledger_degraded}, state}
+
       :active ->
-        payload = Jason.encode!(contents)
+        case Jason.encode(contents) do
+          {:ok, payload} ->
+            case JournalSink.append(state.sink, 1, 0, "acl", payload) do
+              {:ok, seq} ->
+                tx_id = "#{seq}.1"
 
-        case JournalSink.append(state.sink, 1, 0, "acl", payload) do
-          {:ok, seq} ->
-            tx_id = "#{seq}.1"
+                {:reply, {:ok, tx_id},
+                 %{
+                   state
+                   | txs: Map.put(state.txs, tx_id, %{seq: seq, contents: contents, state: :pending})
+                 }}
 
-            {:reply, {:ok, tx_id},
-             %{state | txs: Map.put(state.txs, tx_id, %{seq: seq, contents: contents, state: :pending})}}
+              {:error, _} ->
+                {:reply, {:error, :ledger_degraded}, state}
+            end
 
           {:error, _} ->
-            {:reply, {:error, :ledger_degraded}, state}
+            # unencodable contents must not crash the ledger server
+            {:reply, {:error, :invalid_contents}, state}
         end
 
       :degraded ->
@@ -219,7 +236,12 @@ defmodule Smalt.ConfidentialLedger.Service do
   end
 
   def handle_call(:certify, _from, state) do
-    {:reply, :ok, run_certify(state)}
+    new_state = run_certify(state)
+
+    refused = Enum.count(new_state.segs, fn {_name, rec} -> rec[:status] == :refused end)
+
+    reply = if refused == 0, do: :ok, else: {:error, {:segments_refused, refused}}
+    {:reply, reply, new_state}
   end
 
   def handle_call({:transaction, tx_id}, _from, state) do
@@ -259,8 +281,13 @@ defmodule Smalt.ConfidentialLedger.Service do
   # by the SJ-2 reader and folded into the sha256-chain.
   defp run_certify(state) do
     maybe_seal(state.sink)
-    {:ok, segs} = JournalReader.discover_sealed_segments(state.dir)
+    case JournalReader.discover_sealed_segments(state.dir) do
+      {:ok, segs} -> certify_segments(state, segs)
+      _ -> state
+    end
+  end
 
+  defp certify_segments(state, segs) do
     segs =
       Enum.reduce(segs, state.segs, fn seg_path, acc ->
         name = Path.basename(seg_path)

@@ -124,9 +124,13 @@ defmodule Smalt.ServengineSim.CorsParity do
             maybe_halt_disallowed(conn, opts)
 
           allow_origin ->
-            conn
-            |> put_cors_base_headers(allow_origin, allow_credentials?, opts)
-            |> maybe_handle_preflight(opts)
+            if preflight_method_refused?(conn, opts) do
+              conn |> send_resp(:forbidden, "") |> halt()
+            else
+              conn
+              |> put_cors_base_headers(allow_origin, allow_credentials?, opts)
+              |> maybe_handle_preflight(opts)
+            end
         end
     end
   end
@@ -406,12 +410,32 @@ defmodule Smalt.ServengineSim.CorsParity do
   defp maybe_put_vary(conn, _origin) do
     existing = get_resp_header(conn, "vary")
 
-    if Enum.any?(existing, &String.contains?(String.downcase(&1), "origin")) do
-      conn
-    else
-      put_resp_header(conn, "vary", "origin")
+    tokens =
+      existing
+      |> Enum.flat_map(&String.split(&1, ","))
+      |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+
+    cond do
+      "origin" in tokens or "*" in tokens -> conn
+      existing == [] -> put_resp_header(conn, "vary", "origin")
+      true -> put_resp_header(conn, "vary", Enum.join(existing, ", ") <> ", origin")
     end
   end
+
+  # An OPTIONS request carrying Access-Control-Request-Method is a preflight;
+  # its requested method must be in the configured allow-list.
+  defp preflight_method_refused?(%Plug.Conn{method: "OPTIONS"} = conn, opts) do
+    case first_req_header(conn, "access-control-request-method") do
+      nil ->
+        false
+
+      requested ->
+        methods = Keyword.get(opts, :methods, @default_allowed_methods)
+        not ("*" in methods or String.trim(requested) in methods)
+    end
+  end
+
+  defp preflight_method_refused?(_conn, _opts), do: false
 
   defp maybe_put_credentials(conn, true),
     do: put_resp_header(conn, "access-control-allow-credentials", "true")
@@ -425,6 +449,16 @@ defmodule Smalt.ServengineSim.CorsParity do
   end
 
   defp maybe_handle_preflight(%Plug.Conn{method: "OPTIONS"} = conn, opts) do
+    if first_req_header(conn, "access-control-request-method") == nil do
+      conn
+    else
+      send_preflight(conn, opts)
+    end
+  end
+
+  defp maybe_handle_preflight(conn, _opts), do: conn
+
+  defp send_preflight(conn, opts) do
     methods = Keyword.get(opts, :methods, @default_allowed_methods)
     headers = Keyword.get(opts, :headers, default_allowed_headers())
     max_age = Keyword.get(opts, :max_age, @default_max_age)
@@ -436,8 +470,6 @@ defmodule Smalt.ServengineSim.CorsParity do
     |> send_resp(:no_content, "")
     |> halt()
   end
-
-  defp maybe_handle_preflight(conn, _opts), do: conn
 
   defp put_allow_headers(conn, ["*"]) do
     case first_req_header(conn, "access-control-request-headers") do

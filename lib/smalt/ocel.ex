@@ -108,8 +108,13 @@ defmodule Smalt.Ocel do
   @spec decode(String.t()) ::
           {:ok, %{events: [event()], objects: [object()]}} | {:error, term()}
   def decode(json) when is_binary(json) do
-    doc = Jason.decode!(json)
+    case Jason.decode(json) do
+      {:ok, doc} -> decode_doc(doc)
+      {:error, e} -> {:error, {:bad_json, e}}
+    end
+  end
 
+  defp decode_doc(doc) do
     with %{
            "ocel:events" => events,
            "ocel:objects" => objects,

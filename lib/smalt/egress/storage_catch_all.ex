@@ -107,9 +107,53 @@ defmodule Smalt.Egress.StorageCatchAll do
   # eventgrid, ...) — the bare-2-segment queue arms below must never capture
   # them. Defined BEFORE every queue_plane_route clause that reads it
   # (module attributes resolve in file order).
-  @queue_reserved_first_segments ~w(dbs keys secrets kv eventgrid events attest)
+  #
+  # Audit (lane E-egresshead): the list is the union of the historical hand
+  # list and the first literal path segment of EVERY route the front router
+  # declares (derived at compile time from egress_router.ex's own source AST,
+  # so a newly added route prefix is reserved with no second edit). The module
+  # recompiles when the router source changes (@external_resource).
+  @router_source Path.expand("../egress_router.ex", __DIR__)
+  @external_resource @router_source
 
-  defp queue_plane_route("GET", [account], qp, queue_ua?) do
+  router_first_segments =
+    @router_source
+    |> File.read!()
+    |> Code.string_to_quoted!()
+    |> Macro.prewalk([], fn
+      {verb, _meta, [path | _]} = node, acc
+      when verb in [:get, :post, :put, :delete, :head, :options, :patch, :match, :forward] and
+             is_binary(path) ->
+        case String.split(path, "/", trim: true) do
+          [first | _] ->
+            if String.starts_with?(first, [":", "*"]),
+              do: {node, acc},
+              else: {node, [first | acc]}
+
+          [] ->
+            {node, acc}
+        end
+
+      node, acc ->
+        {node, acc}
+    end)
+    |> elem(1)
+    |> Enum.uniq()
+    |> Enum.sort()
+
+  @router_first_segments router_first_segments
+
+  @queue_reserved_first_segments Enum.uniq(
+                                   ~w(dbs keys secrets kv eventgrid events attest app) ++
+                                     @router_first_segments
+                                 )
+
+  @doc "First path segments reserved from the queue-plane catch-all (hand list + router-derived)."
+  @spec queue_reserved_first_segments() :: [String.t()]
+  def queue_reserved_first_segments, do: @queue_reserved_first_segments
+
+  defp queue_plane_route("GET", [account], qp, queue_ua?)
+       when account not in @queue_reserved_first_segments do
     cond do
       qp["comp"] == "list" and qp["restype"] == "queue" ->
         {:list_queues, account}
@@ -170,22 +214,31 @@ defmodule Smalt.Egress.StorageCatchAll do
     end
   end
 
-  defp queue_plane_route("POST", [account, _queue, "messages"], _qp, _ua),
-    do: {:put_messages, account}
+  defp queue_plane_route("POST", [account, _queue, "messages"], _qp, _ua)
+       when account not in @queue_reserved_first_segments,
+       do: {:put_messages, account}
 
-  defp queue_plane_route("GET", [account, _queue, "messages"], qp, _ua),
-    do: if(qp["peekonly"] == "true", do: {:peek_messages, account}, else: {:get_messages, account})
+  defp queue_plane_route("GET", [account, _queue, "messages"], qp, _ua)
+       when account not in @queue_reserved_first_segments,
+       do:
+         if(qp["peekonly"] == "true",
+           do: {:peek_messages, account},
+           else: {:get_messages, account}
+         )
 
-  defp queue_plane_route("PUT", [account, _queue, "messages", _id], _qp, _ua),
-    do: {:update_message, account}
+  defp queue_plane_route("PUT", [account, _queue, "messages", _id], _qp, _ua)
+       when account not in @queue_reserved_first_segments,
+       do: {:update_message, account}
 
   # Clear Messages must shadow the popreceipt-carrying delete-message match on
   # path shape alone (3 elements vs 4) — the 3-element DELETE is the clear comp.
-  defp queue_plane_route("DELETE", [account, _queue, "messages"], _qp, _ua),
-    do: {:clear_messages, account}
+  defp queue_plane_route("DELETE", [account, _queue, "messages"], _qp, _ua)
+       when account not in @queue_reserved_first_segments,
+       do: {:clear_messages, account}
 
-  defp queue_plane_route("DELETE", [account, _queue, "messages", _id], _qp, _ua),
-    do: {:delete_message, account}
+  defp queue_plane_route("DELETE", [account, _queue, "messages", _id], _qp, _ua)
+       when account not in @queue_reserved_first_segments,
+       do: {:delete_message, account}
 
   defp queue_plane_route(_, _, _, _), do: nil
 
@@ -277,6 +330,11 @@ defmodule Smalt.Egress.StorageCatchAll do
           blob_error(conn, status, not_found_error(code) |> put_message(msg))
       end
     else
+      {:too_large, conn} ->
+        blob_error(conn, 413, %{
+          "error" => %{"code" => "RequestBodyTooLarge", "message" => "request body exceeds 8 MiB"}
+        })
+
       {:error, reason} ->
         blob_error(conn, 400, %{
           "error" => %{"code" => "InvalidRequestBody", "message" => inspect(reason)}
@@ -348,6 +406,11 @@ defmodule Smalt.Egress.StorageCatchAll do
           blob_error(conn, status, not_found_error(code) |> put_message(msg))
       end
     else
+      {:too_large, conn} ->
+        blob_error(conn, 413, %{
+          "error" => %{"code" => "RequestBodyTooLarge", "message" => "request body exceeds 8 MiB"}
+        })
+
       {:error, reason} ->
         blob_error(conn, 400, %{
           "error" => %{"code" => "InvalidRequestBody", "message" => inspect(reason)}
@@ -368,9 +431,10 @@ defmodule Smalt.Egress.StorageCatchAll do
   end
 
   defp read_queue_body(conn) do
-    case Plug.Conn.read_body(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, 8 * 1024 * 1024) do
       {:ok, body, conn} -> {:ok, body, conn}
-      {:error, reason} -> {:error, reason}
+      {:too_large, conn} -> {:too_large, conn}
+      {:error, reason, _conn} -> {:error, reason}
     end
   end
 
@@ -1055,6 +1119,14 @@ defmodule Smalt.Egress.StorageCatchAll do
                   {:error, status, code, msg} ->
                     blob_error(conn, status, not_found_error(code) |> put_message(msg))
                 end
+
+              {:too_large, conn} ->
+                blob_error(conn, 413, %{
+                  "error" => %{
+                    "code" => "RequestBodyTooLarge",
+                    "message" => "request body exceeds 8 MiB"
+                  }
+                })
 
               {:error, conn} ->
                 blob_error(conn, 400, %{
@@ -2415,6 +2487,11 @@ defmodule Smalt.Egress.StorageCatchAll do
             "message" => "Batch body exceeds the 8 MB cap."
           }
         })
+
+      {:error, reason} ->
+        send_json(conn, 400, %{
+          "error" => %{"code" => "InvalidRequestBody", "message" => inspect(reason)}
+        })
     end
   end
 
@@ -2729,9 +2806,10 @@ defmodule Smalt.Egress.StorageCatchAll do
   defp immutability_policy_from_wire(conn) do
     case conn.body_params do
       %Plug.Conn.Unfetched{} ->
-        case Plug.Conn.read_body(conn) do
+        case Smalt.HTTP.CappedBody.read(conn, 8 * 1024 * 1024) do
           {:ok, raw, conn} -> decode_policy_body(raw, conn)
-          {:error, _reason} -> {:error, conn}
+          {:too_large, conn} -> {:too_large, conn}
+          {:error, _reason, conn} -> {:error, conn}
         end
 
       params when is_map(params) ->
@@ -2754,9 +2832,10 @@ defmodule Smalt.Egress.StorageCatchAll do
     case conn.private[:smalt_raw_body] do
       raw when is_binary(raw) -> {:ok, raw, conn}
       _ ->
-        case Plug.Conn.read_body(conn) do
+        case Smalt.HTTP.CappedBody.read(conn, 8 * 1024 * 1024) do
           {:ok, raw, conn} -> {:ok, raw, conn}
-          {:error, reason} -> {:error, 400, "InvalidRequestBody", inspect(reason)}
+          {:too_large, _conn} -> {:error, 413, "RequestBodyTooLarge", "request body exceeds 8 MiB"}
+          {:error, reason, _conn} -> {:error, 400, "InvalidRequestBody", inspect(reason)}
         end
     end
   end

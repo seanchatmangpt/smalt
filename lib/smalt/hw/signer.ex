@@ -2,8 +2,8 @@ defmodule Smalt.Hw.Signer do
   @moduledoc """
   Deterministic Ed25519 signer for the virtual HIL device.
 
-  Key material derives from `SMALT_HW_SEED` (any string; default
-  "smalt-dev-seed") via SHA-256 -> 32-byte Ed25519 seed, so the same env
+  Key material derives from `SMALT_HW_SEED` (any string; or
+  `config :smalt, :hw_seed`; unset raises, no literal fallback) via SHA-256 -> 32-byte Ed25519 seed, so the same env
   reproduces the same device identity across restarts.
 
   ## Honest scope
@@ -19,8 +19,7 @@ defmodule Smalt.Hw.Signer do
 
   @doc "Ed25519 seed (32 bytes) derived from SMALT_HW_SEED."
   def seed do
-    seed_str = System.get_env("SMALT_HW_SEED") || "smalt-dev-seed"
-    :crypto.hash(:sha256, seed_str)
+    :crypto.hash(:sha256, Smalt.Secrets.fetch!("SMALT_HW_SEED", :hw_seed))
   end
 
   @doc "{public_key(32B), private_key(32B seed)} — deterministic from the seed."

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # APEX-4 telemetry fan-out bench lane — private-block substrate on 39950-39955.
 set -uo pipefail
+for _tool in lsof; do # exactly the external tools this script calls
+  command -v "$_tool" >/dev/null 2>&1 || {
+    echo "[SKIP] apex4_run: required tool '$_tool' not found on PATH" >&2
+    exit 3
+  }
+done
 ROOT=/Users/sac/smalt
 PD=/Users/sac/smalt/popcorn_demo
 WORK=$(mktemp -d /tmp/apex4.XXXXXX)

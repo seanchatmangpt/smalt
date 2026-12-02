@@ -106,11 +106,25 @@ defmodule Smalt.Egress.ThrottlePlug do
   def take_token(plane, key, rate, burst, now_ms) do
     :ok = ensure_table!()
 
-    k = {plane, key}
     burst_milli = burst * 1000
 
+    # Bucket cap: a request-controlled key that has no bucket yet, arriving
+    # when the table is at cap, collapses into one `:other` bucket per plane.
+    {k, existing} =
+      case :ets.lookup(@table, {plane, key}) do
+        [row] ->
+          {{plane, key}, [row]}
+
+        [] ->
+          if :ets.info(@table, :size) >= bucket_cap() do
+            {{plane, :other}, :ets.lookup(@table, {plane, :other})}
+          else
+            {{plane, key}, []}
+          end
+      end
+
     {tokens, last} =
-      case :ets.lookup(@table, k) do
+      case existing do
         [{_, t, l}] -> {t, l}
         [] -> {burst_milli, now_ms}
       end
@@ -127,6 +141,13 @@ defmodule Smalt.Egress.ThrottlePlug do
       # (retry-after is whole seconds on the wire).
       need = 1000 - refilled
       {false, max(1, div(need, rate * 1000) + 1)}
+    end
+  end
+
+  defp bucket_cap do
+    case Application.get_env(:smalt, :throttle_bucket_cap, 10_000) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> 10_000
     end
   end
 

@@ -4,8 +4,9 @@ defmodule Smalt.GCP.Storage.Router do
   (`/upload/storage/v1/b/:b/o`, `/upload/resumable/:id`) and XML API
   (path-style `/:bucket/:object` or host-style `bucket.storage.googleapis.com`).
   A plain Plug; `Smalt.GCP.Storage.Server` holds state. Options:
-  `:server` (default `Smalt.GCP.Storage.Server`), `:signing_key` (enables
-  signed-URL verification on XML GET/HEAD when `X-Goog-Signature` is present).
+  `:server` (default `Smalt.GCP.Storage.Server`), `:signing_key` (when set,
+  every XML request must carry a valid signed URL; an absent `X-Goog-Signature`
+  is refused 403).
   """
   @behaviour Plug
   import Plug.Conn
@@ -55,8 +56,11 @@ defmodule Smalt.GCP.Storage.Router do
 
   # ---- JSON handlers -----------------------------------------------------
   defp create_bucket(conn, srv) do
-    {:ok, body, conn} = read_json(conn)
-    reply(conn, Server.call(srv, &S.create_bucket(&1, body["name"], body)))
+    with {:ok, body, conn} <- read_json(conn) do
+      reply(conn, Server.call(srv, &S.create_bucket(&1, body["name"], body)))
+    else
+      {:halt, conn} -> conn
+    end
   end
 
   defp list_buckets(conn, srv) do
@@ -88,10 +92,13 @@ defmodule Smalt.GCP.Storage.Router do
   defp del_object(conn, srv, b, o), do: reply(conn, Server.call(srv, &S.delete_object(&1, b, o, conn.query_params)), 204)
 
   defp compose(conn, srv, b, dest) do
-    {:ok, body, conn} = read_json(conn)
-    meta = body["destination"] || %{}
-    r = Server.call(srv, &S.compose(&1, b, dest, body["sourceObjects"] || [], meta, conn.query_params))
-    reply(conn, map_obj(r))
+    with {:ok, body, conn} <- read_json(conn) do
+      meta = body["destination"] || %{}
+      r = Server.call(srv, &S.compose(&1, b, dest, body["sourceObjects"] || [], meta, conn.query_params))
+      reply(conn, map_obj(r))
+    else
+      {:halt, conn} -> conn
+    end
   end
 
   defp upload(conn, srv, b) do
@@ -100,26 +107,35 @@ defmodule Smalt.GCP.Storage.Router do
 
     case q["uploadType"] do
       "media" ->
-        {:ok, data, conn} = read_all(conn)
-        meta = %{"contentType" => hd(get_req_header(conn, "content-type") ++ ["application/octet-stream"])}
-        reply(conn, map_obj(Server.call(srv, &S.put_object(&1, b, q["name"], data, meta, pre))))
+        with {:ok, data, conn} <- read_all(conn) do
+          meta = %{"contentType" => hd(get_req_header(conn, "content-type") ++ ["application/octet-stream"])}
+          reply(conn, map_obj(Server.call(srv, &S.put_object(&1, b, q["name"], data, meta, pre))))
+        else
+          {:halt, conn} -> conn
+        end
 
       "multipart" ->
-        {:ok, raw, conn} = read_all(conn)
-        case multipart(conn, raw) do
-          {:ok, meta, data} ->
-            reply(conn, map_obj(Server.call(srv, &S.put_object(&1, b, meta["name"] || q["name"], data, meta, pre))))
-          :error -> send_err(conn, S.err(400, "invalid", "Malformed multipart upload") |> elem(1))
+        with {:ok, raw, conn} <- read_all(conn) do
+          case multipart(conn, raw) do
+            {:ok, meta, data} ->
+              reply(conn, map_obj(Server.call(srv, &S.put_object(&1, b, meta["name"] || q["name"], data, meta, pre))))
+            :error -> send_err(conn, S.err(400, "invalid", "Malformed multipart upload") |> elem(1))
+          end
+        else
+          {:halt, conn} -> conn
         end
 
       "resumable" ->
-        {:ok, meta, conn} = read_json(conn)
-        name = meta["name"] || q["name"]
-        case Server.call(srv, &S.start_resumable(&1, b, name, meta, pre)) do
-          {:ok, id} ->
-            loc = "#{conn.scheme}://#{conn.host}:#{conn.port}/upload/resumable/#{id}"
-            conn |> put_resp_header("location", loc) |> send_resp(200, "")
-          e -> reply(conn, e)
+        with {:ok, meta, conn} <- read_json(conn) do
+          name = meta["name"] || q["name"]
+          case Server.call(srv, &S.start_resumable(&1, b, name, meta, pre)) do
+            {:ok, id} ->
+              loc = "#{conn.scheme}://#{conn.host}:#{conn.port}/upload/resumable/#{id}"
+              conn |> put_resp_header("location", loc) |> send_resp(200, "")
+            e -> reply(conn, e)
+          end
+        else
+          {:halt, conn} -> conn
         end
 
       _ -> send_err(conn, S.err(400, "invalid", "Invalid uploadType") |> elem(1))
@@ -127,18 +143,21 @@ defmodule Smalt.GCP.Storage.Router do
   end
 
   defp resume(conn, srv, id) do
-    {:ok, chunk, conn} = read_all(conn)
-    range = conn |> get_req_header("content-range") |> List.first() |> then(&S.parse_content_range(&1 || "bytes */*"))
+    with {:ok, chunk, conn} <- read_all(conn) do
+      range = conn |> get_req_header("content-range") |> List.first() |> then(&S.parse_content_range(&1 || "bytes */*"))
 
-    if range == :error do
-      send_err(conn, S.err(400, "invalid", "Bad Content-Range") |> elem(1))
-    else
-      case Server.call(srv, &S.upload_chunk(&1, id, chunk, range)) do
-        {:incomplete, n} ->
-          conn = if n > 0, do: put_resp_header(conn, "range", "bytes=0-#{n - 1}"), else: conn
-          send_resp(conn, 308, "")
-        r -> reply(conn, map_obj(r))
+      if range == :error do
+        send_err(conn, S.err(400, "invalid", "Bad Content-Range") |> elem(1))
+      else
+        case Server.call(srv, &S.upload_chunk(&1, id, chunk, range)) do
+          {:incomplete, n} ->
+            conn = if n > 0, do: put_resp_header(conn, "range", "bytes=0-#{n - 1}"), else: conn
+            send_resp(conn, 308, "")
+          r -> reply(conn, map_obj(r))
+        end
       end
+    else
+      {:halt, conn} -> conn
     end
   end
 
@@ -155,12 +174,15 @@ defmodule Smalt.GCP.Storage.Router do
           end
 
         "PUT" ->
-          {:ok, data, conn} = read_all(conn)
-          pre = ifgen_from_header(conn, q)
-          meta = %{"contentType" => hd(get_req_header(conn, "content-type") ++ ["application/octet-stream"])}
-          case Server.call(srv, &S.put_object(&1, b, o, data, meta, pre)) do
-            {:ok, obj} -> conn |> put_resp_header("x-goog-generation", to_string(obj.generation)) |> put_resp_header("etag", "\"" <> Base.encode16(:crypto.hash(:md5, data), case: :lower) <> "\"") |> send_resp(200, "")
-            {:error, e} -> xml_err(conn, e)
+          with {:ok, data, conn} <- read_all(conn, :xml) do
+            pre = ifgen_from_header(conn, q)
+            meta = %{"contentType" => hd(get_req_header(conn, "content-type") ++ ["application/octet-stream"])}
+            case Server.call(srv, &S.put_object(&1, b, o, data, meta, pre)) do
+              {:ok, obj} -> conn |> put_resp_header("x-goog-generation", to_string(obj.generation)) |> put_resp_header("etag", "\"" <> Base.encode16(:crypto.hash(:md5, data), case: :lower) <> "\"") |> send_resp(200, "")
+              {:error, e} -> xml_err(conn, e)
+            end
+          else
+            {:halt, conn} -> conn
           end
 
         "DELETE" ->
@@ -184,6 +206,7 @@ defmodule Smalt.GCP.Storage.Router do
   defp check_signed(conn, q, opts) do
     case {Keyword.get(opts, :signing_key), q["X-Goog-Signature"]} do
       {key, sig} when is_binary(key) and is_binary(sig) -> S.verify_signed(conn.method, conn.request_path, q, key)
+      {key, _} when is_binary(key) -> S.err(403, "forbidden", "Missing or malformed signed URL parameters")
       _ -> :ok
     end
   end
@@ -229,27 +252,27 @@ defmodule Smalt.GCP.Storage.Router do
 
   defp json(conn, status, body), do: conn |> put_resp_content_type("application/json") |> send_resp(status, Jason.encode!(body))
 
-  defp read_all(conn) do
-    case read_body(conn, length: @max_body, read_length: 8_000_000) do
+  # Returns {:ok, body, conn} or {:halt, conn} (error response already sent).
+  defp read_all(conn, style \\ :json) do
+    case Smalt.HTTP.CappedBody.read(conn, @max_body, chunk: 8_000_000) do
       {:ok, b, c} -> {:ok, b, c}
-      {:more, b, c} -> read_more(c, [b])
-    end
-  end
-
-  defp read_more(conn, acc) do
-    case read_body(conn, length: @max_body, read_length: 8_000_000) do
-      {:ok, b, c} -> {:ok, IO.iodata_to_binary(Enum.reverse([b | acc])), c}
-      {:more, b, c} -> read_more(c, [b | acc])
+      {:too_large, c} -> {:halt, body_err(c, style, 413, "uploadTooLarge", "Request body too large")}
+      {:error, _, c} -> {:halt, body_err(c, style, 400, "invalid", "Request body could not be read")}
     end
   end
 
   defp read_json(conn) do
-    {:ok, b, conn} = read_all(conn)
-    case b != "" && Jason.decode(b) do
-      {:ok, m} when is_map(m) -> {:ok, m, conn}
-      _ -> {:ok, %{}, conn}
+    case Smalt.HTTP.CappedBody.read_json(conn, @max_body, chunk: 8_000_000) do
+      {:ok, m, c} when is_map(m) -> {:ok, m, c}
+      {:ok, _, c} -> {:halt, body_err(c, :json, 400, "parseError", "Invalid JSON body")}
+      {:bad_json, c} -> {:halt, body_err(c, :json, 400, "parseError", "Invalid JSON body")}
+      {:too_large, c} -> {:halt, body_err(c, :json, 413, "uploadTooLarge", "Request body too large")}
+      {:error, _, c} -> {:halt, body_err(c, :json, 400, "invalid", "Request body could not be read")}
     end
   end
+
+  defp body_err(conn, :xml, status, reason, msg), do: xml_err(conn, %{status: status, reason: reason, message: msg})
+  defp body_err(conn, :json, status, reason, msg), do: send_err(conn, S.err(status, reason, msg) |> elem(1))
 
   defp multipart(conn, raw) do
     with [ct | _] <- get_req_header(conn, "content-type"),

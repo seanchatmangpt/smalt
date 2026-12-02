@@ -7,6 +7,7 @@
 
 defmodule SmaltTest.KafkaWireTest do
   use ExUnit.Case, async: false
+  import SmaltTest.AssertEventually, only: [assert_eventually: 2]
 
   @probe "scripts/az1/kafka_probe.py"
   @negative "scripts/az1/kafka_negative_probe.py"
@@ -23,21 +24,11 @@ defmodule SmaltTest.KafkaWireTest do
 
   defp run(args), do: System.cmd("python3", args, env: probe_env(), into: "")
 
-  # Bounded poll on a real observable (no-sleep doctrine):
-  # # SLEEP-CLASS: POLL-STEP
-  defp wait_until(fun, tries \\ 100)
-
-  defp wait_until(_fun, 0), do: flunk("wait_until exhausted")
-
-  defp wait_until(fun, tries) do
-    if fun.() do
-      :ok
-    else
-      # SLEEP-CLASS: POLL-STEP — bounded wait_until/2 poll (100 tries cap) on
-      # real Kafka Log high-watermark observables, never a fixed settle delay.
-      Process.sleep(50)
-      wait_until(fun, tries - 1)
-    end
+  # Bounded poll on real Kafka Log high-watermark observables
+  # (AssertEventually, no sleep).
+  defp wait_until(fun) do
+    assert_eventually(fun, timeout: 5_000, interval: 20)
+    :ok
   end
 
   defp sum_hwm do
@@ -45,11 +36,42 @@ defmodule SmaltTest.KafkaWireTest do
       Smalt.Messaging.Kafka.Log.high_watermark(@topic, 1)
   end
 
+  # Tolerant observable for mid-restart polling: the Log's ETS table
+  # (:smalt_kafka_next) is absent while the process is down; GenServer calls
+  # exit :noproc. Both read as "not yet" within the poll deadline.
+  defp hwm_at_least?(floor) do
+    Process.whereis(Smalt.Messaging.Kafka.Log) != nil and sum_hwm() >= floor
+  rescue
+    ArgumentError -> false
+  catch
+    :exit, _ -> false
+  end
+
+  # Full readiness: Log restored AND listener accepting real TCP.
+  defp kafka_ready?(floor) do
+    hwm_at_least?(floor) and
+      case :gen_tcp.connect(~c"127.0.0.1", kafka_port(), [], 500) do
+        {:ok, s} ->
+          :gen_tcp.close(s)
+          true
+
+        _ ->
+          false
+      end
+  rescue
+    _ -> false
+  catch
+    :exit, _ -> false
+  end
+
   test "CRC32C check vector" do
     assert Smalt.Messaging.Kafka.Wire.crc32c("123456789") == 0xE306_9283
   end
 
   test "produce 5 through the sieve; consume back byte-exact; EH fan-out visible" do
+    # Sieve must be disarmed-of-test-guards and Log live before producing.
+    Application.delete_env(:smalt, :kafka_guard)
+    wait_until(fn -> kafka_ready?(0) end)
     port = kafka_port()
     values = Enum.map(1..5, fn i -> "az1-msg-#{i}-#{System.unique_integer([:positive])}" end)
     vs = Enum.join(values, ",")
@@ -125,9 +147,7 @@ defmodule SmaltTest.KafkaWireTest do
     pid = Process.whereis(Smalt.Messaging.Kafka.Log)
     Process.exit(pid, :kill)
 
-    wait_until(fn ->
-      Process.whereis(Smalt.Messaging.Kafka.Log) != nil and sum_hwm() >= hwm_before
-    end)
+    wait_until(fn -> kafka_ready?(hwm_before) end)
 
     {out, 0} =
       run([

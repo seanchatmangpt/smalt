@@ -264,6 +264,9 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
         :locked ->
           send_json(conn, 409, lock_scope_locked_body(res_id))
 
+        :row_cap_exceeded ->
+          send_row_cap_error(conn, res_id)
+
         :error ->
           send_arm_error(
             conn,
@@ -276,6 +279,23 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
     else
       {:respond, conn} -> conn
     end
+  end
+
+  defp touch_lifecycle_or_respond(conn, res_id) do
+    case ProviderState.touch_lifecycle(res_id) do
+      :ok -> :ok
+      {:error, :row_cap_exceeded} -> {:respond, send_row_cap_error(conn, res_id)}
+    end
+  end
+
+  defp send_row_cap_error(conn, target) do
+    send_arm_error(
+      conn,
+      429,
+      "TooManyRequests",
+      "The ARM row capacity limit was reached; the write was refused (RowCapExceeded).",
+      target
+    )
   end
 
   # THE LAW (lane 4): a covering CanNotDelete or ReadOnly lock refuses the
@@ -422,18 +442,18 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
           existing = Store.get(:smalt_resources, String.downcase(res_id))
 
           with :ok <- check_etag_precondition(conn, existing, res_id),
-               :ok <- check_admission_gate(conn, admission_envelope(conn)) do
+               :ok <- check_admission_gate(conn, admission_envelope(conn)),
+               # AZURE-FIDELITY lane 1: lifecycle timestamps for the documented
+               # $expand=createdTime,changedTime list semantics — createdTime is
+               # frozen on first PUT, changedTime advances on every write. Row
+               # cap refusal answers 429 before anything is persisted.
+               :ok <- touch_lifecycle_or_respond(conn, res_id) do
             existed? = match?({:ok, _}, existing)
             Store.put(:smalt_resources, String.downcase(res_id), record)
 
             # AZURE-FIDELITY lane 5: activity-log event for the completed PUT
             # (fail-safe sideband — never alters the response).
             Smalt.ArmGateway.ActivityLog.record(conn, :write, res_id, rg_name)
-
-            # AZURE-FIDELITY lane 1: lifecycle timestamps for the documented
-            # $expand=createdTime,changedTime list semantics — createdTime is
-            # frozen on first PUT, changedTime advances on every write.
-            :ok = ProviderState.touch_lifecycle(res_id)
 
             # Lifecycle metric point (Azure Monitor parity): every resource PUT is a
             # request datapoint on the resource's Requests series.
@@ -2676,8 +2696,13 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
           # AZURE-FIDELITY lane 1: registration transitions PERSIST — a later
           # GET of the provider (any request, any scope) reads the stored
           # state back (registration lifecycle is stateful, not echoed).
-          :ok = ProviderState.set_registration(sub_id, ns, state)
-          send_json(conn, 200, Jason.encode!(Map.put(provider, "registrationState", state)))
+          case ProviderState.set_registration(sub_id, ns, state) do
+            :ok ->
+              send_json(conn, 200, Jason.encode!(Map.put(provider, "registrationState", state)))
+
+            {:error, :row_cap_exceeded} ->
+              send_row_cap_error(conn, "/subscriptions/#{sub_id}/providers/#{ns}")
+          end
       end
     else
       {:respond, conn} -> conn

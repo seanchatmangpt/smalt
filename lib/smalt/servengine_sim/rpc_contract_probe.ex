@@ -207,8 +207,8 @@ defmodule Smalt.ServengineSim.RpcContractProbe do
     @moduledoc false
     use GenServer
 
-    def start(opts \\ []) do
-      GenServer.start(__MODULE__, opts, name: __MODULE__)
+    def start_link(opts \\ []) do
+      GenServer.start_link(__MODULE__, opts, name: __MODULE__)
     end
 
     @impl true
@@ -248,14 +248,8 @@ defmodule Smalt.ServengineSim.RpcContractProbe do
   @spec ensure_started() :: :ok
   def ensure_started do
     case Process.whereis(Store) do
-      nil ->
-        case Store.start() do
-          {:ok, _pid} -> :ok
-          {:error, {:already_started, _pid}} -> :ok
-        end
-
-      _pid ->
-        :ok
+      nil -> Smalt.Plane.DataSupervisor.ensure_child(Store)
+      _pid -> :ok
     end
   end
 
@@ -620,8 +614,16 @@ defmodule Smalt.ServengineSim.RpcContractProbe do
   end
 
   defp decode_body(%Plug.Conn{body_params: %Plug.Conn.Unfetched{}} = conn) do
-    {:ok, raw, conn} = read_body(conn, length: 4_000_000)
+    case Smalt.HTTP.CappedBody.read(conn, 4_000_000) do
+      {:ok, raw, conn} -> decode_raw(raw, conn)
+      {:too_large, _conn} -> {:error, 413, %{"error" => "payload_too_large", "detail" => "request body exceeds 4000000 bytes"}}
+      {:error, _reason, _conn} -> {:error, 400, %{"error" => "invalid_body", "detail" => "request body could not be read"}}
+    end
+  end
 
+  defp decode_body(%Plug.Conn{body_params: %{} = map} = conn), do: {:ok, map, conn}
+
+  defp decode_raw(raw, conn) do
     if byte_size(String.trim(raw)) == 0 do
       {:ok, %{}, conn}
     else
@@ -632,8 +634,6 @@ defmodule Smalt.ServengineSim.RpcContractProbe do
       end
     end
   end
-
-  defp decode_body(%Plug.Conn{body_params: %{} = map} = conn), do: {:ok, map, conn}
 
   defp validate_fields_spec(params) do
     with :ok <- check_field_spec_key(params, "fields"),

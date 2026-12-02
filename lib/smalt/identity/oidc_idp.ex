@@ -26,9 +26,13 @@ defmodule Smalt.Identity.OidcIdp do
   @default_sub "smalt-user"
   @id_token_ttl 3600
 
-  plug Plug.Parsers, parsers: [:urlencoded], pass: ["*/*"]
+  plug Plug.Parsers, parsers: [:urlencoded], pass: ["*/*"], length: 65_536
+  plug :secure_headers
   plug :match
   plug :dispatch
+
+  @doc false
+  def secure_headers(conn, _opts), do: Smalt.Identity.OidcAuthorize.secure_headers(conn)
 
   @doc "Issuer for a tenant, e.g. `http://127.0.0.1:9446/organizations/v2.0`."
   def issuer(tenant) do
@@ -113,8 +117,8 @@ defmodule Smalt.Identity.OidcIdp do
         |> put_resp_content_type("application/json")
         |> send_resp(200, Jason.encode!(jwks))
 
-      {:error, reason} ->
-        send_json_error(conn, 500, "server_error", inspect(reason))
+      {:error, _reason} ->
+        send_json_error(conn, 500, "server_error", "signing key unavailable")
     end
   end
 
@@ -213,13 +217,15 @@ defmodule Smalt.Identity.OidcIdp do
   defp handle_code_grant(conn) do
     params = conn.body_params
 
-    with {:ok, code} <- required(params, "code"),
+    # grant_type is checked BEFORE the code is consumed: a malformed request
+    # must not burn a valid single-use code.
+    with :ok <- check_grant_type(params["grant_type"]),
+         {:ok, code} <- required(params, "code"),
          {:ok, record} <- store_take(code),
-         :ok <- check_client_id(record, params["client_id"]),
-         :ok <- check_grant_type(params["grant_type"]),
+         :ok <- check_client_id(record, presented_client_id(conn)),
          :ok <- check_redirect_uri(record, params["redirect_uri"]),
          :ok <- check_pkce(record, params["code_verifier"]) do
-      client_id = params["client_id"] || record["client_id"]
+      client_id = validated_client_id(presented_client_id(conn), record["client_id"])
       id_token = mint_id_token(id_token_claims(record, client_id))
       refresh_token = Smalt.Identity.OidcAuthorize.mint_refresh_token(record, client_id)
       body = token_response(id_token, refresh_token)
@@ -242,11 +248,54 @@ defmodule Smalt.Identity.OidcIdp do
     end
   end
 
-  defp check_client_id(record, client_id) do
-    if is_binary(client_id) and record["client_id"] != nil and record["client_id"] != client_id do
-      {:error, {400, "invalid_client", "client_id mismatch"}}
+  # The client_id the caller presents: body `client_id`, else the user part of
+  # an `Authorization: Basic` header (RFC 6749 2.3.1). Both present and
+  # differing yields a mismatch sentinel.
+  @doc false
+  def presented_client_id(conn) do
+    body = conn.body_params["client_id"]
+    basic = basic_client_id(conn)
+
+    cond do
+      is_binary(body) and body != "" and is_binary(basic) and basic != body -> :conflict
+      is_binary(body) and body != "" -> body
+      is_binary(basic) and basic != "" -> basic
+      true -> nil
+    end
+  end
+
+  # Only a validated binary may become `aud` / the refresh family client_id;
+  # check_client_id has already refused :conflict and nil.
+  defp validated_client_id(presented, _bound) when is_binary(presented), do: presented
+  defp validated_client_id(_presented, bound) when is_binary(bound), do: bound
+
+  defp basic_client_id(conn) do
+    with [header | _] <- Plug.Conn.get_req_header(conn, "authorization"),
+         "Basic " <> b64 <- header,
+         {:ok, decoded} <- Base.decode64(String.trim(b64)),
+         [id | _] <- String.split(decoded, ":", parts: 2) do
+      URI.decode_www_form(id)
     else
-      :ok
+      _ -> nil
+    end
+  end
+
+  # A code bound to a client_id can only be redeemed by presenting that same
+  # client_id (body or Basic header). Omission is refused, not waived. Codes
+  # with no bound client_id (direct OidcCodeStore.insert seeding) keep the
+  # legacy unbound behaviour.
+  defp check_client_id(record, presented) do
+    bound = record["client_id"]
+
+    cond do
+      presented == :conflict ->
+        {:error, {400, "invalid_client", "client_id mismatch between body and Authorization header"}}
+
+      bound == nil and is_binary(presented) -> :ok
+      bound == nil -> {:error, {400, "invalid_client", "client_id required"}}
+      presented == bound -> :ok
+      presented == nil -> {:error, {400, "invalid_client", "client_id required for this code"}}
+      true -> {:error, {400, "invalid_client", "client_id mismatch"}}
     end
   end
 

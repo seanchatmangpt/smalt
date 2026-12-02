@@ -29,6 +29,7 @@ end
 
 defmodule Smalt.Gld6SqlRowGateCourtTest do
   use ExUnit.Case, async: false
+  import SmaltTest.AssertEventually, only: [assert_eventually: 2]
 
   # GLD-6 security court (v26.10.21): POST /sql-ingest — the SHACL gate
   # extended to the DATA itself. Base harness reuses the GLD-3 wire court — the SQL ingestion wire
@@ -66,21 +67,24 @@ defmodule Smalt.Gld6SqlRowGateCourtTest do
     port
   end
 
-  defp wait_listening(port, tries) do
-    case :gen_tcp.connect(~c"127.0.0.1", port, [], 500) do
-      {:ok, s} ->
-        :gen_tcp.close(s)
-        :ok
+  # Bounded poll on a real TCP accept on the Bandit port (AssertEventually).
+  defp wait_listening(port, _tries) do
+    assert_eventually(
+      fn ->
+        case :gen_tcp.connect(~c"127.0.0.1", port, [], 500) do
+          {:ok, s} ->
+            :gen_tcp.close(s)
+            true
 
-      _ when tries > 0 ->
-        # SLEEP-CLASS: POLL-STEP — bounded listen-reachable poll on the
-        # observable that matters: a real TCP accept on the Bandit port.
-        Process.sleep(100)
-        wait_listening(port, tries - 1)
+          _ ->
+            false
+        end
+      end,
+      timeout: 5_000,
+      interval: 20
+    )
 
-      _ ->
-        flunk("bandit never listened on #{port}")
-    end
+    :ok
   end
 
   

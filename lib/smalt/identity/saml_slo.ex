@@ -42,6 +42,7 @@ defmodule Smalt.Identity.SamlSlo do
   defrecord :xmlText, extract(:xmlText, from_lib: "xmerl/include/xmerl.hrl")
 
   @table :smalt_saml_sessions
+  @default_max_sessions 10_000
   @entity_id_default "urn:smalt:identity:saml"
   @rsa_sha256 "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
 
@@ -80,6 +81,28 @@ defmodule Smalt.Identity.SamlSlo do
   def record_session(name_id, session_index) when is_binary(name_id) and is_binary(session_index) do
     ensure_table()
     true = :ets.insert(@table, {{name_id, session_index}, System.system_time(:second)})
+    enforce_cap(max_sessions())
+    :ok
+  end
+
+  @doc false
+  @spec max_sessions() :: pos_integer()
+  def max_sessions do
+    Application.get_env(:smalt, :saml_slo_max_sessions, @default_max_sessions)
+  end
+
+  # Hard cap: evict oldest by recorded timestamp until size <= max.
+  defp enforce_cap(max) do
+    size = :ets.info(@table, :size)
+
+    if size > max do
+      @table
+      |> :ets.tab2list()
+      |> Enum.sort_by(fn {_k, ts} -> ts end)
+      |> Enum.take(size - max)
+      |> Enum.each(fn {k, _} -> :ets.delete(@table, k) end)
+    end
+
     :ok
   end
 
@@ -154,12 +177,11 @@ defmodule Smalt.Identity.SamlSlo do
   """
   def parse_logout_request(xml) when is_binary(xml) do
     with {:ok, nodes} <- scan(xml),
-         root when root != nil <-
-           Enum.find(nodes, fn n ->
-             is_record(n, :xmlElement) and local_name(xmlElement(n, :name)) == "LogoutRequest"
-           end) do
+         # flatten/2 prepends, so List.last/1 is the document root.
+         [root] <- logout_requests(nodes),
+         true <- List.last(nodes) == root do
       indexes =
-        nodes
+        xmlElement(root, :content)
         |> Enum.filter(fn n ->
           is_record(n, :xmlElement) and local_name(xmlElement(n, :name)) == "SessionIndex"
         end)
@@ -178,29 +200,156 @@ defmodule Smalt.Identity.SamlSlo do
     end
   end
 
+  defp logout_requests(nodes) do
+    Enum.filter(nodes, fn n ->
+      is_record(n, :xmlElement) and local_name(xmlElement(n, :name)) == "LogoutRequest"
+    end)
+  end
+
   @doc false
   def signed?(xml), do: Regex.match?(~r/<[\w.:-]*Signature[\s>]/, xml)
+
+  # ===========================================================================
+  # Hardened XML intake (XXE / DOCTYPE bomb / oversize) + XSW-resistant
+  # LogoutRequest signature verification
+  # ===========================================================================
+
+  @max_xml_bytes 262_144
+  @logout_root_re ~r/(<[\w.:-]*LogoutRequest\b.*<\/[\w.:-]*LogoutRequest>)/s
+
+  @doc """
+  Pre-parse admission: size <= 262_144 bytes, valid UTF-8, no NUL byte, an
+  XML declaration (if any) that names UTF-8 (case-insensitive), and no `<!`
+  (DOCTYPE / ENTITY / comment / CDATA all refused).
+  """
+  @spec guard_xml(term()) :: :ok | {:error, atom()}
+  def guard_xml(xml) when is_binary(xml) do
+    cond do
+      byte_size(xml) > @max_xml_bytes -> {:error, :xml_too_large}
+      not String.valid?(xml) -> {:error, :invalid_utf8}
+      String.contains?(xml, <<0>>) -> {:error, :nul_byte}
+      not utf8_declaration?(xml) -> {:error, :unsupported_encoding}
+      String.contains?(xml, "<!") -> {:error, :doctype_refused}
+      true -> :ok
+    end
+  end
+
+  def guard_xml(_), do: {:error, :not_binary}
+
+  # True when there is no XML declaration `encoding`, or it is UTF-8.
+  defp utf8_declaration?(xml) do
+    case Regex.run(~r/\A\x{FEFF}?<\?xml\s[^?]*?\bencoding\s*=\s*["']([^"']*)["']/u, xml) do
+      [_, enc] -> String.downcase(enc) == "utf-8"
+      nil -> true
+    end
+  end
+
+  @doc """
+  Guarded xmerl scan: entities disabled, external fetch refused. Returns
+  `{:ok, root_element}` or `{:error, reason}`; never raises or exits.
+  """
+  @spec safe_scan(term()) :: {:ok, tuple()} | {:error, term()}
+  def safe_scan(xml) do
+    with :ok <- guard_xml(xml) do
+      opts = [
+        allow_entities: false,
+        quiet: true,
+        fetch_fun: fn _uri, state -> {:error, :fetch_refused, state} end
+      ]
+
+      case :xmerl_scan.string(String.to_charlist(xml), opts) do
+        {root, rest} when is_record(root, :xmlElement) ->
+          if to_string(rest) =~ ~r/\A[ \t\r\n]*\z/, do: {:ok, root}, else: {:error, :trailing_content}
+
+        _ ->
+          {:error, :scan}
+      end
+    end
+  rescue
+    e -> {:error, {:scan, Exception.message(e)}}
+  catch
+    :exit, reason -> {:error, {:scan_exit, reason}}
+  end
+
+  @doc """
+  Verifies the enveloped signature of a `samlp:LogoutRequest`: the document
+  root is the LogoutRequest, it has exactly one direct `Signature` child (and
+  no other Signature anywhere), its ID is unique in the document, and the
+  Signature's single Reference URI is `"#" <> ID`.
+  """
+  @spec verify_logout_signature(binary()) :: :ok | {:error, term()}
+  def verify_logout_signature(xml) do
+    with {:ok, root} <- safe_scan(xml),
+         :ok <- logout_root_check(root),
+         {:ok, nodes} <- scan(xml),
+         {:ok, id} <- root_id(root, nodes),
+         {:ok, sig} <- single_direct_signature(root, nodes),
+         :ok <- reference_bound(sig, id) do
+      verify_enveloped_signature(xml, @logout_root_re)
+    end
+  end
+
+  defp logout_root_check(root) do
+    if local_name(xmlElement(root, :name)) == "LogoutRequest",
+      do: :ok,
+      else: {:error, :not_logout_request}
+  end
+
+  defp root_id(root, nodes) do
+    id = attr(root, "ID")
+    dup = Enum.count(nodes, &(is_record(&1, :xmlElement) and attr(&1, "ID") == id))
+
+    if is_binary(id) and id != "" and dup == 1, do: {:ok, id}, else: {:error, :bad_root_id}
+  end
+
+  defp single_direct_signature(root, nodes) do
+    sigs = fn els ->
+      Enum.filter(els, &(is_record(&1, :xmlElement) and local_name(xmlElement(&1, :name)) == "Signature"))
+    end
+
+    case {sigs.(xmlElement(root, :content)), sigs.(nodes)} do
+      {[sig], [sig]} -> {:ok, sig}
+      _ -> {:error, :signature_placement}
+    end
+  end
+
+  @doc false
+  def reference_bound(sig, id) do
+    refs =
+      sig
+      |> descendants()
+      |> Enum.filter(&(local_name(xmlElement(&1, :name)) == "Reference"))
+
+    case refs do
+      [ref] -> if attr(ref, "URI") == "#" <> id, do: :ok, else: {:error, :reference_mismatch}
+      _ -> {:error, :reference_count}
+    end
+  end
+
+  defp descendants(el) do
+    xmlElement(el, :content)
+    |> Enum.filter(&is_record(&1, :xmlElement))
+    |> Enum.flat_map(fn c -> [c | descendants(c)] end)
+  end
 
   # ===========================================================================
   # Exclusive C14N 1.0 (no comments) over the first element
   # ===========================================================================
 
-  @doc """
-  Exclusive XML canonicalization (exc-C14N 1.0, no comments) of the first
-  root element in `xml`, as binary bytes. This is the transformation
-  verifiers (xml-crypto / node-saml / lxml) apply before digesting, so the
-  DigestValue is computed over THESE bytes — never over the raw emitted
-  string (FINISH-WIRE wire witness 2026-10-29: raw-string digests read
-  "Invalid document signature" from node-saml; attr order + self-closing
-  tags + unused xmlns:xs drop are the divergence).
-
-  Scope note: this implementation carries the SAML message grammar minted /
-  parsed here — element and attribute names may be prefixed, namespace
-  rendering follows the selected C14N mode, attributes sort by name with
-  namespace nodes first. No comments/PIs/DTDs (banned from our minted
-  messages; SP input reaches the digest only after xmerl parse, which drops
-  nothing we emit but normalizes self-closing tags the same way).
-  """
+  # Exclusive XML canonicalization (exc-C14N 1.0, no comments) of the first
+  # root element in `xml`, as binary bytes. This is the transformation
+  # verifiers (xml-crypto / node-saml / lxml) apply before digesting, so the
+  # DigestValue is computed over THESE bytes — never over the raw emitted
+  # string (FINISH-WIRE wire witness 2026-10-29: raw-string digests read
+  # "Invalid document signature" from node-saml; attr order + self-closing
+  # tags + unused xmlns:xs drop are the divergence).
+  #
+  # Scope note: this implementation carries the SAML message grammar minted /
+  # parsed here — element and attribute names may be prefixed, namespace
+  # rendering follows the selected C14N mode, attributes sort by name with
+  # namespace nodes first. No comments/PIs/DTDs (banned from our minted
+  # messages; SP input reaches the digest only after xmerl parse, which drops
+  # nothing we emit but normalizes self-closing tags the same way).
 
   @type c14n_mode :: :inclusive | :exclusive
 
@@ -215,7 +364,7 @@ defmodule Smalt.Identity.SamlSlo do
   """
   @spec canonicalize(binary()) :: binary()
   def canonicalize(xml) when is_binary(xml) do
-    c14n(xml, :inclusive)
+    c14n!(xml, :inclusive)
   end
 
   @doc """
@@ -225,29 +374,34 @@ defmodule Smalt.Identity.SamlSlo do
   """
   @spec canonicalize_exc(binary()) :: binary()
   def canonicalize_exc(xml) when is_binary(xml) do
-    c14n(xml, :exclusive)
+    c14n!(xml, :exclusive)
   end
+
+  @doc "Like `canonicalize/1` but returns `{:error, reason}` on unscannable input."
+  @spec canonicalize_checked(binary()) :: {:ok, binary()} | {:error, term()}
+  def canonicalize_checked(xml) when is_binary(xml), do: c14n(xml, :inclusive)
+
+  @doc "Like `canonicalize_exc/1` but returns `{:error, reason}` on unscannable input."
+  @spec canonicalize_exc_checked(binary()) :: {:ok, binary()} | {:error, term()}
+  def canonicalize_exc_checked(xml) when is_binary(xml), do: c14n(xml, :exclusive)
 
   defp c14n(xml, mode) when is_binary(xml) do
-    {:ok, root} = scan_root(xml)
-    {iodata, _emitted} = c14n_walk(root, Map.new(), Map.new(), mode)
-    IO.iodata_to_binary(iodata)
-  end
-
-  defp scan_root(xml) do
-    case :xmerl_scan.string(String.to_charlist(xml)) do
-      {root, _} when is_record(root, :xmlElement) ->
-        {:ok, root}
-
-      {doc, _} ->
-        case Enum.find(List.wrap(doc), &is_record(&1, :xmlElement)) do
-          nil -> {:error, :no_element}
-          root -> {:ok, root}
-        end
+    with {:ok, root} <- scan_root(xml) do
+      {iodata, _emitted} = c14n_walk(root, Map.new(), Map.new(), mode)
+      {:ok, IO.iodata_to_binary(iodata)}
     end
-  rescue
-    e -> {:error, Exception.message(e)}
   end
+
+  # Minted-input path: callers pass our own emitted XML, so a scan failure is
+  # a programming error and raises a typed ArgumentError (never MatchError).
+  defp c14n!(xml, mode) do
+    case c14n(xml, mode) do
+      {:ok, bin} -> bin
+      {:error, reason} -> raise ArgumentError, "c14n failed: #{inspect(reason)}"
+    end
+  end
+
+  defp scan_root(xml), do: safe_scan(xml)
 
   defp c14n_walk(el, emitted, inherited, mode) do
     name = atom_name(xmlElement(el, :name))
@@ -440,7 +594,8 @@ defmodule Smalt.Identity.SamlSlo do
   """
   @spec verify_enveloped_signature(binary(), Regex.t()) :: :ok | {:error, term()}
   def verify_enveloped_signature(xml, element_pattern) do
-    with {:ok, element} <- run_capture(element_pattern, xml, :no_element),
+    with :ok <- guard_xml(xml),
+         {:ok, element} <- run_capture(element_pattern, xml, :no_element),
          {:ok, sig} <- extract_signature(element),
          {:ok, signed_info} <- run_capture(~r/(<[\w.:-]*SignedInfo[\s>].*?<\/[\w.:-]*SignedInfo>)/s, sig, :unsigned),
          {:ok, digest_b64} <- run_capture(~r/<[\w.:-]*DigestValue>([^<]*)<\/[\w.:-]*DigestValue>/, sig, :unsigned),
@@ -448,12 +603,14 @@ defmodule Smalt.Identity.SamlSlo do
          :ok <- algorithm_check(sig),
          # Digest over INCLUSIVE-C14N of element-minus-signature — the
          # reference transform the operative validator applies.
-         :ok <- digest_check(canonicalize(String.replace(element, sig, "")), digest_b64),
+         {:ok, unsigned_canonical} <- canonicalize_checked(String.replace(element, sig, "")),
+         :ok <- digest_check(unsigned_canonical, digest_b64),
          {:ok, sig_value} <- safe_decode64(sig_value_b64),
-         {:ok, pub} <- verify_key(cert_b64(sig)) do
+         {:ok, pub} <- verify_key(cert_b64(sig)),
+         {:ok, si_canonical} <- canonicalize_exc_checked(signed_info) do
       # SignatureValue verifies over the exc-C14N of SignedInfo (the
       # declared CanonicalizationMethod).
-      if :public_key.verify(canonicalize_exc(signed_info), :sha256, sig_value, pub),
+      if :public_key.verify(si_canonical, :sha256, sig_value, pub),
         do: :ok,
         else: {:error, :signature_invalid}
     end
@@ -678,12 +835,7 @@ defmodule Smalt.Identity.SamlSlo do
   # ===========================================================================
 
   defp scan(xml) do
-    case :xmerl_scan.string(String.to_charlist(xml)) do
-      {doc, _} -> {:ok, flatten(List.wrap(doc))}
-      _ -> {:error, :scan}
-    end
-  rescue
-    e -> {:error, {:scan, Exception.message(e)}}
+    with {:ok, root} <- safe_scan(xml), do: {:ok, flatten([root])}
   end
 
   defp flatten(nodes, acc \\ [])

@@ -48,7 +48,8 @@ defmodule Smalt.Enclave.State do
   # re-introduce a local list — regenerate with `mix smalt.gen`.
   @metadata_tables Smalt.StoreTables.metadata_tables()
 
-  @lro_poll_max 400
+  @lro_poll_max 600
+  @lro_deadline_ms 30_000
   @lro_poll_ms 5
 
   @router_opts Router.init([])
@@ -164,20 +165,36 @@ defmodule Smalt.Enclave.State do
 
   defp poll_lro(delete_conn) do
     [loc] = resp_headers(delete_conn, "location")
-    poll_loop(loc, @lro_poll_max)
+    deadline = System.monotonic_time(:millisecond) + @lro_deadline_ms
+
+    case poll_loop(loc, @lro_poll_max, deadline) do
+      {:error, {:lro_timeout, _} = err} ->
+        raise "destroy: LRO never reached terminal: #{inspect(err)}"
+
+      terminal ->
+        terminal
+    end
   end
 
-  defp poll_loop(_loc, 0),
-    do: raise("destroy: LRO never reached terminal within #{@lro_poll_max} polls")
+  defp poll_loop(_loc, 0, _deadline), do: {:error, {:lro_timeout, :attempt_cap}}
 
-  defp poll_loop(loc, n) do
+  defp poll_loop(loc, n, deadline) do
+    if System.monotonic_time(:millisecond) >= deadline do
+      {:error, {:lro_timeout, :deadline}}
+    else
+      poll_step(loc, n, deadline)
+    end
+  end
+
+  defp poll_step(loc, n, deadline) do
     conn = plain_request(:get, loc)
-    # SLEEP-CLASS: SIGNALABLE-PENDING-REDESIGN (LRO.await; see
+    # SLEEP-CLASS: POLL-STEP (bounded by @lro_poll_max; observable = LRO location status; redesign: see
     # docs/jira/v26.10.18/rewrite-drafts/lib-redesign-wasm-lro.md). Fixed
     # 2026-10-18: predicate was inverted (slept AFTER terminal, polled hot
     # on 202 InProgress); sleep now covers only the still-InProgress step.
+    # SLEEP-CLASS: POLL-STEP
     if conn.status == 202, do: Process.sleep(@lro_poll_ms)
-    if conn.status == 202, do: poll_loop(loc, n - 1), else: conn.status
+    if conn.status == 202, do: poll_loop(loc, n - 1, deadline), else: conn.status
   end
 
   # ===========================================================================

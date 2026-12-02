@@ -504,12 +504,25 @@ def check_spc_bands():
                                 "# restore scripts/spc_gate.py")
     out = subprocess.run([sys.executable, str(spc)], capture_output=True,
                          text=True, timeout=60, cwd=REPO_ROOT)
+    stdout_lines = out.stdout.strip().splitlines()
+    if out.returncode != 0 and not stdout_lines:
+        err_tail = (out.stderr.strip().splitlines() or ["<no stderr>"])[-1][:300]
+        raise DiagnosticFailure(
+            "spc-bands",
+            f"spc_gate failed: {out.returncode}: {err_tail}",
+            "python3 scripts/spc_gate.py  # check stderr (PyYAML missing?)")
     if out.returncode == 1:
         raise DiagnosticFailure(
             "spc-bands",
-            "SPC 3-sigma fail-closed: " + out.stdout.strip().splitlines()[-1][:300],
+            "SPC 3-sigma fail-closed: " + stdout_lines[-1][:300],
             "python3 scripts/spc_gate.py  # see "
             "docs/jira/v26.10.16/sdk-results/spc-bands.md")
+    if out.returncode != 0:
+        err_tail = (out.stderr.strip().splitlines() or ["<no stderr>"])[-1][:300]
+        raise DiagnosticFailure(
+            "spc-bands",
+            f"spc_gate failed: {out.returncode}: {err_tail}",
+            "python3 scripts/spc_gate.py  # check stderr")
     # exit 0: parse verdict from the receipt for the PASS/WARN detail
     receipt = REPO_ROOT / "docs" / "jira" / "v26.10.16" / "sdk-results" / "spc-bands.md"
     detail = "ok"

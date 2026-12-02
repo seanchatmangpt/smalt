@@ -283,7 +283,7 @@ defmodule Smalt.DataPlane.AppConfigSnapshots do
     Enum.map(records, fn record ->
       record
       |> :erlang.term_to_binary()
-      |> :erlang.binary_to_term()
+      |> :erlang.binary_to_term([:safe])
     end)
   end
 

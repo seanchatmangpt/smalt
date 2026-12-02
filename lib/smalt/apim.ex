@@ -236,8 +236,18 @@ defmodule Smalt.Apim do
        "Rate limit exceeded: #{count + 1} requests > limit #{limit} in window"}
     else
       :ets.insert(table, {ets_key, count + 1})
+      prune_previous_windows(table, scope, window)
       :ok
     end
+  end
+
+  # Rows of this scope from windows before the current one can never be read
+  # again; delete them on write (same precedent as data_plane/apim_gateway.ex).
+  @doc false
+  def prune_previous_windows(table, scope, window) do
+    :ets.select_delete(table, [
+      {{{scope, :_, :"$1"}, :_}, [{:<, :"$1", window}], [true]}
+    ])
   end
 
   defp ensure_table do

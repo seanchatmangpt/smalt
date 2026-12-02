@@ -340,22 +340,11 @@ defmodule Smalt.EventGridWebhookPlug do
     end
   end
 
-  defp read_whole_body(conn, acc \\ "") do
-    case Plug.Conn.read_body(conn) do
-      {:ok, chunk, conn} ->
-        acc = acc <> chunk
-
-        if byte_size(acc) > 4 * 1024 * 1024 do
-          {:error, :too_large}
-        else
-          {:ok, acc, conn}
-        end
-
-      {:more, chunk, conn} ->
-        read_whole_body(conn, acc <> chunk)
-
-      {:error, _} ->
-        {:error, :bad_json}
+  defp read_whole_body(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, 4 * 1024 * 1024) do
+      {:ok, body, conn} -> {:ok, body, conn}
+      {:too_large, _conn} -> {:error, :too_large}
+      {:error, _, _conn} -> {:error, :bad_json}
     end
   end
 

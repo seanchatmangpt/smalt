@@ -53,12 +53,21 @@ import sys, re
 p = sys.argv[1]
 src = open(p).read()
 marker = "# SHIM-COURT F1: cas neutered\n"
-patch = marker + '@cas_neutered true'
 if marker in src:
     sys.exit("shim already applied")
-open(p, "w").write(src.replace(
-    "defmodule Smalt.DataPlane.Cosmos do",
-    "defmodule Smalt.DataPlane.Cosmos do\n" + patch, 1))
+# V2611-3553: the shim must sit ON the CAS path (a module attribute with no
+# reader is inert). The If-Match evaluation guarding the replace and patch
+# write branches is forced to :proceed, so a stale If-Match is admitted
+# instead of answering 412. Anchor-count is asserted: an anchor that has
+# drifted away fails closed (nonzero exit, set -e) rather than shimming nothing.
+anchor = 'ConditionalHeaders.evaluate(headers, existing["_etag"]) == :proceed ->'
+n = src.count(anchor)
+if n < 1:
+    sys.exit("shim anchor absent: CAS path moved; refusing an inert shim")
+shimmed = src.replace(anchor, "true -> " + marker.strip() + " (stale If-Match admitted)\n            # ")
+if shimmed == src:
+    sys.exit("shim did not change the subject")
+open(p, "w").write(shimmed)
 PY
 }
 

@@ -27,6 +27,8 @@ MJS_HARNESS="$ROOT/workspace/scripts/enclave-loop.mjs"
 WORK="$(mktemp -d /tmp/tf-enclave-loop.XXXXXX)"
 SUB_LOG="$WORK/substrate.log"
 PID_FILE="$WORK/substrate.pid"
+BOOTED=0      # set to 1 only once this script launches the substrate
+PROBE_BIN=""  # trust-probe binary; removed by cleanup() on every exit path
 
 # Lane port block (lane 37 by the 39000+10N law, documented here as 354's block):
 # ARM, ARM-TLS twin, egress/data, amqp, event_hubs, mcp.
@@ -63,13 +65,17 @@ receipt() {
   echo "============== ENCLAVE LOOP RECEIPT =============="
   echo "-- stages (monotonic elapsed) --"
   local i
-  for i in "${!STEP_NAMES[@]}"; do
-    printf '%-34s %8sms\n' "${STEP_NAMES[$i]}" "${STEP_MS[$i]:-?}"
-  done
+  if [ "${#STEP_NAMES[@]}" -gt 0 ]; then
+    for i in "${!STEP_NAMES[@]}"; do
+      printf '%-34s %8sms\n' "${STEP_NAMES[$i]}" "${STEP_MS[$i]:-?}"
+    done
+  fi
   echo "-- family rows --"
-  for i in "${!ROW_NAMES[@]}"; do
-    printf '%-18s %-10s %s\n' "${ROW_NAMES[$i]}" "${ROW_VERDICTS[$i]}" "${ROW_NOTES[$i]}"
-  done
+  if [ "${#ROW_NAMES[@]}" -gt 0 ]; then
+    for i in "${!ROW_NAMES[@]}"; do
+      printf '%-18s %-10s %s\n' "${ROW_NAMES[$i]}" "${ROW_VERDICTS[$i]}" "${ROW_NOTES[$i]}"
+    done
+  fi
   echo "=================================================="
 }
 
@@ -95,6 +101,9 @@ any_lane_port_held() {
 # (nonzero exit, holder PID named).
 cleanup() {
   local p b pid held
+  [ -z "${PROBE_BIN:-}" ] || rm -f "$PROBE_BIN" "${PROBE_BIN%.bin}"
+  # Collision-refusal / preflight-skip paths never booted: never touch foreign listeners.
+  [ "$BOOTED" -eq 1 ] || return 0
   if [ -f "$PID_FILE" ]; then
     pid="$(cat "$PID_FILE" 2>/dev/null || true)"
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -229,6 +238,7 @@ if [ "$SNAP_OK" -ne 1 ]; then
   fail_run 1 "tls snapshot: no chain-verified cert/key pair after self-heal (re-mint churn) — refusing to boot against a self-signed leaf"
 fi
 : > "$SUB_LOG"
+BOOTED=1
 EVAL="Application.put_env(:smalt, :arm_port, $ARM_PORT); \
 Application.put_env(:smalt, :egress_port, $EGRESS_PORT); \
 Application.put_env(:smalt, :amqp_port, $AMQP_PORT); \
@@ -385,10 +395,12 @@ if [ -f "$EXS_HARNESS" ]; then
   else
     EXS_RC=$?
   fi
-  if [ "$EXS_RC" -eq 0 ]; then
-    row "exs-harness" "PASS" "$(grep -c '"verdict":"PASS"' "$WORK/exs.log" 2>/dev/null || echo 0)/$(grep -c '"verdict"' "$WORK/exs.log" 2>/dev/null || echo 0) rows PASS; log $WORK/exs.log"
+  EXS_PASS_N="$(grep -c '"verdict":"PASS"' "$WORK/exs.log" 2>/dev/null || true)"; EXS_PASS_N="${EXS_PASS_N:-0}"
+  EXS_ROWS_N="$(grep -c '"verdict"' "$WORK/exs.log" 2>/dev/null || true)"; EXS_ROWS_N="${EXS_ROWS_N:-0}"
+  if [ "$EXS_RC" -eq 0 ] && [ "$EXS_ROWS_N" -gt 0 ] && [ "$EXS_PASS_N" -eq "$EXS_ROWS_N" ]; then
+    row "exs-harness" "PASS" "$EXS_PASS_N/$EXS_ROWS_N rows PASS; log $WORK/exs.log"
   else
-    row "exs-harness" "FAIL" "exit $EXS_RC; tail: $(tail -n 5 "$WORK/exs.log" | tr '\n' ' ' | cut -c1-200)"
+    row "exs-harness" "FAIL" "exit $EXS_RC; rows $EXS_PASS_N/$EXS_ROWS_N PASS (need rows>0, pass==total); tail: $(tail -n 5 "$WORK/exs.log" | tr '\n' ' ' | cut -c1-200)"
   fi
 else
   row "exs-harness" "SKIP-LOUD" "$EXS_HARNESS missing"
@@ -405,10 +417,12 @@ if [ -f "$MJS_HARNESS" ]; then
   else
     MJS_RC=$?
   fi
-  if [ "$MJS_RC" -eq 0 ]; then
-    row "mjs-harness" "PASS" "$(grep -c '"verdict":"PASS"' "$WORK/mjs.log" 2>/dev/null || echo 0)/$(grep -c '"verdict"' "$WORK/mjs.log" 2>/dev/null || echo 0) rows PASS; log $WORK/mjs.log"
+  MJS_PASS_N="$(grep -c '"verdict":"PASS"' "$WORK/mjs.log" 2>/dev/null || true)"; MJS_PASS_N="${MJS_PASS_N:-0}"
+  MJS_ROWS_N="$(grep -c '"verdict"' "$WORK/mjs.log" 2>/dev/null || true)"; MJS_ROWS_N="${MJS_ROWS_N:-0}"
+  if [ "$MJS_RC" -eq 0 ] && [ "$MJS_ROWS_N" -gt 0 ] && [ "$MJS_PASS_N" -eq "$MJS_ROWS_N" ]; then
+    row "mjs-harness" "PASS" "$MJS_PASS_N/$MJS_ROWS_N rows PASS; log $WORK/mjs.log"
   else
-    row "mjs-harness" "FAIL" "exit $MJS_RC; tail: $(tail -n 5 "$WORK/mjs.log" | tr '\n' ' ' | cut -c1-200)"
+    row "mjs-harness" "FAIL" "exit $MJS_RC; rows $MJS_PASS_N/$MJS_ROWS_N PASS (need rows>0, pass==total); tail: $(tail -n 5 "$WORK/mjs.log" | tr '\n' ' ' | cut -c1-200)"
   fi
 else
   row "mjs-harness" "SKIP-LOUD" "$MJS_HARNESS missing"

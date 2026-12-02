@@ -19,6 +19,13 @@ defmodule Smalt.Plane.DataSupervisor do
   def init(_init_arg) do
     children = [
       Smalt.Store,
+      # Stateful singletons formerly started lazily/unlinked from request
+      # processes; now supervised, ordered after Smalt.Store and before every
+      # listener (rest_for_one: a Store crash restarts everything after it).
+      Smalt.Sync.Store,
+      Smalt.H09.State,
+      Smalt.ServengineSim.RpcContractProbe.Store,
+      {Task.Supervisor, name: Smalt.WebPubSub.TaskSup},
       # AZB-22b: bound graceful-stop. Bandit's own child_spec omits
       # `shutdown`, so with type :supervisor it defaults to :infinity —
       # a stuck ThousandIsland listener hung the whole tree's stop
@@ -69,7 +76,38 @@ defmodule Smalt.Plane.DataSupervisor do
       )
     ] ++ egress_tls_child() ++ aoq_child()
 
-    Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 5)
+    Supervisor.init(children, strategy: :rest_for_one, max_restarts: 5, max_seconds: 5)
+  end
+
+  @doc """
+  Compatibility seam for the former lazy `ensure_started/0` functions: returns
+  `:ok` when the child module is running under this supervisor, (re)starts a
+  stopped child, and raises when the supervisor itself is absent (the data
+  plane is not booted) — no unlinked fallback start.
+  """
+  @spec ensure_child(module()) :: :ok
+  def ensure_child(mod) when is_atom(mod) do
+    if Process.whereis(__MODULE__) == nil do
+      raise "Smalt.Plane.DataSupervisor not running; cannot start #{inspect(mod)}"
+    end
+
+    case Supervisor.start_child(__MODULE__, mod) do
+      {:ok, _pid} -> :ok
+      {:ok, _pid, _info} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+      {:error, :already_present} -> restart_present(mod)
+      {:error, reason} -> raise "cannot start #{inspect(mod)}: #{inspect(reason)}"
+    end
+  end
+
+  defp restart_present(mod) do
+    case Supervisor.restart_child(__MODULE__, mod) do
+      {:ok, _pid} -> :ok
+      {:ok, _pid, _info} -> :ok
+      {:error, :running} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+      {:error, reason} -> raise "cannot restart #{inspect(mod)}: #{inspect(reason)}"
+    end
   end
 
   # TLS-everywhere (P14): additive data-plane https listener. Default (flag

@@ -25,6 +25,8 @@ defmodule Smalt.Internal.ParityLaneWireTest do
   @account "parityit"
   @container "parity-it-cont"
   @queue "parityitq"
+  # Put Blob requires x-ms-blob-type (KD-139 typed 400 MissingRequiredHeader otherwise).
+  @block [{"x-ms-blob-type", "BlockBlob"}]
 
   defp egress(method, url, body \\ nil, headers \\ []) do
     conn =
@@ -61,7 +63,7 @@ defmodule Smalt.Internal.ParityLaneWireTest do
   # -- T-17: snapshot-delete gate ------------------------------------------------
 
   test "snapshot present: plain delete 409 SnapshotsPresent, include 202, gone after" do
-    assert egress(:put, "/#{@account}/#{@container}/snap.txt", "v1").status == 201
+    assert egress(:put, "/#{@account}/#{@container}/snap.txt", "v1", @block).status == 201
     assert egress(:put, "/#{@account}/#{@container}/snap.txt?comp=snapshot").status == 201
 
     plain = egress(:delete, "/#{@account}/#{@container}/snap.txt")
@@ -79,7 +81,7 @@ defmodule Smalt.Internal.ParityLaneWireTest do
   # -- T-18: content-type serving ------------------------------------------------
 
   test "Set Blob HTTP Headers -> HEAD serves the stored content type" do
-    assert egress(:put, "/#{@account}/#{@container}/ct.txt", "ct-body").status == 201
+    assert egress(:put, "/#{@account}/#{@container}/ct.txt", "ct-body", @block).status == 201
 
     assert egress(:put, "/#{@account}/#{@container}/ct.txt?comp=properties", nil, [
              {"x-ms-blob-content-type", "text/plain"}
@@ -99,7 +101,7 @@ defmodule Smalt.Internal.ParityLaneWireTest do
   # -- 8a6ce57 batch: blob comp surfaces -----------------------------------------
 
   test "blob lease acquire -> 201 with lease id -> release 200" do
-    assert egress(:put, "/#{@account}/#{@container}/lease.txt", "lv1").status == 201
+    assert egress(:put, "/#{@account}/#{@container}/lease.txt", "lv1", @block).status == 201
 
     acq =
       egress(:put, "/#{@account}/#{@container}/lease.txt?comp=lease", nil, [
@@ -121,20 +123,20 @@ defmodule Smalt.Internal.ParityLaneWireTest do
   end
 
   test "append blob: create -> appendBlock -> content grows" do
-    assert egress(:put, "/#{@account}/#{@container}/app.bin", "a").status == 201
+    assert egress(:put, "/#{@account}/#{@container}/app.bin", "a", [{"x-ms-blob-type", "AppendBlob"}]).status == 201
 
     app =
       egress(:put, "/#{@account}/#{@container}/app.bin?comp=appendblock", "b")
 
     assert app.status == 201
-    assert [offset] = Plug.Conn.get_resp_header(app, "x-ms-append-offset")
+    assert [_offset] = Plug.Conn.get_resp_header(app, "x-ms-append-offset")
 
     got = egress(:get, "/#{@account}/#{@container}/app.bin")
     assert got.resp_body == "ab"
   end
 
   test "page blob: create -> aligned Put Page 201 -> 512-byte content" do
-    assert egress(:put, "/#{@account}/#{@container}/page.bin", "\0").status == 201
+    assert egress(:put, "/#{@account}/#{@container}/page.bin", "\0", [{"x-ms-blob-type", "PageBlob"}]).status == 201
 
     page =
       egress(:put, "/#{@account}/#{@container}/page.bin?comp=page", String.duplicate("x", 512), [

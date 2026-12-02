@@ -13,6 +13,18 @@
 > `lib/`-only rulings remain pinned to files still on disk. Re-sweep
 > witnesses on the post-reset tree land against `test/internal/` and
 > `verification/{ts,py}`.
+>
+> **Historical witnesses (V2611-781, as-of f2f41ccb):** every `test/...` witness
+> and gate-receipt command below (e.g. `test/telemetry_test.exs` "11/11 green",
+> `test/amqp/broker_facade_test.exs`, `test/amqp/fuzz_test.exs`,
+> `test/kv_tls_test.exs`, `test/amqp/queue_store_test.exs`,
+> `test/metadata_endpoints_test.exs`, `test/tls_test.exs`,
+> `test/security/security_hardening_test.exs`, `test/data_plane/cosmos_test.exs`,
+> `test/invariant_gates_test.py`) names a file absent from the tree at f2f41ccb
+> (deleted at 64f6099). Pass counts quoted from those suites ("11/11", "69/0",
+> "136/0", "16/0", "30/0", "4/0") are as-of-sweep history, not current standing;
+> none is a live witness. Current witnesses live under `test/internal/` and
+> `verification/{ts,py}`.
 
 Sweep 2026-10-14, canonical checkout ~/smalt, concurrent-lane aware
 (files modified within 15 min of sweep time were skipped and are listed IN-FLIGHT).

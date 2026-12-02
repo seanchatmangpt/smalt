@@ -111,7 +111,10 @@ defmodule Smalt.Affidavit.WasmEngine do
   defp start_once(opts) do
     with {:ok, path} <- artifact_path(opts),
          {:ok, compiled} <- read_admit(path, opts) do
-      case GenServer.start_link(__MODULE__, Map.put(compiled, :path, path), name: __MODULE__) do
+      case GenServer.start_link(__MODULE__, Map.put(compiled, :path, path),
+             name: __MODULE__,
+             hibernate_after: 15_000
+           ) do
         {:ok, pid} ->
           {:ok, pid}
 
@@ -273,7 +276,8 @@ defmodule Smalt.Affidavit.WasmEngine do
   — the module answers, never traps). Used by W5's assemble/verify
   wrapper. `call/2` remains for positional-pid compatibility.
   """
-  @spec call_json(binary()) :: {:ok, binary()} | {:error, :engine_unavailable} | {:error, :engine_busy}
+  @spec call_json(binary()) ::
+          {:ok, binary()} | {:error, :engine_unavailable} | {:error, :engine_busy}
   def call_json(request) when is_binary(request) do
     if Process.whereis(__MODULE__) do
       try do
@@ -463,8 +467,11 @@ defmodule Smalt.Affidavit.WasmEngine do
           free_block(instance, ptr, len)
         end
 
-      {:ok, [0]} -> @engine_unavailable
-      _ -> @engine_unavailable
+      {:ok, [0]} ->
+        @engine_unavailable
+
+      _ ->
+        @engine_unavailable
     end
   end
 
@@ -543,8 +550,11 @@ defmodule Smalt.Affidavit.WasmEngine do
           free_block(instance, delta_ptr, len)
         end
 
-      {:ok, [0]} -> @engine_unavailable
-      _ -> @engine_unavailable
+      {:ok, [0]} ->
+        @engine_unavailable
+
+      _ ->
+        @engine_unavailable
     end
   rescue
     # write_mem failure (read-back verify refused) must not crash the
@@ -557,13 +567,27 @@ defmodule Smalt.Affidavit.WasmEngine do
     case Wasmex.call_function(instance, "af_alloc", [@ctrt_bytes]) do
       {:ok, [out_ptr]} when out_ptr != 0 ->
         try do
-          do_seal(instance, store, memory, delta_ptr, len, delta, tariff, modality, lease, out_ptr)
+          do_seal(
+            instance,
+            store,
+            memory,
+            delta_ptr,
+            len,
+            delta,
+            tariff,
+            modality,
+            lease,
+            out_ptr
+          )
         after
           free_block(instance, out_ptr, @ctrt_bytes)
         end
 
-      {:ok, [0]} -> @engine_unavailable
-      _ -> @engine_unavailable
+      {:ok, [0]} ->
+        @engine_unavailable
+
+      _ ->
+        @engine_unavailable
     end
   end
 
@@ -631,21 +655,111 @@ defmodule Smalt.Affidavit.WasmEngine do
   # every call. Hash via a temp file instead — same blake3 semantics, still
   # fail-closed (:error on non-zero exit).
   defp blake3(delta) do
-    tmp =
-      Path.join(System.tmp_dir!(), "affidavit-b3sum-" <> Integer.to_string(System.system_time()))
+    with tmp when is_binary(tmp) <- System.tmp_dir(),
+         {:ok, dir} <- make_private_dir(tmp) do
+      try do
+        case write_exclusive_tmp(dir, delta) do
+          {:ok, tmp_file} ->
+            case System.cmd("b3sum", ["--raw", "--", Path.basename(tmp_file)], cd: dir) do
+              {raw, 0} -> raw
+              _ -> :error
+            end
 
-    try do
-      File.write!(tmp, delta)
-
-      case System.cmd("b3sum", ["--raw", tmp]) do
-        {raw, 0} -> raw
+          {:error, _reason} ->
+            :error
+        end
+      rescue
         _ -> :error
+      after
+        File.rm_rf(dir)
       end
-    after
-      File.rm(tmp)
-    rescue
+    else
       _ -> :error
     end
+  end
+
+  @doc false
+  # Creates a fresh private directory (mode 0o700) under `parent` with a
+  # crypto-random name. File.mkdir never follows or reuses an existing entry
+  # (planted symlink/dir => :eexist, left untouched). After chmod the entry is
+  # lstat-verified to be a real directory with mode 0o700; on any failure after
+  # creation the directory we created is removed. `opts[:name]` is a test seam.
+  @spec make_private_dir(Path.t(), keyword()) :: {:ok, Path.t()} | {:error, term()}
+  def make_private_dir(parent, opts \\ []) do
+    name =
+      Keyword.get_lazy(opts, :name, fn ->
+        "affidavit-b3dir-" <> Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+      end)
+
+    path = Path.join(parent, name)
+
+    case File.mkdir(path) do
+      :ok ->
+        with :ok <- File.chmod(path, 0o700),
+             {:ok, %File.Stat{type: :directory, mode: mode}} <- File.lstat(path),
+             true <- Bitwise.band(mode, 0o777) == 0o700 do
+          {:ok, path}
+        else
+          other ->
+            File.rm_rf(path)
+            {:error, if(match?({:error, _}, other), do: elem(other, 1), else: :unsafe_dir)}
+        end
+
+      {:error, _} = err ->
+        err
+    end
+  rescue
+    e -> {:error, e}
+  end
+
+  @doc false
+  # Writes `data` to a fresh file in `dir` with a crypto-random name, created
+  # exclusively (:exclusive, O_EXCL — never follows a pre-planted symlink) and
+  # mode 0o600. Returns {:ok, path} | {:error, reason}; never raises.
+  # `opts[:name]` injects the file name (test seam for pre-planted paths).
+  @spec write_exclusive_tmp(Path.t(), binary(), keyword()) ::
+          {:ok, Path.t()} | {:error, term()}
+  def write_exclusive_tmp(dir, data, opts \\ []) do
+    name =
+      Keyword.get_lazy(opts, :name, fn ->
+        "affidavit-b3sum-" <> Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+      end)
+
+    path = Path.join(dir, name)
+
+    case File.open(path, [:write, :binary, :exclusive]) do
+      {:ok, io} ->
+        close = Keyword.get(opts, :close, &File.close/1)
+
+        written =
+          with :ok <- File.chmod(path, 0o600),
+               :ok <- IO.binwrite(io, data) do
+            :ok
+          end
+
+        # close always runs (fd never leaked); its result joins the chain.
+        closed = close.(io)
+
+        result =
+          with :ok <- written,
+               :ok <- closed do
+            :ok
+          end
+
+        case result do
+          :ok ->
+            {:ok, path}
+
+          {:error, _} = err ->
+            File.rm(path)
+            err
+        end
+
+      {:error, _} = err ->
+        err
+    end
+  rescue
+    e -> {:error, e}
   end
 
   # pqc_receipt: the blake3 nullifier segment [176..208] when the host

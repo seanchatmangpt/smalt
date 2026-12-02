@@ -39,7 +39,11 @@ defmodule SmaltTest.KafkaSaslCourtTest do
   # -- helpers -------------------------------------------------------------------
 
   defp sasl_env(mechs) do
-    [sasl_required: true, sasl_mechanisms: mechs]
+    [
+      sasl_required: true,
+      sasl_mechanisms: mechs,
+      sasl_credentials: %{"alice" => "pw", "dev" => "dev-secret"}
+    ]
   end
 
   # Boot a real loopback listener; hand the accepted socket to the REAL
@@ -172,6 +176,28 @@ defmodule SmaltTest.KafkaSaslCourtTest do
     assert Sasl.authenticate(:plain, {:ok, "", "", ""}) == {:refused, :invalid_client}
     assert Sasl.authenticate(:plain, {:ok, "", "alice", "pw"}) == {:ok, "alice"}
     assert Sasl.authenticate(:plain, {:error, :malformed_plain}) == {:error, :malformed_plain}
+  end
+
+  test "V2611-2435: required PLAIN verifies against the credential store, fail closed" do
+    Application.put_env(:smalt, :kafka, sasl_env([:plain]))
+    assert Sasl.authenticate(:plain, {:ok, "", "alice", "pw"}) == {:ok, "alice"}
+    assert Sasl.authenticate(:plain, {:ok, "", "alice", "wrong"}) == {:refused, :invalid_client}
+    assert Sasl.authenticate(:plain, {:ok, "", "mallory", "pw"}) == {:refused, :invalid_client}
+
+    # required with no store configured: refuse everything
+    Application.put_env(:smalt, :kafka, sasl_required: true, sasl_mechanisms: [:plain])
+    assert Sasl.authenticate(:plain, {:ok, "", "alice", "pw"}) == {:refused, :invalid_client}
+  end
+
+  test "V2611-2435: wrong password over the wire: error 58 + kill" do
+    Application.put_env(:smalt, :kafka, sasl_env([:plain]))
+    c = open_conn()
+    _ = handshake(c, "PLAIN", 1)
+
+    resp = authenticate(c, "PLAIN", plain_token("alice", "not-pw"), 2)
+    <<err::signed-integer-size(16), _::binary>> = resp
+    assert err == 58
+    assert recv_closed(c)
   end
 
   test "authenticate: anonymous gated on configured AND not-enforce" do

@@ -35,9 +35,11 @@ defmodule Smalt.GCP.Functions do
         {:error, {409, "ALREADY_EXISTS", "function #{id} already exists"}}
 
       true ->
-        fun = build_function(project, loc, id, ep, body, nil)
-        Store.put(@table, fkey(project, loc, id), fun)
-        {:ok, fun}
+        with :ok <- validate_entry_point(ep) do
+          fun = build_function(project, loc, id, ep, body, nil)
+          Store.put(@table, fkey(project, loc, id), fun)
+          {:ok, fun}
+        end
     end
   end
 
@@ -45,8 +47,9 @@ defmodule Smalt.GCP.Functions do
     do: {:error, {400, "INVALID_ARGUMENT", "entryPoint required"}}
 
   def update_function(project, loc, id, body) when is_map(body) do
-    with {:ok, old} <- get_function(project, loc, id) do
-      ep = extract_entry_point(body) || old["entryPoint"]
+    with {:ok, old} <- get_function(project, loc, id),
+         ep = extract_entry_point(body) || old["entryPoint"],
+         :ok <- validate_entry_point(ep) do
       fun = build_function(project, loc, id, ep, body, old)
       Store.put(@table, fkey(project, loc, id), fun)
       {:ok, fun}
@@ -199,18 +202,89 @@ defmodule Smalt.GCP.Functions do
     end
   end
 
+  # Handler namespace allowlist. Only modules under `Smalt.GCP.Handlers.` or
+  # the exact in-tree test handler modules below are invocable; anything else
+  # (File, System, :os, ...) is refused before any atom is minted.
+  @handler_namespace ["Smalt", "GCP", "Handlers"]
+  @allowed_handler_prefixes [
+    ["Smalt", "GCP", "FunctionsTest", "Handlers"],
+    ["Smalt", "GCP", "CloudTasksTest", "Handlers"],
+    ["Smalt", "GCP", "EgressRouterGcpTest", "Handlers"]
+  ]
+  @part_re ~r/\A[A-Za-z][A-Za-z0-9_]{0,63}\z/
+  @max_module_parts 6
+
+  defp parse_entry_point(ep) when is_binary(ep) do
+    parts = String.split(ep, ".")
+    {mod_parts, fun} = Enum.split(parts, -1)
+    mod_parts =
+      case mod_parts do
+        ["Elixir" | rest] -> rest
+        other -> other
+      end
+
+    if mod_parts != [] and length(mod_parts) <= @max_module_parts and
+         Enum.all?(mod_parts ++ fun, &Regex.match?(@part_re, &1)) do
+      {:ok, mod_parts, hd(fun)}
+    else
+      :error
+    end
+  end
+
+  defp parse_entry_point(_), do: :error
+
+  defp allowed_module_parts?(mod_parts) do
+    (List.starts_with?(mod_parts, @handler_namespace) and length(mod_parts) > 3) or
+      mod_parts in @allowed_handler_prefixes
+  end
+
+  defp safe_module(mod_parts) do
+    {:ok, Module.safe_concat(mod_parts)}
+  rescue
+    ArgumentError -> :error
+  end
+
+  @doc """
+  Create-time admission of an entry point. Refuses malformed names and any
+  entry point naming an already-loaded module outside the handler allowlist.
+  Names of modules that do not exist are stored dormant; `run_handler/2`
+  re-checks the allowlist strictly. `nil` is admitted (no handler bound).
+  """
+  def validate_entry_point(nil), do: :ok
+
+  def validate_entry_point(ep) do
+    case parse_entry_point(ep) do
+      :error ->
+        {:error, {400, "INVALID_ARGUMENT", "invalid entryPoint"}}
+
+      {:ok, mod_parts, _fun} ->
+        with false <- allowed_module_parts?(mod_parts),
+             {:ok, mod} <- safe_module(mod_parts),
+             true <- Code.ensure_loaded?(mod) do
+          {:error,
+           {400, "INVALID_ARGUMENT", "entryPoint module outside handler namespace Smalt.GCP.Handlers"}}
+        else
+          _ -> :ok
+        end
+    end
+  end
+
   defp resolve(ep) do
-    with true <- is_binary(ep),
-         parts = String.split(ep, "."),
-         true <- length(parts) >= 2,
-         {mod_parts, [fun]} = Enum.split(parts, -1),
-         mod = Module.concat(mod_parts),
+    with {:ok, mod_parts, fun} <- parse_entry_point(ep),
+         true <- allowed_module_parts?(mod_parts),
+         {:ok, mod} <- safe_module(mod_parts),
          true <- Code.ensure_loaded?(mod),
-         fun_atom = String.to_atom(fun),
+         {:ok, fun_atom} <- existing_atom(fun),
          true <- function_exported?(mod, fun_atom, 1) do
       {:ok, {mod, fun_atom}}
     else
       _ -> :error
     end
+  end
+
+  defp existing_atom(fun) do
+    {:ok, String.to_existing_atom(fun)}
+  rescue
+    ArgumentError -> :error
   end
 end

@@ -85,7 +85,7 @@ refusal behavior.
 Entry: `Smalt.Enclave.Engine.apply/2` (`lib/smalt/enclave/engine.ex:55`) over
 `Smalt.Enclave.Hcl.parse/1` (`lib/smalt/enclave/hcl.ex:47`) output.
 Read-your-write through `Smalt.Store` (keyed ETS + DETS mirror; atomic
-`compare_and_swap/4`, `lib/smalt/store.ex:250`).
+`Smalt.Store.compare_and_swap/4`, `lib/smalt/store.ex`).
 
 Config keys: `:lro_delay_ms`, `:lro_retention_ms`, `:doctor_supervisor`.
 Typed refusal: the wire tier is gated fail-closed — without a PASS
@@ -128,10 +128,11 @@ through `Smalt.SbRules` over `:amqp_port`. Config keys: `:sb_endpoint`,
 #### Event Hubs (5673)
 
 Entry: `Smalt.Messaging.EventHubs` (`lib/smalt/messaging/event_hubs.ex:1`):
-`send_event/3` (`lib/smalt/messaging/event_hubs.ex:75`),
-`receive_events/3` (`:267`), checkpoint compare-and-swap
-(`:341`), lease `reserve_processing/4` (`:380`), `reconcile/3`
-(`:392`). Config keys: `:event_hubs_port`, `:event_stream_dedup_ids`.
+`send_event/3`, `receive_events/3`, plus checkpoint/lease
+functions delegated to `Smalt.Messaging.EventHubs.Checkpoints`
+(`lib/smalt/messaging/event_hubs/checkpoints.ex`):
+`compare_and_swap/4`, lease `reserve_processing/4`, `reconcile/2`
+(the hub-keyed `reserve_processing/5` lives in `event_hubs.ex`). Config keys: `:event_hubs_port`, `:event_stream_dedup_ids`.
 Fixed partition set `["0", "1"]` — pinned by a real-SDK census;
 changes regress real handshakes.
 
@@ -219,7 +220,7 @@ Env template: `.env.example`; details: `docs/FIRST_RUN.md`.
 | T3 | `just test-sdk-smoke` | RETIRED (64f6099): exits 1 loudly; successor = verification/ts (V261019-08) |
 | T4 | `just tf-plan-smoke` | terraform fixture plans against the substrate (exit 77 = SKIPPED-NETWORK, rerun online) |
 | T5 | `just census` | Service Bus SDK census probes (`verification/ts/census.test.cjs`, live AMQP; exit 0/1) |
-| T6 | `just test-stress` (`mix test --include stress`) | crash isolation + expensive bodies (excluded from plain `mix test`) |
+| T6 | `just test-stress` (`mix test --include stress`) | crash isolation + expensive bodies (`:stress` tag; retired from nightly) |
 | — | `mix test test/compliance/c1_arm.exs` (+ c2..c7) | per-service wire-contract courts |
 | — | `python3 scripts/mutation_court.py` | GraphLaw admission gate non-vacuous (exit 0/1/2; `--self-check` for restore-failure detection) |
 | — | `just court` | T0..T4 + bench gate in sequence; full court |
@@ -293,10 +294,12 @@ Docker burn lanes under `docker/burn/` driven by `justfile.d/30-burn.just`:
 ### Stress tier
 
 The `:stress` tag carries the expensive test bodies (replay-identity
-fences, DETS churn, 10k-op fuzz, 1000-PUT corpus sweep), excluded from
-plain `mix test` by `test/test_helper.exs`. `just test-stress`
-(`mix test --include stress`) runs them sequentially; population fence
-`test/stress_tier_census_test.exs`. Measured-bounds table:
+fences, DETS churn, 10k-op fuzz, 1000-PUT corpus sweep). `test/test_helper.exs`
+excludes only `:peer_two_node_court` and `:swarm_court` (non-distributed
+runners), not `:stress`. `just test-stress`
+(`mix test --include stress`) runs them sequentially; it is retired from
+the nightly aggregate (`justfile.d/34-nightly.just`) and the
+population-fence test was deleted with the 64f6099 reset. Measured-bounds table:
 `docs/STRESS/BOUNDS.md` (fail-closed via `python3 scripts/stress/bounds.py`).
 
 ### Budget gate
@@ -337,10 +340,9 @@ dev/test-only optional dep (`mix.exs:107`).
 
 ### SmaltTest foundations
 
-`SmaltTest.Case` (`test/support/case.ex`) is the canonical base for
-new/migrated suites: one `use` imports `AssertEventually`, `Env`, `Store`,
-and `Singleton.start_supervised_singleton!/2`. Migration is per-file and
-optional — plain `use ExUnit.Case` keeps working. Isolation rules:
+`SmaltTest.AssertEventually` (`test/support/assert_eventually.ex`) is the
+canonical test helper base for bounded polls on observables; suites use plain
+`use ExUnit.Case` alongside it. Isolation rules:
 `docs/TEST_ISOLATION.md`.
 
 ### KD register
@@ -355,8 +357,9 @@ tokens unilaterally.
 ### Wrap sequence
 
 Lanes land per dependency order → receipt-gated register flips → fin sweep →
-regenerate all generated artifacts (`docs/ERROR_CODES.md`, `RECEIPTS.md`,
-`receipts/INDEX.md`, `BENCH_RESULTS.md`, `SDK_MATRIX.md` — never hand-edited)
+regenerate all generated artifacts (`docs/ERROR_CODES.md` via `just gen-error-codes`;
+per-milestone `docs/jira/v*/RECEIPTS.md`, `receipts/INDEX.md`, `BENCH_RESULTS.md`,
+`SDK_MATRIX.md` — never hand-edited)
 → `just court-x2` → commits (`git commit -F <file>`) → `just publish-dry` →
 `FINAL.md` with a planning handoff to the next window. DoD gate:
 `just docs-dod-check` (every receipt path named in user-facing docs must
@@ -377,11 +380,11 @@ vendored `@azure/*`; relay-env exports it when present) and `SMALT_REPO`
 |---|---|---|
 | ARM gateway | `lib/smalt/arm_gateway/router.ex:1` | 9443 control plane; LRO at `lib/smalt/arm_gateway/lro.ex:1` |
 | Egress data plane | `lib/smalt/egress_router.ex:1` | 8443; Blob/Cosmos/KV/KQL/Sentinel under `lib/smalt/data_plane/` |
-| Cosmos SQL | `lib/smalt/cosmos_sql.ex:72` | `parse/2` + `eval_docs/2` (`:94`), `run/3` (`:112`) |
+| Cosmos SQL | `lib/smalt/data_plane/cosmos/sql.ex` (`Smalt.DataPlane.Cosmos.Sql`) | `parse/2`, `eval_docs/2`, `run/3`; `Smalt.CosmosSql` is a defdelegate shim |
 | AMQP broker | `lib/smalt/messaging/amqp_broker.ex:1` | 5672 CBS/SAS |
-| Event Hubs | `lib/smalt/messaging/event_hubs.ex:75` | `send_event/3`; leases `:380` |
+| Event Hubs | `lib/smalt/messaging/event_hubs.ex` | `send_event/3`; leases `Checkpoints.reserve_processing/4` (`event_hubs/checkpoints.ex`) |
 | Event stream | `lib/smalt/messaging/event_stream.ex:1` | dedup via `:event_stream_dedup_ids` |
-| Store | `lib/smalt/store.ex:250` | `compare_and_swap/4`; DETS mirror |
+| Store | `lib/smalt/store.ex` | `Smalt.Store.compare_and_swap/4`; DETS mirror |
 | Enclave engine | `lib/smalt/enclave/engine.ex:55` | `apply/2`; HCL `lib/smalt/enclave/hcl.ex:47` |
 | Auth (Bearer) | `lib/smalt/auth/bearer.ex:1` | HS256 STS; `:auth_mode` |
 | MCP (read-only) | `lib/smalt/mcp/router.ex:71` | `ACTUATION_REFUSED`; `readOnlyHint` `:214` |
@@ -410,8 +413,8 @@ vendored `@azure/*`; relay-env exports it when present) and `SMALT_REPO`
 - `smalt-cli/` — headless Python CLI companion; zero-actuation gate (AU-10)
   and four-gate verification runner (`smalt-cli/GATES.md`)
 - `cli/` — `smaltctl` Rust CLI generated from `cli/ontology.ttl`
-- `test/` — offline, wire, SDK-smoke, census, terraform-fixture, compliance,
-  and chaos tiers; `test/enclave-testbed/` composite stress testbed
+- `test/` — offline, wire, census, terraform-fixture, compliance, and chaos
+  tiers (SDK-smoke tier retired, see above)
 - `gates/` — invariant gates (negative-fixture contracts)
 - `scripts/` — benches, shim courts, substrate manager, KD flip, doctor
 - `docs/tutorials/` · `docs/how-to/` · `docs/reference/` ·

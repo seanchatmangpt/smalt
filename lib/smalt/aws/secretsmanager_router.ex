@@ -24,7 +24,14 @@ defmodule Smalt.AWS.SecretsManager.Router do
   end
 
   defp serve(conn, opts, region) do
-    {:ok, body, conn} = read_body(conn, length: 1_000_000)
+    case Smalt.HTTP.CappedBody.read(conn, 1_000_000) do
+      {:ok, body, conn} -> serve_body(conn, body, opts, region)
+      {:too_large, conn} -> json(conn, 413, "RequestEntityTooLargeException", "Request body exceeds the maximum allowed size.")
+      {:error, _reason, conn} -> json(conn, 400, "InvalidRequestException", "Request body could not be read.")
+    end
+  end
+
+  defp serve_body(conn, body, opts, region) do
     verified = if Keyword.get(opts, :verify, true), do: SigV4.verify(conn, body, Keyword.fetch!(opts, :creds)), else: {:ok, nil}
 
     case verified do

@@ -30,6 +30,11 @@ defmodule Smalt.HTTP.CORS do
     origins = Keyword.get(opts, :origin, [])
     headers = Keyword.get(opts, :headers, [])
 
+    # With an allowlist the response depends on Origin on EVERY branch
+    # (listed, non-listed, absent): a cache must never serve one origin's
+    # answer to another.
+    conn = if wildcard?(origins), do: conn, else: add_vary(conn, "origin")
+
     case get_req_header(conn, "origin") do
       [] ->
         conn
@@ -48,6 +53,30 @@ defmodule Smalt.HTTP.CORS do
     end
   end
 
+  @doc """
+  Merge-aware Vary: appends `token` unless an existing Vary already names it
+  (case-insensitive, or `*`). Never clobbers an existing value.
+  """
+  def add_vary(conn, token) do
+    existing =
+      conn
+      |> get_resp_header("vary")
+      |> Enum.flat_map(&String.split(&1, ","))
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    lower = String.downcase(token)
+
+    if Enum.any?(existing, &(&1 == "*" or String.downcase(&1) == lower)) do
+      conn
+    else
+      put_resp_header(conn, "vary", Enum.join(existing ++ [token], ", "))
+    end
+  end
+
+  defp wildcard?(["*" | _]), do: true
+  defp wildcard?(_), do: false
+
   # Returns the access-control-allow-origin value, or nil when the origin is
   # not admitted.
   defp origin_allowed(["*" | _], _origin), do: "*"
@@ -65,7 +94,10 @@ defmodule Smalt.HTTP.CORS do
   defp put_allow_headers(conn, ["*"], req) do
     case get_req_header(req, "access-control-request-headers") do
       [] -> conn
-      [echo | _] -> put_resp_header(conn, "access-control-allow-headers", echo)
+      [echo | _] ->
+        conn
+        |> put_resp_header("access-control-allow-headers", echo)
+        |> add_vary("access-control-request-headers")
     end
   end
 

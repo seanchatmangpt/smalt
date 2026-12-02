@@ -93,7 +93,7 @@ defmodule Smalt.PubSubGrpc.Engine do
 
   defp new_sub(name, topic) do
     cursor = Cursor.new()
-    dir = Path.join(registry_dir(), "sub-" <> name)
+    dir = Path.join(registry_dir(), "sub-" <> Smalt.SafeName.segment!(name))
     sink_name = {:global, {:pubsub_sink, dir}}
     persist_name = {:global, {:pubsub_cp, dir}}
 

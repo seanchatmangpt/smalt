@@ -51,6 +51,14 @@ else
 fi
 
 echo "-- G35-2: mapping existence (mechanical defer-flip trigger) --"
+if ! command -v docker >/dev/null 2>&1; then
+  echo "INCONCLUSIVE: docker absent; G35-2 mapping check cannot run; no verdict (exit 2)"
+  exit 2
+fi
+if ! docker info >/dev/null 2>&1; then
+  echo "INCONCLUSIVE: docker daemon down; G35-2 mapping check cannot run; no verdict (exit 2)"
+  exit 2
+fi
 if docker port "$CLUSTER_CONTAINER" 2>/dev/null | grep -q 30843; then
   echo "G35: MAPPED (deferred state over; option (a) landed)"
   mapped=1

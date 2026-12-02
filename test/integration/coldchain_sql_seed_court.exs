@@ -22,7 +22,14 @@ Code.compile_file("test/integration/fixtures/coldchain/generate_fixtures.exs")
 defmodule ColdchainSqlSeedCourt do
   @moduledoc false
 
-  @duckdb "/opt/homebrew/bin/duckdb"
+  @duckdb (case System.find_executable("duckdb") do
+             nil ->
+               IO.puts(:stderr, "LOUD_SKIP[3]: duckdb CLI not on PATH (brew install duckdb)")
+               System.halt(3)
+
+             path ->
+               path
+           end)
   @base_dir Path.expand("tmp/coldchain")
   @seed_dir Path.expand("tmp/coldchain-sqlseed")
   @dump_path Path.join(@seed_dir, "coldchain_dump.sql")

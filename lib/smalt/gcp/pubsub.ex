@@ -343,11 +343,25 @@ defmodule Smalt.Gcp.PubSub do
         "now_ms" => now
       })
 
-    parsed = parse_xml(xml)
+    # Poison records (bad base64 / bad JSON) are dropped from the queue
+    # instead of crashing the pull handler.
+    parsed =
+      for m <- parse_xml(xml), reduce: [] do
+        good ->
+          case decode_rec(m.text) do
+            {:ok, rec} ->
+              [Map.put(m, :rec, rec) | good]
+
+            {:error, :bad_record} ->
+              QueueStorage.delete_message(acct, q, m.id, m.pr, %{"now_ms" => now})
+              good
+          end
+      end
+      |> Enum.reverse()
 
     {delivered, st2, _held} =
       Enum.reduce(parsed, {[], st, held}, fn m, {out, acc, hk} ->
-        rec = decode_rec(m.text)
+        rec = m.rec
         key = rec["orderingKey"] || ""
         seen = Map.get(acc.attempts, {sub, m.id}, 0)
         dlp = s["deadLetterPolicy"]
@@ -531,8 +545,18 @@ defmodule Smalt.Gcp.PubSub do
     end
   end
 
-  defp decode_rec(nil), do: %{}
-  defp decode_rec(text), do: text |> Base.decode64!() |> Jason.decode!()
+  @doc false
+  @spec decode_rec(String.t() | nil) :: {:ok, map()} | {:error, :bad_record}
+  def decode_rec(nil), do: {:ok, %{}}
+
+  def decode_rec(text) when is_binary(text) do
+    with {:ok, bin} <- Base.decode64(text),
+         {:ok, %{} = v} <- Jason.decode(bin) do
+      {:ok, v}
+    else
+      _ -> {:error, :bad_record}
+    end
+  end
 
   # ---- small helpers --------------------------------------------------
 

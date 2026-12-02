@@ -96,8 +96,12 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
   end
 
   # Compile-time loud skip: a missing artifact tags every court below.
-  unless File.regular?(@wasm_path) do
-    @tag :skip
+  # (Skipped only when GRAPHLAW_REQUIRE_ENGINE != 1; with it set, setup flunks fail-closed.)
+  if not File.regular?(@wasm_path) and not @require_engine do
+    @moduletag skip:
+                 "LOUD_SKIP[3]: no graphlaw wasm artifact at #{@wasm_path}; set PRIV_WASM to the " <>
+                   "absolute path of the graphlaw wasm module (or stage priv/graphlaw/graphlaw.wasm). " <>
+                   "GRAPHLAW_REQUIRE_ENGINE=1 makes the missing artifact a failure"
   end
 
   # ── Court 1: a valid envelope commits and the resource PUT lands ────────

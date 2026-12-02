@@ -51,6 +51,7 @@ fi
 if [ "${1:-}" = "--json" ]; then
   printf '{"fix_mode_active": %s, "violations": %d, "marker": "%s"}\n' \
     "$(fix_mode_active && echo true || echo false)" "$viol_count" "$MARKER"
+  [ "$viol_count" -eq 0 ] || exit 1
   exit 0
 fi
 

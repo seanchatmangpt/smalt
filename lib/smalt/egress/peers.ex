@@ -55,13 +55,17 @@ defmodule Smalt.EgressRouter.Peers do
     """
     @spec guard(String.t()) :: :ok | {:refused, :R_missing_authority}
     def guard(url) when is_binary(url) do
-      host = URI.parse(url).host
+      uri = safe_parse(url)
+      host = uri && uri.host
 
       cond do
         is_nil(host) ->
           refuse(url, nil)
 
-        loopback?(host) or peer_endpoint?(url) ->
+        is_binary(uri.userinfo) ->
+          refuse(url, host)
+
+        loopback?(host) or peer_endpoint?(uri) ->
           :ok
 
         true ->
@@ -89,14 +93,76 @@ defmodule Smalt.EgressRouter.Peers do
       {:refused, :R_missing_authority}
     end
 
-    defp loopback?(host), do: host in @loopback_hosts
+    defp safe_parse(url) do
+      URI.parse(url)
+    rescue
+      _ -> nil
+    end
 
-    defp peer_endpoint?(url) do
+    defp loopback?(host) do
+      host = String.downcase(host)
+
+      host in @loopback_hosts or
+        match?({:ok, {127, _, _, _}}, :inet.parse_ipv4strict_address(String.to_charlist(host)))
+    end
+
+    defp norm(%URI{scheme: s, host: h, port: p}) when is_binary(s) and is_binary(h),
+      do: {String.downcase(s), String.downcase(h), p}
+
+    defp norm(_), do: nil
+
+    # Path-boundary match: an endpoint with no path (or "/") covers every path;
+    # otherwise the target must equal the endpoint path or extend it at a "/".
+    defp path_within?(_target, ep) when ep in [nil, "", "/"], do: true
+
+    defp path_within?(target, ep) do
+      with {:ok, base} <- path_segments(ep),
+           {:ok, t} <- path_segments(target || "") do
+        List.starts_with?(t, base)
+      else
+        :error -> false
+      end
+    end
+
+    # Segment-wise, percent-decoded path split. Refuses (:error) any "." / ".."
+    # segment (raw or encoded), undecodable escapes, decoded "/" or "\\" inside a
+    # segment, and empty interior segments ("//"). One trailing "/" is allowed.
+    defp path_segments(path) do
+      segs = path |> String.trim_leading("/") |> String.split("/")
+      segs = if List.last(segs) == "", do: Enum.drop(segs, -1), else: segs
+
+      segs
+      |> Enum.reduce_while([], fn seg, acc ->
+        case decode_segment(seg) do
+          {:ok, d} -> {:cont, [d | acc]}
+          :error -> {:halt, :error}
+        end
+      end)
+      |> case do
+        :error -> :error
+        acc -> {:ok, Enum.reverse(acc)}
+      end
+    end
+
+    defp decode_segment(""), do: :error
+
+    defp decode_segment(seg) do
+      d = URI.decode(seg)
+
+      if d in [".", ".."] or String.contains?(d, ["/", "\\"]), do: :error, else: {:ok, d}
+    rescue
+      ArgumentError -> :error
+    end
+
+    defp peer_endpoint?(%URI{} = uri) do
+      target = norm(uri)
+
       case Application.get_env(:smalt, :peers) do
-        kw when is_list(kw) ->
+        kw when is_list(kw) and not is_nil(target) ->
           Enum.any?(kw, fn
             {plane, ep} when plane != :self and is_binary(ep) ->
-              String.starts_with?(url, ep)
+              ep_uri = safe_parse(ep)
+              norm(ep_uri) == target and path_within?(uri.path, ep_uri.path)
 
             _ ->
               false

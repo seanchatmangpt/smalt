@@ -37,15 +37,31 @@ defmodule Smalt.Plane.Identity.StsGate do
     if is_nil(sup) do
       true
     else
-      case List.keyfind(Supervisor.which_children(sup), Smalt.Plane.IdentitySupervisor, 0) do
-        {_id, pid, _type, _mods} when is_pid(pid) -> Process.alive?(pid)
-        # Child entry present but no live pid: terminated/restarting — this
-        # IS the DR kill window.
-        {_, :undefined, _, _} -> false
-        # Not a configured child: split boot or app stopped - never a kill.
-        nil -> true
+      case safe_which_children(sup) do
+        # Supervisor exited/timed out mid-call: app is stopping, not a DR kill.
+        :down -> true
+        children -> classify(children)
       end
     end
+  end
+
+  defp classify(children) do
+    case List.keyfind(children, Smalt.Plane.IdentitySupervisor, 0) do
+      {_id, pid, _type, _mods} when is_pid(pid) -> Process.alive?(pid)
+      # Child entry present but no live pid: terminated/restarting — this
+      # IS the DR kill window.
+      {_, :undefined, _, _} -> false
+      # Not a configured child: split boot or app stopped - never a kill.
+      nil -> true
+    end
+  end
+
+  # which_children is a GenServer.call (5s default); a dying/busy supervisor
+  # raises an exit that must not crash the minting request.
+  defp safe_which_children(sup) do
+    Supervisor.which_children(sup)
+  catch
+    :exit, _ -> :down
   end
 
   @impl true

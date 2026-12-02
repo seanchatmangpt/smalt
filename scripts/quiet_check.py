@@ -17,6 +17,7 @@ Exit 0 quiet / 1 with a typed violation list.
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -32,14 +33,30 @@ THERMAL_MAX = 0
 MEM_PRESSURE_MAX = 2
 
 
-def sh(cmd):
+def sh(argv):
+    """Run an argv list (shell=False). None on timeout or missing binary."""
     try:
-        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
-    except subprocess.TimeoutExpired:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+    except (subprocess.TimeoutExpired, FileNotFoundError):
         return None
 
 
-def _emit_env_rejected(load1, load5, thermal_level, mem_pressure, violations):
+BEAM_RE = re.compile(r"beam\.smp")
+SUITE_RE = re.compile(
+    r"beam\.smp.*mix (test|run)|^/opt/homebrew/bin/mix (test|court)|court_x2\.sh")
+
+
+def lsof_cwd(pid):
+    """cwd of pid via `lsof -p` (awk '$4==\"cwd\" {print $NF}' in Python)."""
+    r = sh(["lsof", "-p", str(pid)])
+    for line in (r.stdout or "").splitlines() if r else []:
+        cols = line.split()
+        if len(cols) >= 4 and cols[3] == "cwd":
+            return cols[-1]
+    return ""
+
+
+def _emit_env_rejected(load1, thermal_level, mem_pressure, violations):
     """Append one ENV_REJECTED jsonl row on refusal (V2 audit)."""
     try:
         os.makedirs(os.path.dirname(ENV_GATE_JSONL), exist_ok=True)
@@ -61,20 +78,19 @@ def _emit_env_rejected(load1, load5, thermal_level, mem_pressure, violations):
 def main():
     violations = []
 
-    beams = sh("ps -axo pid,command | grep '[b]eam.smp'")
-    for line in (beams.stdout or "").splitlines():
+    beams = sh(["ps", "-axo", "pid,command"])
+    for line in (beams.stdout or "").splitlines() if beams else []:
         pid = line.strip().split(None, 1)
-        if not pid:
+        if len(pid) < 2 or not BEAM_RE.search(pid[1]):
             continue
-        cwdp = sh("lsof -p %s 2>/dev/null | awk '$4==\"cwd\" {print $NF}'" % pid[0])
-        cwd = (cwdp.stdout or "").strip() if cwdp else ""
+        cwd = lsof_cwd(pid[0])
         # Prefix match: a beam whose cwd is a subdir of this checkout (e.g.
         # deps/<pkg> after a dep compile) belongs to THIS checkout.
         if not (cwd == os.getcwd() or cwd.startswith(os.getcwd() + os.sep)):
             violations.append("stray beam pid %s cwd=%r (not this checkout)" % (pid[0], cwd))
 
     for port in COURT_PORTS:
-        r = sh("lsof -iTCP:%s -sTCP:LISTEN" % port)
+        r = sh(["lsof", "-iTCP:%s" % port, "-sTCP:LISTEN"])
         if r and (r.stdout or "").strip():
             violations.append("court port %s occupied" % port)
 
@@ -88,27 +104,34 @@ def main():
     ancestry = set()
     pid = os.getpid()
     for _ in range(10):
-        out = sh("ps -p %d -o ppid=" % pid)
+        out = sh(["ps", "-p", str(pid), "-o", "ppid="])
         try:
-            pid = int((out.stdout or "0").strip() or 0)
+            pid = int(((out.stdout if out else "") or "0").strip() or 0)
         except ValueError:
             break
         if pid <= 1:
             break
         ancestry.add(pid)
-    suites = sh("ps -axo pid=,command | grep -E '[b]eam.smp.*mix (test|run)|^/opt/homebrew/bin/mix (test|court)|[c]ourt_x2.sh' | grep -v grep")
-    if suites and suites.stdout:
-        keep = []
-        for line in suites.stdout.splitlines():
-            try:
-                if int(line.strip().split(None, 1)[0]) in ancestry:
-                    continue
-            except (ValueError, IndexError):
-                pass
+    ps_all = sh(["ps", "-axo", "pid=,command"])
+    keep = []
+    me = os.getpid()
+    for line in (ps_all.stdout or "").splitlines() if ps_all else []:
+        parts = line.strip().split(None, 1)
+        if len(parts) < 2:
+            continue
+        try:
+            lpid = int(parts[0])
+        except ValueError:
+            continue
+        # the `ps` we just ran (and this process) match by their own argv text
+        if lpid in ancestry or lpid == me:
+            continue
+        if parts[1].startswith("ps ") or "quiet_check" in parts[1]:
+            continue
+        if SUITE_RE.search(parts[1]):
             keep.append(line)
-        suites.stdout = "\n".join(keep)
-    if suites and (suites.stdout or "").strip():
-        violations.append("concurrent suite/court processes: %s" % suites.stdout.strip()[:200])
+    if keep:
+        violations.append("concurrent suite/court processes: %s" % "\n".join(keep).strip()[:200])
 
     load1, load5 = os.getloadavg()[:2]
     ncpu = os.cpu_count() or 4
@@ -121,7 +144,7 @@ def main():
     # throttled/under-pressure machine. Absent key = typed UNKNOWN-PROBE
     # refusal (fail-closed), never a silent pass. No sudo-requiring probes.
     def sysctl_int(key):
-        r = sh("sysctl -n %s" % key)
+        r = sh(["sysctl", "-n", key])
         out = (r.stdout or "").strip() if r else ""
         if r is None or r.returncode != 0 or not out:
             return None
@@ -150,7 +173,7 @@ def main():
             % (mem_pressure, MEM_PRESSURE_MAX))
 
     if violations:
-        _emit_env_rejected(load1, load5, thermal_level, mem_pressure, violations)
+        _emit_env_rejected(load1, thermal_level, mem_pressure, violations)
         print("QUIET-CHECK REFUSE (typed violations):")
         for v in violations:
             print("  - " + v)

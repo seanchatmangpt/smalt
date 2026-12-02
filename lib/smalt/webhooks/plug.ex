@@ -19,7 +19,20 @@ defmodule Smalt.Webhooks.Plug do
 
   @impl true
   def call(conn, opts) do
-    {conn, body} = raw_body(conn)
+    case raw_body(conn) do
+      {:too_large, conn} -> too_large(conn)
+      {conn, body} -> verify(conn, body, opts)
+    end
+  end
+
+  defp too_large(conn) do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(413, ~s({"error":"webhook_body_too_large"}))
+    |> halt()
+  end
+
+  defp verify(conn, body, opts) do
     secret = resolve(Keyword.fetch!(opts, :secret))
     vopts = Keyword.take(opts, [:tolerance, :now])
 
@@ -49,10 +62,10 @@ defmodule Smalt.Webhooks.Plug do
         {conn, b}
 
       _ ->
-        case read_body(conn) do
+        case Smalt.HTTP.CappedBody.read(conn, 8 * 1024 * 1024) do
           {:ok, b, conn} -> {conn, b}
-          {:more, b, conn} -> {conn, b}
-          {:error, _} -> {conn, ""}
+          {:too_large, conn} -> {:too_large, conn}
+          {:error, _, conn} -> {conn, ""}
         end
     end
   end

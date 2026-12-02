@@ -11,6 +11,7 @@ defmodule Smalt.CosmosAuthzPlug do
   alias Smalt.DataPlane.CosmosAuthz
 
   @version "2025-04-15"
+  @max_body_bytes 8_000_000
 
   def init(opts), do: opts
 
@@ -49,6 +50,9 @@ defmodule Smalt.CosmosAuthzPlug do
           :error -> json_error(conn, 400, "BadRequest", "Required property 'id' is missing")
         end
 
+      {:too_large, conn} ->
+        too_large(conn)
+
       :error ->
         json_error(conn, 400, "BadRequest", "Required property 'id' is missing")
     end
@@ -73,6 +77,9 @@ defmodule Smalt.CosmosAuthzPlug do
     case ensure_parsed(conn) do
       {:ok, params, conn} ->
         respond(conn, CosmosAuthz.create_permission(db, user, params))
+
+      {:too_large, conn} ->
+        too_large(conn)
 
       :error ->
         json_error(conn, 400, "BadRequest", "Invalid JSON body")
@@ -134,6 +141,10 @@ defmodule Smalt.CosmosAuthzPlug do
     respond(conn, {:error, status, %{"code" => code, "message" => msg}})
   end
 
+  defp too_large(conn) do
+    json_error(conn, 413, "RequestEntityTooLarge", "Request body exceeds #{@max_body_bytes} bytes")
+  end
+
   defp method_not_allowed(conn) do
     json_error(conn, 405, "MethodNotAllowed", "Method not supported on this resource")
   end
@@ -141,8 +152,9 @@ defmodule Smalt.CosmosAuthzPlug do
   defp ensure_parsed(conn) do
     case conn.body_params do
       %Plug.Conn.Unfetched{} ->
-        case read_body(conn) do
+        case read_body(conn, length: @max_body_bytes) do
           {:ok, raw, conn} -> {:ok, Smalt.JsonCompat.decode!(raw), conn}
+          {:more, _partial, conn} -> {:too_large, conn}
           _ -> :error
         end
       params when is_map(params) -> {:ok, params, conn}

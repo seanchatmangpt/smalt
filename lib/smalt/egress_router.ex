@@ -42,6 +42,9 @@ defmodule Smalt.EgressRouter do
 
   # Adaptive health probes (envelope Phase 4): zero-auth readiness/liveness.
   # Readiness degrades only on structural failure, never on load.
+  # Hardening2: nosniff stamped (before_send) on every response, including the
+  # health probe and halted pre-router rejections.
+  plug(:nosniff)
   plug(Smalt.HealthPlug)
   plug(Plug.Logger)
   # Lane 19 (v26.10.14) item 6: CORS origins are configurable at runtime via
@@ -51,6 +54,58 @@ defmodule Smalt.EgressRouter do
   # config flip does not need a recompile.
   plug(:egress_cors)
   plug(Smalt.Egress.ThrottlePlug)
+
+  defp nosniff(conn, _opts) do
+    register_before_send(conn, fn conn ->
+      put_resp_header(conn, "x-content-type-options", "nosniff")
+    end)
+  end
+
+  # Hardening2: 415 gate for the JSON-only POST body routes. A request that
+  # DECLARES a content-type must declare a JSON media type; an absent
+  # content-type is left to the existing 400 InvalidBody law (unchanged).
+  # Runs before body parsing so a wrong media type never reaches a handler.
+  defp content_type_gate(%Plug.Conn{method: "POST"} = conn, _opts) do
+    if json_only_post?(conn.path_info) do
+      case get_req_header(conn, "content-type") do
+        [ct | _] when ct != "" ->
+          media =
+            ct |> String.split(";", parts: 2) |> hd() |> String.trim() |> String.downcase()
+
+          if media == "application/json" or
+               (String.starts_with?(media, "application/") and String.ends_with?(media, "+json")) do
+            conn
+          else
+            conn
+            |> put_resp_header("x-ms-request-id", generate_request_id())
+            |> send_json(415, %{
+              "error" => %{
+                "code" => "UnsupportedMediaType",
+                "message" => "The request content-type must be a JSON media type."
+              }
+            })
+            |> Plug.Conn.halt()
+          end
+
+        _ ->
+          conn
+      end
+    else
+      conn
+    end
+  end
+
+  defp content_type_gate(conn, _opts), do: conn
+
+  defp json_only_post?(["attest", _]), do: true
+  defp json_only_post?(["app", "transactions"]), do: true
+  defp json_only_post?(["dbs"]), do: true
+  defp json_only_post?(["dbs", _, "colls"]), do: true
+  defp json_only_post?(["dbs", _, "colls", _, "docs"]), do: true
+  defp json_only_post?(["dataCollectionRules", _, "streams", _]), do: true
+  defp json_only_post?(["v1", "workspaces", _, "query"]), do: true
+  defp json_only_post?(["providers", "Microsoft.ResourceGraph", "resources"]), do: true
+  defp json_only_post?(_), do: false
 
   defp egress_cors(conn, _opts) do
     # Restored (:egress_cors_headers knob dropped in the v26.10.29 undock
@@ -148,6 +203,7 @@ defmodule Smalt.EgressRouter do
   # for /dbs-prefixed paths before :match.
   plug(:trim_dbs_trailing_slash)
 
+  plug(:content_type_gate)
   plug(:maybe_parse_body)
 
   # ---------------------------------------------------------------------------
@@ -218,7 +274,7 @@ defmodule Smalt.EgressRouter do
   defp aws_plane(conn, _opts) do
     with false <- conn.halted or conn.state in [:sent, :chunked],
          ["AWS4-HMAC-SHA256" <> _] <- Plug.Conn.get_req_header(conn, "authorization") do
-      creds = Application.get_env(:smalt, :aws_creds, %{"AKIDLOCAL" => "secretLocal"})
+      creds = Smalt.AWS.SigV4.default_creds()
 
       conn
       |> Smalt.AWS.S3.Router.call(server: Smalt.AWS.S3.Default, creds: creds)
@@ -457,14 +513,15 @@ defmodule Smalt.EgressRouter do
 
     case {conn.method, conn.path_info} do
       {"POST", ["v2", "projects", p, "locations", l, "queues"]} ->
-        {body, conn} = gcp_json_body(conn)
-        id = gcp_last_segment(body["name"]) || conn.query_params["queueId"] || ""
+        with_gcp_json_body(conn, fn body, conn ->
+          id = gcp_last_segment(body["name"]) || conn.query_params["queueId"] || ""
 
-        if id == "" do
-          gcp_reply(conn, {:error, {400, "INVALID_ARGUMENT", "queue name required"}})
-        else
-          gcp_reply(conn, Smalt.GCP.CloudTasks.create_queue(p, l, id))
-        end
+          if id == "" do
+            gcp_reply(conn, {:error, {400, "INVALID_ARGUMENT", "queue name required"}})
+          else
+            gcp_reply(conn, Smalt.GCP.CloudTasks.create_queue(p, l, id))
+          end
+        end)
 
       {"GET", ["v2", "projects", p, "locations", l, "queues", q]} ->
         gcp_reply(conn, Smalt.GCP.CloudTasks.get_queue(p, l, q))
@@ -487,9 +544,10 @@ defmodule Smalt.EgressRouter do
         end
 
       {"POST", ["v2", "projects", p, "locations", l, "queues", q, "tasks"]} ->
-        {body, conn} = gcp_json_body(conn)
-        task_body = if is_map(body["task"]), do: body["task"], else: body
-        gcp_reply(conn, Smalt.GCP.CloudTasks.create_task(p, l, q, task_body))
+        with_gcp_json_body(conn, fn body, conn ->
+          task_body = if is_map(body["task"]), do: body["task"], else: body
+          gcp_reply(conn, Smalt.GCP.CloudTasks.create_task(p, l, q, task_body))
+        end)
 
       {"GET", ["v2", "projects", p, "locations", l, "queues", q, "tasks"]} ->
         Smalt.GCP.Identity.json(conn, 200, %{"tasks" => Smalt.GCP.CloudTasks.list_tasks(p, l, q)})
@@ -517,9 +575,10 @@ defmodule Smalt.EgressRouter do
 
     case {conn.method, conn.path_info} do
       {"POST", ["v2", "projects", p, "locations", l, "functions"]} ->
-        {body, conn} = gcp_json_body(conn)
-        id = conn.query_params["functionId"] || gcp_last_segment(body["name"]) || ""
-        gcp_reply(conn, Smalt.GCP.Functions.create_function(p, l, id, body))
+        with_gcp_json_body(conn, fn body, conn ->
+          id = conn.query_params["functionId"] || gcp_last_segment(body["name"]) || ""
+          gcp_reply(conn, Smalt.GCP.Functions.create_function(p, l, id, body))
+        end)
 
       {"GET", ["v2", "projects", p, "locations", l, "functions"]} ->
         Smalt.GCP.Identity.json(conn, 200, %{"functions" => Smalt.GCP.Functions.list_functions(p, l)})
@@ -533,9 +592,10 @@ defmodule Smalt.EgressRouter do
       {"POST", ["v2", "projects", p, "locations", l, "functions", seg]} ->
         case String.split(seg, ":", parts: 2) do
           [f, "call"] ->
-            {body, conn} = gcp_json_body(conn)
-            data = if Map.has_key?(body, "data"), do: body["data"], else: body
-            gcp_reply(conn, Smalt.GCP.Functions.call(p, l, f, data))
+            with_gcp_json_body(conn, fn body, conn ->
+              data = if Map.has_key?(body, "data"), do: body["data"], else: body
+              gcp_reply(conn, Smalt.GCP.Functions.call(p, l, f, data))
+            end)
 
           _ ->
             Smalt.GCP.IAM.err(conn, 404, "NOT_FOUND", "Method not found.")
@@ -576,29 +636,59 @@ defmodule Smalt.EgressRouter do
     gcp_call(conn, mod, fn c ->
       gcp_require_sts_or_bearer(c, fn authed ->
         authed = fetch_query_params(authed)
-        {body, authed} = gcp_json_body(authed)
-        pid = gcp_engine(mod)
 
-        {status, map} =
-          mod.handle(pid, authed.method, authed.request_path, authed.query_params, body)
+        with_gcp_json_body(authed, fn body, authed ->
+          pid = gcp_engine(mod)
 
-        authed
-        |> put_resp_content_type("application/json")
-        |> send_resp(status, Jason.encode!(map))
+          {status, map} =
+            mod.handle(pid, authed.method, authed.request_path, authed.query_params, body)
+
+          authed
+          |> put_resp_content_type("application/json")
+          |> send_resp(status, Jason.encode!(map))
+        end)
       end)
     end)
   end
 
+  @max_read_body_bytes 8_000_000
+
+  defp with_gcp_json_body(conn, fun) do
+    case gcp_json_body(conn) do
+      {:ok, body, conn} ->
+        fun.(body, conn)
+
+      {:too_large, conn} ->
+        conn
+        |> put_resp_content_type("application/json")
+        |> send_resp(
+          413,
+          Jason.encode!(%{
+            "error" => %{
+              "code" => 413,
+              "status" => "PAYLOAD_TOO_LARGE",
+              "message" => "Request body exceeds maximum size."
+            }
+          })
+        )
+        |> Plug.Conn.halt()
+    end
+  end
+
   defp gcp_json_body(conn) do
-    case Plug.Conn.read_body(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, @max_read_body_bytes) do
       {:ok, raw, conn} ->
         case Jason.decode(raw) do
-          {:ok, %{} = m} -> {m, conn}
-          _ -> {%{}, conn}
+          {:ok, %{} = m} -> {:ok, m, conn}
+          _ -> {:ok, %{}, conn}
         end
 
-      {_, _, conn} ->
-        {%{}, conn}
+      # Oversize body: fail closed with HTTP 413, never buffered whole.
+      {:too_large, conn} ->
+        {:too_large, conn}
+
+      {:error, _reason, conn} ->
+        {:ok, %{}, conn}
     end
   end
 
@@ -812,7 +902,9 @@ defmodule Smalt.EgressRouter do
                 blob_error(conn, status, env)
 
               other ->
-                blob_error(conn, 500, %{"error" => inspect(other)})
+                # Hardening2: log the engine shape, never put inspect text on the wire.
+                Logger.error("ledger append unexpected shape: #{inspect(other)}")
+                blob_error(conn, 500, %{"error" => %{"code" => "InternalServerError"}})
             end
 
           _non_object ->
@@ -2653,7 +2745,13 @@ defmodule Smalt.EgressRouter do
     end
   end
   def header_map(conn) do
-    Map.new(conn.req_headers)
+    # V2611-2276: x-smalt-tenant is an INTERNAL stamp. Strip any client-sent
+    # value and stamp the tenant resolved from the verified bearer, so every
+    # data-plane call fed by header_map/1 is tenant-correct centrally.
+    conn.req_headers
+    |> Enum.reject(fn {k, _} -> String.downcase(k) == "x-smalt-tenant" end)
+    |> Map.new()
+    |> Smalt.Auth.TenantLaw.stamp(conn)
   end
 
   # Sentinel DCR ingest body handling: total — object wraps to a single-event
@@ -2679,9 +2777,10 @@ defmodule Smalt.EgressRouter do
   end
 
   def read_raw_body(conn) do
-    case Plug.Conn.read_body(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, @max_read_body_bytes) do
       {:ok, raw, _conn} -> {:ok, raw}
-      _ -> :error
+      {:too_large, _conn} -> :error
+      {:error, _reason, _conn} -> :error
     end
   end
 
@@ -3294,4 +3393,63 @@ defmodule Smalt.EgressRouter do
   # Key Vault action tuple helper: {:ok, status, body} / {:error, status, body}.
   def kv_respond(conn, {:ok, status, body}), do: send_json(conn, status, body)
   def kv_respond(conn, {:error, status, body}), do: send_json(conn, status, body)
+
+  # ---------------------------------------------------------------------------
+  # Hardening2: typed 405 for wrong methods on the literal-prefix families.
+  # Declared AFTER every real route, so a matched method never reaches these;
+  # `via` lists only the methods the family does NOT serve (HEAD/OPTIONS stay
+  # with the existing preflight/blob behavior). Without them a wrong method
+  # fell through to the blob catch-all and answered a misleading storage error.
+  # ---------------------------------------------------------------------------
+  defp method_not_allowed(conn, allow) do
+    conn
+    |> put_resp_header("allow", allow)
+    |> blob_error(405, %{
+      "error" => %{
+        "code" => "MethodNotAllowed",
+        "message" => "The HTTP method is not allowed for this resource."
+      }
+    })
+    |> Plug.Conn.halt()
+  end
+
+  match "/attest/:type", via: [:get, :put, :patch, :delete] do
+    method_not_allowed(conn, "POST")
+  end
+
+  match "/app/transactions", via: [:put, :patch, :delete] do
+    method_not_allowed(conn, "GET, POST")
+  end
+
+  match "/app/transactions/latest", via: [:post, :put, :patch, :delete] do
+    method_not_allowed(conn, "GET")
+  end
+
+  match "/topics/:topic/events", via: [:put, :patch, :delete] do
+    method_not_allowed(conn, "GET, POST")
+  end
+
+  match "/dataCollectionRules/:dcr/streams/:stream", via: [:get, :put, :patch, :delete] do
+    method_not_allowed(conn, "POST")
+  end
+
+  match "/v1/workspaces/:workspace_id/query", via: [:get, :put, :patch, :delete] do
+    method_not_allowed(conn, "POST")
+  end
+
+  match "/providers/Microsoft.ResourceGraph/resources", via: [:get, :put, :patch, :delete] do
+    method_not_allowed(conn, "POST")
+  end
+
+  match "/dbs", via: [:put, :patch, :delete] do
+    method_not_allowed(conn, "GET, POST")
+  end
+
+  match "/dbs/:db/colls", via: [:put, :patch, :delete] do
+    method_not_allowed(conn, "GET, POST")
+  end
+
+  match "/dbs/:db/colls/:coll/docs", via: [:put, :patch, :delete] do
+    method_not_allowed(conn, "GET, POST")
+  end
 end

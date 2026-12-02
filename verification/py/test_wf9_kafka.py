@@ -32,6 +32,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signal
 import subprocess
 
+from harness.poll import poll_until
+
 
 def _port_open(port, timeout=1.0):
     with socket.socket() as s:
@@ -47,12 +49,11 @@ def _sweep(ports):
                     os.kill(pid, signal.SIGTERM)
                 except (ProcessLookupError, PermissionError):
                     pass
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline:
-        if not any(_port_open(p) for p in ports):
-            return True
-        time.sleep(0.2)
-    return False
+    try:
+        poll_until(lambda: not any(_port_open(p) for p in ports), 10.0, 0.2)
+        return True
+    except TimeoutError:
+        return False
 
 
 def _listener_pids(port):
@@ -80,11 +81,11 @@ def _kill(proc):
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:
         return
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            return
-        time.sleep(0.05)
+    try:
+        poll_until(lambda: proc.poll() is not None, 5.0, 0.05)
+        return
+    except TimeoutError:
+        pass
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -105,12 +106,10 @@ LOG_SASL = LOG_DIR + "/v11.log"
 
 def _wait_ports(ports, label, deadline_s=120):
     """Deadline-bounded poll until all 7 ports answer; typed failure."""
-    deadline = time.monotonic() + deadline_s
-    while time.monotonic() < deadline:
-        if all(_port_open(p, 0.25) for p in ports):
-            return
-        time.sleep(0.25)
-    raise RuntimeError("SUBSTRATE_KAFKA_PORT_TIMEOUT: %s" % label)
+    try:
+        poll_until(lambda: all(_port_open(p, 0.25) for p in ports), deadline_s, 0.25)
+    except TimeoutError:
+        raise RuntimeError("SUBSTRATE_KAFKA_PORT_TIMEOUT: %s" % label)
 
 
 def _boot(ports, log, marker, lock, extra_put_env):
@@ -151,16 +150,18 @@ def _boot(ports, log, marker, lock, extra_put_env):
     if healthy():
         return None, True
     fd = os.open(lock, os.O_CREAT | os.O_RDWR)
-    deadline = time.time() + 20
-    while True:
+    def _try_lock():
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
+            return True
         except OSError:
-            if time.time() > deadline:
-                os.close(fd)
-                raise RuntimeError("SUBSTRATE_LOCK_TIMEOUT: %s" % lock)
-            time.sleep(0.5)
+            return False
+
+    try:
+        poll_until(_try_lock, 20, 0.5)
+    except TimeoutError:
+        os.close(fd)
+        raise RuntimeError("SUBSTRATE_LOCK_TIMEOUT: %s" % lock)
     try:
         if healthy():
             return None, True
@@ -175,19 +176,21 @@ def _boot(ports, log, marker, lock, extra_put_env):
             cwd=REPO, env=env, stdout=logf, stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-        deadline = time.monotonic() + 240
-        while time.monotonic() < deadline:
+        def _up_or_died():
             rc_ = proc.poll()
             if rc_ is not None:
                 tail = open(log).read()[-400:]
                 raise RuntimeError("SUBSTRATE_DIED rc=%s: %s" % (rc_, tail))
-            if healthy():
-                with open(marker, "w") as mf:
-                    json.dump({"pid": proc.pid, "booted": time.time()}, mf)
-                _wait_ports(ports, log)
-                return proc, False
-            time.sleep(0.25)
-        raise RuntimeError("SUBSTRATE_TIMEOUT: %s" % log)
+            return healthy()
+
+        try:
+            poll_until(_up_or_died, 240, 0.25)
+        except TimeoutError:
+            raise RuntimeError("SUBSTRATE_TIMEOUT: %s" % log)
+        with open(marker, "w") as mf:
+            json.dump({"pid": proc.pid, "booted": time.time()}, mf)
+        _wait_ports(ports, log)
+        return proc, False
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)

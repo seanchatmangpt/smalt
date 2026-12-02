@@ -47,7 +47,8 @@ defmodule Smalt.ArmGateway.DiagnosticSettings do
   the stored properties are exactly the submitted ones (Azure PUT
   semantics — fields omitted are cleared, never merged).
   """
-  @spec put(String.t(), String.t(), term()) :: {:ok, map()} | {:error, validation_error()}
+  @spec put(String.t(), String.t(), term()) ::
+          {:ok, map()} | {:error, validation_error() | :row_cap_exceeded}
   def put(scope, name, body) when is_binary(scope) and is_binary(name) and is_map(body) do
     with :ok <- validate(body) do
       key = {String.downcase(scope), name}
@@ -62,8 +63,20 @@ defmodule Smalt.ArmGateway.DiagnosticSettings do
       }
 
       ensure_table()
-      :ets.insert(@table, {key, record})
-      {:ok, wire(record)}
+
+      # Row cap (`config :smalt, :arm_rows_max`, default 100_000) PER
+      # SUBSCRIPTION: replacing an existing key is always admitted; a new key
+      # is refused when its subscription already holds >= cap settings.
+      # SOFT CAP: check-then-insert is not atomic (concurrent writers may
+      # overshoot slightly); deliberately no locking.
+      cap = Application.get_env(:smalt, :arm_rows_max, 100_000)
+
+      if :ets.member(@table, key) or sub_count(sub_of_scope(elem(key, 0))) < cap do
+        :ets.insert(@table, {key, record})
+        {:ok, wire(record)}
+      else
+        {:error, :row_cap_exceeded}
+      end
     end
   end
 
@@ -170,6 +183,21 @@ defmodule Smalt.ArmGateway.DiagnosticSettings do
       _tid ->
         :ok
     end
+  end
+
+  # Subscription segment of a (downcased) scope path; scopes with no
+  # subscription segment share the "" bucket.
+  defp sub_of_scope(scope) do
+    case String.split(scope, "/", trim: true) do
+      ["subscriptions", sub | _] -> sub
+      _ -> ""
+    end
+  end
+
+  defp sub_count(sub) do
+    @table
+    |> rows()
+    |> Enum.count(fn {{scope, _name}, _r} -> sub_of_scope(scope) == sub end)
   end
 
   defp rows(t) do

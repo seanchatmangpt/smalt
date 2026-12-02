@@ -240,6 +240,17 @@ defmodule InternalTier.CensusTest do
     # cross_face RYW court: real TCP ListOffsets/Fetch v0 over the real
     # listener against an AoQ append — :wire, no exemption tokens.
     "cross_face_ryw_court_test.exs" => :wire,
+    # -- v26.11.x registrations (F-census reconcile). Kafka courts: real
+    # loopback TCP / real listener wire courts. kd189 legalhold + blob page
+    # extent: header-only PUT / page-extent courts whose status checks are
+    # typed tuples and Plug-conn statuses (:wire skips status-literal).
+    # header_map_tenant_strip: in-process plug-conn court (:internal).
+    "kafka_group_court_test.exs" => :wire,
+    "kafka_kd174_court_test.exs" => :wire,
+    "kafka_sasl_court_test.exs" => :wire,
+    "kd189_legalhold_put_header_only_test.exs" => :wire,
+    "blob_put_page_extent_test.exs" => :wire,
+    "header_map_tenant_strip_test.exs" => :internal,
     @helper => :observer
   }
 
@@ -349,7 +360,11 @@ defmodule InternalTier.CensusTest do
     "kd03_kv_polarity_test.exs" => [:client_token, :status_literal],
     "kv7_beam_oracle_court_test.exs" => [:status_literal],
     "api_version_admission_fence_test.exs" => [:client_token, :status_literal, :arm_literal],
-    "diagnostic_envelope_court_test.exs" => [:client_token, :status_literal, :arm_literal]
+    "diagnostic_envelope_court_test.exs" => [:client_token, :status_literal, :arm_literal],
+    # F-census: both courts drive the real EgressRouter over the Plug test
+    # conn helper — client-token fires on that helper only.
+    "header_map_tenant_strip_test.exs" => [:client_token],
+    "kd189_legalhold_put_header_only_test.exs" => [:client_token]
   }
 
   # ath1 (wire), w3cb (wire), rg404 (wire) status assertions ride the :wire
@@ -562,7 +577,12 @@ defmodule InternalTier.CensusTest do
                  "Smalt.Posh.Pipeline",
                  "Smalt.Posh.Egress",
                  "Smalt.Aoq",
-                 "Smalt.Messaging.PartitionLog"
+                 "Smalt.Messaging.PartitionLog",
+                 # F-census: tenant-law + legalhold/page-extent court surfaces.
+                 "Smalt.Auth.TenantLaw",
+                 "Smalt.Internal.BlobPutPageExtentTest",
+                 "Smalt.Internal.KD189LegalholdPutHeaderOnlyTest",
+                 "Smalt.DataPlane.Blob.Worm"
                ])
 
   # -- v26.10.31 inversion (WO-06): dialect-tier classification ------------------

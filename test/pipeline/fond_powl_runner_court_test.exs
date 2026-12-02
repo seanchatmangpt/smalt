@@ -460,7 +460,12 @@ defmodule Smalt.FondPowl.RunnerCourtTest do
 
   describe "court (e) EXPL-10 F6 — bounded receive" do
     test "hang-shape contingency returns typed within a bounded Task (never indefinite)" do
-      hang = fn _step -> :timer.sleep(:infinity) end
+      hang = fn _step ->
+        receive do
+        after
+          :infinity -> :ok
+        end
+      end
 
       # The probe itself is bounded (a hung caller would fail the suite on
       # the ExUnit @timeout, not hang the lane): run/1 must answer BEFORE the

@@ -86,12 +86,20 @@ defmodule Smalt.WebPubSub.Router do
     with :ok <- require_server_credential(conn, "groups:send") do
       case action do
         a when a in ["send", ":send"] ->
-          {:ok, body, conn} = Plug.Conn.read_body(conn)
-          {:ok, n} = Smalt.WebPubSub.publish(hub, group, body)
+          case Smalt.HTTP.CappedBody.read(conn, 4 * 1024 * 1024) do
+            {:ok, body, conn} ->
+              {:ok, n} = Smalt.WebPubSub.publish(hub, group, body)
 
-          conn
-          |> put_resp_content_type("application/json")
-          |> send_resp(202, Jason.encode!(%{"delivered" => n}))
+              conn
+              |> put_resp_content_type("application/json")
+              |> send_resp(202, Jason.encode!(%{"delivered" => n}))
+
+            {:too_large, conn} ->
+              json(conn, 413, %{"error" => "request body too large"})
+
+            {:error, _reason, conn} ->
+              json(conn, 400, %{"error" => "unreadable request body"})
+          end
 
         _ ->
           send_resp(conn, 404, ~s({"error":"unknown action"}))
@@ -172,8 +180,7 @@ defmodule Smalt.WebPubSub.Router do
   # (the connection-string access-key analog). SMALT_WPS_ACCESS_KEY (dev-key
   # convention, cf. SMALT_SB_SHARED_KEY in scripts/dev_env.sh) overrides.
   defp access_key do
-    System.get_env("SMALT_WPS_ACCESS_KEY") ||
-      Application.get_env(:smalt, :web_pubsub_access_key, "smalt-wps-dev-access-key")
+    Smalt.Secrets.fetch!("SMALT_WPS_ACCESS_KEY", :web_pubsub_access_key)
   end
 
   # KD-166: bandit 1.13.1 performs no Sec-WebSocket-Protocol negotiation, so

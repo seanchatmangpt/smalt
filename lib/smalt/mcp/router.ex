@@ -83,6 +83,9 @@ defmodule Smalt.Mcp.Router do
   use Plug.ErrorHandler
 
   plug(Plug.RequestId)
+  # Hardening: every response (including CORS 403s, health, and error
+  # envelopes) carries X-Content-Type-Options: nosniff.
+  plug(:nosniff)
   # Adaptive health probes (envelope Phase 4): zero-auth readiness/liveness.
   # Readiness degrades only on structural failure, never on load.
   plug(Smalt.HealthPlug)
@@ -95,14 +98,59 @@ defmodule Smalt.Mcp.Router do
   # registered on the response. Non-loopback Origin → 403, no allow headers.
   plug(:mcp_cors)
   plug(Plug.Logger)
+  plug(:require_json_content_type)
   plug(:match)
   plug(:dispatch)
+
+  def nosniff(conn, _opts) do
+    register_before_send(conn, &put_resp_header(&1, "x-content-type-options", "nosniff"))
+  end
+
+  # POST bodies must be JSON when a content-type is declared. An absent
+  # content-type is tolerated (existing clients/tests); a present non-JSON
+  # type is a typed 415.
+  def require_json_content_type(%Plug.Conn{method: "POST", request_path: "/"} = conn, _opts) do
+    case get_req_header(conn, "content-type") do
+      [] ->
+        conn
+
+      [ct | _] ->
+        media =
+          ct |> String.split(";", parts: 2) |> hd() |> String.trim() |> String.downcase()
+
+        if media == "application/json" or String.ends_with?(media, "+json") do
+          conn
+        else
+          conn
+          |> put_resp_content_type("application/json")
+          |> send_resp(
+            415,
+            Jason.encode!(%{
+              "jsonrpc" => "2.0",
+              "id" => nil,
+              "error" => %{
+                "code" => -32_600,
+                "data" => %{
+                  "code" => "UNSUPPORTED_MEDIA_TYPE",
+                  "message" => "content-type must be application/json"
+                }
+              }
+            })
+          )
+          |> halt()
+        end
+    end
+  end
+
+  def require_json_content_type(conn, _opts), do: conn
 
   def mcp_cors(conn, _opts) do
     case get_req_header(conn, "origin") do
       [] ->
-        # No Origin → no CORS face (browser-irrelevant request).
-        conn
+        # No Origin → no CORS headers, but under an allowlist the response is
+        # still origin-keyed (Vary: Origin) so caches cannot cross-serve.
+        origins = Application.get_env(:smalt, :egress_cors_origins, ["*"])
+        if match?(["*" | _], origins), do: conn, else: Smalt.HTTP.CORS.add_vary(conn, "origin")
 
       [origin | _] ->
         if Smalt.EgressRouter.loopback_origin?(origin) do
@@ -111,7 +159,7 @@ defmodule Smalt.Mcp.Router do
           # Vendor-inline CORS face (cors_plug dep removed at 9a3d0a79).
           Smalt.HTTP.CORS.call(conn, Smalt.HTTP.CORS.init(origin: origins, headers: headers))
         else
-          conn |> send_resp(403, "") |> halt()
+          conn |> Smalt.HTTP.CORS.add_vary("origin") |> send_resp(403, "") |> halt()
         end
     end
   end
@@ -133,14 +181,44 @@ defmodule Smalt.Mcp.Router do
     # 500-class crashes — sending the 500 envelope here would swallow the
     # typed status (BK-XPRI HIGH regression class). Skip the fence so
     # Plug.ErrorHandler's re-raise reaches the adapter, which renders the
-    # exception's own typed status.
-    if kind == :error and Plug.Exception.status(reason) < 500 do
+    # exception's own typed status. The body is a FIXED typed string keyed by
+    # status (never exception text); the detail goes to the log only.
+    typed_status = if kind == :error, do: Plug.Exception.status(reason), else: 500
+
+    if typed_status < 500 do
       Logger.error(
-        "mcp_router typed plug-status crash (fence skipped, adapter renders typed status): " <>
+        "mcp_router typed plug-status crash #{typed_status} (fixed typed body sent): " <>
           Exception.format(kind, reason, stack)
       )
 
-      :ok
+      try do
+        if conn.state in [:unset, :set] do
+          {code, message} = typed_error(typed_status)
+
+          conn
+          |> put_resp_header("x-ms-request-id", generate_uuid())
+          |> put_resp_header("x-content-type-options", "nosniff")
+          |> put_resp_content_type("application/json")
+          |> send_resp(
+            typed_status,
+            Jason.encode!(%{
+              "jsonrpc" => "2.0",
+              "error" => %{"code" => code, "message" => message},
+              "id" => nil
+            })
+          )
+        end
+
+        :ok
+      rescue
+        secondary ->
+          Logger.error(
+            "mcp_router typed handle_errors FAULTED: " <>
+              Exception.format(:error, secondary, __STACKTRACE__)
+          )
+
+          :ok
+      end
     else
       try do
         Logger.error("mcp_router crash 500: #{Exception.format(kind, reason, stack)}")
@@ -173,6 +251,15 @@ defmodule Smalt.Mcp.Router do
       end
     end
   end
+
+  # Fixed typed {json-rpc code, message} keyed by HTTP status (< 500).
+  defp typed_error(400), do: {-32_600, "Bad request."}
+  defp typed_error(404), do: {-32_601, "Not found."}
+  defp typed_error(405), do: {-32_600, "Method not allowed."}
+  defp typed_error(413), do: {-32_600, "Payload too large."}
+  defp typed_error(415), do: {-32_600, "Unsupported media type."}
+  defp typed_error(422), do: {-32_602, "Unprocessable request."}
+  defp typed_error(_), do: {-32_600, "Request error."}
 
   @fegs1_fallback_request_id "00000000-0000-4000-8000-000000000000"
   @fegs1_fallback_body "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal server error.\"},\"id\":null}"
@@ -231,7 +318,7 @@ defmodule Smalt.Mcp.Router do
   end
 
   post "/" do
-    with {:ok, body, conn} <- read_body(conn),
+    with {:ok, body, conn} <- read_capped_body(conn),
          {:ok, req} <- decode_rpc(body) do
       case req do
         # JSON-RPC 2.0: a request without an id (or with "id": null) is a
@@ -304,6 +391,16 @@ defmodule Smalt.Mcp.Router do
           "request body exceeds the JSON-RPC size limit"
         )
 
+      {:read_error, _reason, conn} ->
+        send_json_rpc_error(
+          conn,
+          400,
+          nil,
+          @json_rpc_parse_error,
+          "PARSE_ERROR",
+          "request body unreadable"
+        )
+
       {:error, :invalid_json} ->
         send_json_rpc_error(
           conn,
@@ -326,10 +423,42 @@ defmodule Smalt.Mcp.Router do
     end
   end
 
+  # Allow lists exactly the methods served at "/" (GET, POST). HEAD and
+  # OPTIONS are not served here (a CORS preflight is answered upstream by
+  # :mcp_cors), so they correctly 405 with this Allow.
+  match "/" do
+    conn
+    |> put_resp_header("allow", "GET, POST")
+    |> put_resp_content_type("application/json")
+    |> send_resp(
+      405,
+      Jason.encode!(%{
+        "jsonrpc" => "2.0",
+        "id" => nil,
+        "error" => %{
+          "code" => @json_rpc_invalid_request,
+          "data" => %{"code" => "METHOD_NOT_ALLOWED", "message" => "use GET or POST"}
+        }
+      })
+    )
+  end
+
   match _ do
     conn
     |> put_resp_content_type("application/json")
     |> send_resp(404, Jason.encode!(%{"error" => "not found"}))
+  end
+
+  # Total-capped body read (`config :smalt, :mcp_max_body`, default 4 MiB).
+  # Maps onto the router's existing `with` failure shapes.
+  defp read_capped_body(conn) do
+    limit = Application.get_env(:smalt, :mcp_max_body, 4 * 1024 * 1024)
+
+    case Smalt.HTTP.CappedBody.read(conn, limit) do
+      {:ok, body, conn} -> {:ok, body, conn}
+      {:too_large, conn} -> {:more, nil, conn}
+      {:error, reason, conn} -> {:read_error, reason, conn}
+    end
   end
 
   # ---------------------------------------------------------------------------

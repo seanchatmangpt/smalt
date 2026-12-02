@@ -109,9 +109,11 @@ defmodule Smalt.Posh.Ingress.Admission do
         validate(policy, route, payload)
       end)
 
-      case Task.await(task, 5_000) do
-        {:admitted, _} = ok -> ok
-        {:refused, _} = refused -> refused
+      case Task.yield(task, 5_000) || Task.shutdown(task, :brutal_kill) do
+        {:ok, {:admitted, _} = ok} -> ok
+        {:ok, {:refused, _} = refused} -> refused
+        {:exit, reason} -> exit(reason)
+        nil -> {:refused, {:admission_crash, :timeout}}
       end
     rescue
       # TaskSupervisor is not running (default boots carry no
@@ -171,7 +173,7 @@ defmodule Smalt.Posh.Ingress.Admission do
   # sh:maxCount 0 ban (ingress.ttl Law 2: posh:emits never on a route)
   defp ban_violations(shape, payload) do
     for key <- MapSet.to_list(Map.get(shape, :banned, MapSet.new())),
-        key_present?(payload, String.to_atom(key)) do
+        key_present?(payload, key) do
       %{path: "$.#{key}", issue: "banned_key", constraint: "maxCount"}
     end
   end
@@ -223,7 +225,14 @@ defmodule Smalt.Posh.Ingress.Admission do
   defp delta_for(route, payload), do: %{route: route, payload: payload}
 
   defp normalize_key(k) when is_atom(k), do: k
-  defp normalize_key(k) when is_binary(k), do: String.to_atom(k)
+  defp normalize_key(k) when is_binary(k), do: k
+
+  defp atom_key_value(payload, k) do
+    atom = String.to_existing_atom(k)
+    if Map.has_key?(payload, atom), do: Map.fetch!(payload, atom), else: :__posh_missing__
+  rescue
+    ArgumentError -> :__posh_missing__
+  end
 
   defp spec_key(spec, key, default) when is_map(spec), do: Map.get(spec, key, default)
   defp spec_key(spec, key, default) when is_list(spec), do: Keyword.get(spec, key, default)
@@ -233,9 +242,16 @@ defmodule Smalt.Posh.Ingress.Admission do
 
   # class_checks keys come from shape specs (binary local names); payload
   # lookups need the atom form payload_value/2 expects.
-  defp payload_value(payload, k) when is_binary(k), do: payload_value(payload, String.to_atom(k))
+  # No atom minting (V2611-1191): a binary key that has no existing atom cannot
+  # be an atom key in the payload, so only the string form is probed.
+  defp payload_value(payload, k) when is_binary(k) and is_map(payload) do
+    cond do
+      Map.has_key?(payload, k) -> Map.fetch!(payload, k)
+      true -> atom_key_value(payload, k)
+    end
+  end
 
-  defp payload_value(payload, k) when is_map(payload) do
+  defp payload_value(payload, k) when is_atom(k) and is_map(payload) do
     cond do
       Map.has_key?(payload, k) -> Map.fetch!(payload, k)
       Map.has_key?(payload, Atom.to_string(k)) -> Map.fetch!(payload, Atom.to_string(k))

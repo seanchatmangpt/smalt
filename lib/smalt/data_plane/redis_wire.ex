@@ -478,11 +478,20 @@ defmodule Smalt.DataPlane.RedisWire.Conn do
         {:cont, state}
 
       {:error, reason} ->
-        Logger.warning("[redis] AAD token AUTH refused: #{inspect(reason)}")
+        Logger.warning("[redis] AAD token AUTH refused: #{refusal_class(reason)}")
         write(socket, "-ERR WRONGPASS invalid username-password pair or user is disabled.\r\n")
         {:cont, state}
     end
   end
+
+  # Refusal class only (atom or tuple tag); never the full reason term.
+  defp refusal_class(reason) when is_atom(reason), do: Atom.to_string(reason)
+
+  defp refusal_class(reason) when is_tuple(reason) and tuple_size(reason) > 0 and
+                                    is_atom(elem(reason, 0)),
+       do: Atom.to_string(elem(reason, 0))
+
+  defp refusal_class(_), do: "unclassified"
 
   # RESP3 negotiation (v26.10.29 consumer court r3 witness): node-redis 6.x
   # defaults RESP 3 and NEVER downgrades (client-driven negotiation; the

@@ -30,7 +30,12 @@ DB = os.path.join(TMP, "events.db")
 AST = os.path.join(TMP, "projection_ast.ttl")
 
 SQLITE3 = "/usr/bin/sqlite3"
-DUCKDB = "/opt/homebrew/bin/duckdb"
+import shutil
+
+DUCKDB = shutil.which("duckdb")
+if DUCKDB is None:
+    print("LOUD_SKIP[3]: duckdb CLI not on PATH (brew install duckdb)", file=sys.stderr)
+    sys.exit(3)
 
 N_OBJECTS = 60
 N_EVENTS = 900

@@ -45,8 +45,14 @@ defmodule Smalt.H06.AwsMl.Router do
   end
 
   defp serve(conn, svc, opts) do
-    {:ok, body, conn} = read_body(conn, length: 16_000_000)
+    case Smalt.HTTP.CappedBody.read(conn, 16_000_000) do
+      {:ok, body, conn} -> serve_body(conn, svc, body, opts)
+      {:too_large, conn} -> err(conn, svc, 413, "RequestEntityTooLargeException", "Request body exceeds the maximum allowed size.")
+      {:error, _reason, conn} -> err(conn, svc, 400, "SerializationException", "Request body could not be read.")
+    end
+  end
 
+  defp serve_body(conn, svc, body, opts) do
     verdict =
       if Keyword.get(opts, :verify, true), do: SigV4.verify(conn, body, creds(opts)), else: {:ok, nil}
 

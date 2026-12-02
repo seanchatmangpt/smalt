@@ -32,6 +32,15 @@ defmodule AoqQuicCourt do
   @cert_dir "/tmp/lane4-certs"
   @sandbox "/tmp/lane4-court-sandbox"
 
+  # Compile-time typed skip reason for legs that need the real staged dylib.
+  @nif_skip (if Quic.Nif.loaded?() do
+               nil
+             else
+               "LOUD_SKIP[3]: cgap-beam dylib not loadable (Quic.Nif.loaded?() == false; cgap-beam " <>
+                 "must #[no_mangle]-export its NIF entry fns so OTP dlsym finds cgap_beam:cgap_new/2 " <>
+                 "- cgap lane L3). Stage the loadable dylib and re-run this court."
+             end)
+
   test "LOADER ARM: dylib or stub, never a raise" do
     status = Quic.Nif.load_status()
     IO.puts("[court] NIF load_status = #{inspect(status)}")
@@ -98,12 +107,9 @@ defmodule AoqQuicCourt do
     if Quic.Nif.loaded?() do
       assert {:error, {:quic_refusal, {:nif_open_failed, {:loaded, _}}}} = Quic.open(0, mutated_der)
     else
-      IO.puts(
-        "[SKIP-loud] corrupted-CA refusal flip requires the staged dylib - cgap-beam does " <>
-          "not export its NIF entry fns (#[no_mangle]); OTP dlsym fails for every table " <>
-          "entry (bad_lib: Function not found cgap_beam:cgap_new/2). Disclosed to cgap lane L3."
-      )
-
+      # Loaded-flip leg needs the staged dylib (cgap-beam does not #[no_mangle]-export its
+      # NIF entry fns; disclosed to cgap lane L3). The stub refusal below is the real
+      # degraded-arm assertion.
       assert {:error, {:quic_refusal, {:nif_open_failed, {:stub, _}}}} = Quic.open(0, mutated_der)
     end
 
@@ -112,6 +118,7 @@ defmodule AoqQuicCourt do
     assert sha256(sb_ca) == before, "restore failed - sha256 mismatch"
   end
 
+  if @nif_skip, do: @tag(skip: @nif_skip)
   test "ROUNDTRIP ARM: serve -> connect -> bi-stream Frame byte-identity loopback" do
     status = Quic.Nif.load_status()
     IO.puts("[court] NIF load_status = #{inspect(status)}")
@@ -119,7 +126,6 @@ defmodule AoqQuicCourt do
     unless Quic.Nif.loaded?() do
       # Loud skip, never a fake pass: the real-load arm needs the dylib.
       assert {:error, {:quic_refusal, {:nif_open_failed, {:stub, _}}}} = Quic.open(0, <<1>>)
-      IO.puts("[SKIP-loud] dylib not loadable - roundtrip leg skipped (see receipt)")
     else
       assert {:ok, ca_der} = Certs.pem_to_der!(Path.join(@cert_dir, "ca-cert.pem"))
       assert {:ok, cert_der} = Certs.pem_to_der!(Path.join(@cert_dir, "quic-cert.pem"))
@@ -162,6 +168,7 @@ defmodule AoqQuicCourt do
     end
   end
 
+  if @nif_skip, do: @tag(skip: @nif_skip)
   test "ROUNDTRIP ARM: ALPN-drop mutation flips (AQ_MUTATE_ALPN_DROP=1)" do
     if Quic.Nif.loaded?() do
       assert {:ok, ca_der} = Certs.pem_to_der!(Path.join(@cert_dir, "ca-cert.pem"))
@@ -192,10 +199,10 @@ defmodule AoqQuicCourt do
       assert {:ok, _srv_conn} = Task.await(server, 10_000)
     else
       assert {:error, {:quic_refusal, {:nif_open_failed, {:stub, _}}}} = Quic.open(0, <<1>>)
-      IO.puts("[SKIP-loud] ALPN-drop flip leg skipped - dylib not loadable")
     end
   end
 
+  if @nif_skip, do: @tag(skip: @nif_skip)
   test "ROUNDTRIP ARM: wrong-CA refusal flips" do
     if Quic.Nif.loaded?() do
       assert {:ok, ca_der} = Certs.pem_to_der!(Path.join(@cert_dir, "ca-cert.pem"))
@@ -225,7 +232,6 @@ defmodule AoqQuicCourt do
       assert {:ok, _srv_conn} = Task.await(server, 10_000)
     else
       assert {:error, {:quic_refusal, {:nif_open_failed, {:stub, _}}}} = Quic.open(0, <<1>>)
-      IO.puts("[SKIP-loud] wrong-CA flip leg skipped - dylib not loadable")
     end
   end
 

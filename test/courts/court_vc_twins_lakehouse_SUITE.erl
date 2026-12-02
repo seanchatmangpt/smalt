@@ -71,7 +71,7 @@ step2_vc_mint() ->
     Hex = hex(crypto:hash(sha256, term_to_binary(Receipt))),
     Proof = maps:get(<<"proof">>, VC),
     <<"DataIntegrityProof">> = maps:get(<<"type">>, Proof),
-    <<"blake3-sha256-rdfc-2026">> = maps:get(<<"cryptosuite">>, Proof),
+    <<"hmac-sha256-rdfc-2026">> = maps:get(<<"cryptosuite">>, Proof),
     <<"assertionMethod">> = maps:get(<<"proofPurpose">>, Proof),
     ProofValue = maps:get(<<"proofValue">>, Proof),
     true = byte_size(ProofValue) =:= 64,  %% HMAC-SHA256 hex

@@ -33,6 +33,12 @@ defmodule InternalTier.Kd115CreditFirstDeliveryTest do
 
   @probe "verification/ts/kd115.probe.cjs"
   @tag :kd115_wire
+  unless System.find_executable("node") do
+    @tag skip:
+           "LOUD_SKIP[3]: node not on PATH; install node (asdf/brew) and the rhea toolchain " <>
+             "(verification/ts npm install) so verification/ts/kd115.probe.cjs can run"
+  end
+
   test "credit-first receiver receives with no reflow (KD-115 wire falsifier)" do
     repo = File.cwd!()
     probe = Path.join(repo, @probe)
@@ -44,8 +50,7 @@ defmodule InternalTier.Kd115CreditFirstDeliveryTest do
     node = System.find_executable("node")
 
     if node == nil do
-      IO.warn("[SKIP] kd115 wire probe: node not on PATH")
-      :ok
+      flunk("kd115 wire probe: node vanished from PATH after compile-time check")
     else
       {out, status} = System.cmd(node, [probe], env: [{"MIX_ENV", "test"}], stderr_to_stdout: true)
 

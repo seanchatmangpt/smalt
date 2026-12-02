@@ -152,11 +152,15 @@ defmodule Smalt.H08.TreasuryRouter do
   end
 
   post "/h08/iso20022/pain001" do
-    {:ok, body, conn} = read_body(conn)
+    case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
+      {:ok, body, conn} ->
+        case Pain001.parse(body) do
+          {:ok, p} -> json(conn, 200, Pain001.execute(p))
+          {:error, {:missing, t}} -> err(conn, 422, "invalid_request", "pain.001 element missing: #{t}")
+        end
 
-    case Pain001.parse(body) do
-      {:ok, p} -> json(conn, 200, Pain001.execute(p))
-      {:error, {:missing, t}} -> err(conn, 422, "invalid_request", "pain.001 element missing: #{t}")
+      {:too_large, conn} -> err(conn, 413, "payload_too_large", "request body exceeds 8000000 bytes")
+      {:error, _reason, conn} -> err(conn, 400, "invalid_request", "request body could not be read")
     end
   end
 
@@ -191,11 +195,15 @@ defmodule Smalt.H08.TreasuryRouter do
   end
 
   post "/h08/nacha/validate" do
-    {:ok, body, conn} = read_body(conn)
+    case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
+      {:ok, body, conn} ->
+        case Nacha.validate(body) do
+          {:ok, s} -> json(conn, 200, Map.put(s, "valid", true))
+          {:error, issues} -> json(conn, 200, %{"valid" => false, "issues" => issues})
+        end
 
-    case Nacha.validate(body) do
-      {:ok, s} -> json(conn, 200, Map.put(s, "valid", true))
-      {:error, issues} -> json(conn, 200, %{"valid" => false, "issues" => issues})
+      {:too_large, conn} -> err(conn, 413, "payload_too_large", "request body exceeds 8000000 bytes")
+      {:error, _reason, conn} -> err(conn, 400, "invalid_request", "request body could not be read")
     end
   end
 

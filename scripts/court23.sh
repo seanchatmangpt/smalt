@@ -68,4 +68,19 @@ fi
 } >>"$RECEIPT"
 
 echo "[court23] summary appended to ${RECEIPT}"
+if [ "$DRY_RUN" = "1" ]; then
+  exit 0
+fi
+if [ "${rc:-1}" -ne 0 ]; then
+  echo "FAIL: court-x2 exit=${rc}" >&2
+  exit 1
+fi
+if [ "$V1" = "UNPARSED" ] || [ "$V2" = "UNPARSED" ]; then
+  echo "FAIL: court-x2 verdict UNPARSED (run1=${V1} run2=${V2})" >&2
+  exit 1
+fi
+if [ "$V1" != "GREEN" ] || [ "$V2" != "GREEN" ]; then
+  echo "FAIL: court-x2 not two-green (run1=${V1} run2=${V2})" >&2
+  exit 1
+fi
 exit 0

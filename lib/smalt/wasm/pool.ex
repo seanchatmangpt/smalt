@@ -15,7 +15,10 @@ defmodule Smalt.Wasm.Pool do
   # -- public API ------------------------------------------------------------
 
   def start_link(opts) do
-    GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+    GenServer.start_link(__MODULE__, opts,
+      name: Keyword.get(opts, :name, __MODULE__),
+      hibernate_after: 15_000
+    )
   end
 
   @doc "Checks out one worker: `{:ok, pid}` or `{:error, :pool_exhausted}`."

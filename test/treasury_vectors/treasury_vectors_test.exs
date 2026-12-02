@@ -87,15 +87,17 @@ defmodule Smalt.TreasuryVectorsTest do
   end
 
   describe "smalt treasury module court" do
-    test "lib/smalt/treasury present (else loud skip)" do
-      root = Path.expand("../../lib/smalt/treasury", __DIR__)
+    @treasury_root Path.expand("../../lib/smalt/treasury", __DIR__)
 
-      if File.dir?(root) do
-        assert Path.wildcard(Path.join(root, "**/*.ex")) != [],
-               "lib/smalt/treasury exists but holds no .ex"
-      else
-        IO.puts("[SKIP] lib/smalt/treasury absent: Plane 1 module court not run (fixtures validated only)")
-      end
+    unless File.dir?(@treasury_root) do
+      @tag skip:
+             "LOUD_SKIP[3]: lib/smalt/treasury directory is absent; land the Plane 1 treasury " <>
+               "modules under lib/smalt/treasury to enable this module court (fixtures validated only)"
+    end
+
+    test "lib/smalt/treasury present (else loud skip)" do
+      assert Path.wildcard(Path.join(@treasury_root, "**/*.ex")) != [],
+             "lib/smalt/treasury exists but holds no .ex"
     end
   end
 end

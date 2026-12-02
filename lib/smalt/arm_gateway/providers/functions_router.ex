@@ -52,7 +52,6 @@ defmodule Smalt.ArmGateway.Providers.FunctionsRouter do
     get_req_header: 2,
     halt: 1,
     put_resp_content_type: 2,
-    read_body: 1,
     send_resp: 3
   ]
 
@@ -65,8 +64,22 @@ defmodule Smalt.ArmGateway.Providers.FunctionsRouter do
   def call(%Plug.Conn{} = conn, _opts) do
     case classify(conn.path_info) do
       nil -> conn
-      route -> handle(conn, route)
+      route -> dispatch_capped(conn, route)
     end
+  end
+
+  # body_json/1 throws {:body_too_large, conn} on an oversize body; answered
+  # here as 413 so no handler site needs a new return shape.
+  defp dispatch_capped(conn, route) do
+    handle(conn, route)
+  catch
+    {:body_too_large, %Plug.Conn{} = conn} ->
+      arm_error(
+        conn,
+        413,
+        "RequestEntityTooLarge",
+        "The request body exceeds the maximum allowed size."
+      )
   end
 
   # ===========================================================================
@@ -452,12 +465,15 @@ defmodule Smalt.ArmGateway.Providers.FunctionsRouter do
         params
 
       _other ->
-        case read_body(conn) do
+        case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
           {:ok, raw, _conn} when is_binary(raw) and raw != "" ->
             case Jason.decode(raw) do
               {:ok, %{} = params} -> params
               _other -> %{}
             end
+
+          {:too_large, conn} ->
+            throw({:body_too_large, conn})
 
           _empty ->
             %{}

@@ -329,7 +329,7 @@ defmodule Smalt.EventGrid.PushRouter do
 
   # -- WAL (durable append, JSON-lines) ---------------------------------------------
 
-  defp wal_path(sub_name), do: Path.join(wal_dir(), "wal-#{sub_name}.jsonl")
+  defp wal_path(sub_name), do: Path.join(wal_dir(), "wal-#{Smalt.SafeName.segment!(sub_name)}.jsonl")
 
   defp wal_dir do
     :smalt
@@ -491,28 +491,18 @@ defmodule Smalt.EventGrid.PushRouterPlug do
     end
   end
 
-  defp read_body(conn, acc \\ "") do
-    case Plug.Conn.read_body(conn) do
-      {:ok, chunk, conn} ->
-        acc = acc <> chunk
-
-        if byte_size(acc) > 4 * 1024 * 1024 do
-          {:error, :too_large}
-        else
-          {:ok, acc, conn}
-        end
-
-      {:more, chunk, conn} ->
-        read_body(conn, acc <> chunk)
-
-      {:error, _} ->
-        {:error, :bad_json}
+  defp read_body(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, 4 * 1024 * 1024) do
+      {:ok, body, conn} -> {:ok, body, conn}
+      {:too_large, _conn} -> {:error, :too_large}
+      {:error, _, _conn} -> {:error, :bad_json}
     end
   end
 
   defp decode(body) do
     case Jason.decode(body) do
       {:ok, %{} = params} -> {:ok, params}
+      {:ok, _non_map} -> {:error, :bad_json}
       {:error, _} -> {:error, :bad_json}
     end
   end

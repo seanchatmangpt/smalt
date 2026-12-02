@@ -45,6 +45,7 @@ defmodule Smalt.Aoq.Admission do
 
   @batch_max 32
   @default_ledger_ttl_ms 60_000
+  @default_ledger_max_entries 10_000
   @ledger_table :smalt_aoq_admission_ledger
   @shape_iri "prov:StreamFrameShape"
   @gated_method "POST"
@@ -209,8 +210,54 @@ defmodule Smalt.Aoq.Admission do
     end
   end
 
-  defp ledger_record(receipt) do
-    :ets.insert(ledger_table(), {receipt, System.system_time(:millisecond)})
+  defp ledger_record(receipt), do: record_receipt(receipt)
+
+  @doc false
+  # Bounded insert: prune TTL-expired entries, then evict oldest-first until
+  # size < cap, then insert. The table never exceeds `ledger_max_entries/0`.
+  @spec record_receipt(binary()) :: true
+  def record_receipt(receipt) do
+    table = ledger_table()
+    now = System.system_time(:millisecond)
+    cutoff = now - ledger_ttl_ms()
+    :ets.select_delete(table, [{{:_, :"$1"}, [{:<, :"$1", cutoff}], [true]}])
+    evict_to_cap(table, ledger_max_entries())
+    :ets.insert(table, {receipt, now})
+  end
+
+  defp evict_to_cap(table, cap) do
+    if :ets.info(table, :size) >= cap do
+      case :ets.foldl(
+             fn
+               {k, t}, nil -> {k, t}
+               {k, t}, {_, bt} = best -> if t < bt, do: {k, t}, else: best
+             end,
+             nil,
+             table
+           ) do
+        nil ->
+          :ok
+
+        {oldest, _} ->
+          :ets.delete(table, oldest)
+          evict_to_cap(table, cap)
+      end
+    else
+      :ok
+    end
+  end
+
+  @doc false
+  @spec ledger_size() :: non_neg_integer()
+  def ledger_size, do: :ets.info(ledger_table(), :size)
+
+  @doc false
+  @spec ledger_max_entries() :: pos_integer()
+  def ledger_max_entries do
+    case :smalt |> Application.get_env(:aoq_admission, []) |> Keyword.get(:ledger_max_entries) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> @default_ledger_max_entries
+    end
   end
 
   defp ledger_table do

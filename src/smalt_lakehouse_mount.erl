@@ -39,6 +39,10 @@
 -export([discover_sealed_segments/1, execute_analytical_query/2, op15/1,
          segment_census/1, ipc_window_info/1, ipc_window_info/2]).
 
+-ifdef(TEST).
+-export([decode_result/1, plain_result/1]).
+-endif.
+
 -define(ANDON, 1).
 -define(IPC_PREFIX, 8).
 -define(IPC_META_HEADER, 64).
@@ -166,7 +170,7 @@ execute_analytical_query(Root, {dt_lakehouse_batch_query, SchemaDigest, Segs}) -
     RequestBin = term_to_binary({dt_lakehouse_batch_query, SchemaDigest, Segs0}),
     case op15(RequestBin) of
         {ok, <<0:8, ResultBin/binary>>} ->
-            {ok, binary_to_term(ResultBin)};
+            decode_result(ResultBin);
         Andon ->
             Andon
     end;
@@ -177,12 +181,36 @@ execute_analytical_query(Root, Query) when is_binary(Root) ->
     RequestBin = term_to_binary({dt_lakehouse_query, Query, Segs}),
     case op15(RequestBin) of
         {ok, <<0:8, ResultBin/binary>>} ->
-            {ok, binary_to_term(ResultBin)};
+            decode_result(ResultBin);
         Andon ->
             Andon
     end;
 execute_analytical_query(_, _) ->
     exit(mount_root_not_binary).
+
+%% Strict op15 result decode: [safe] (no unknown atoms), then the term
+%% must be a map free of funs/pids/ports/refs. Anything else is refused
+%% as a typed malformed result.
+decode_result(ResultBin) ->
+    try binary_to_term(ResultBin, [safe]) of
+        M when is_map(M) ->
+            case plain_result(M) of
+                true -> {ok, M};
+                false -> {error, {andon, op15_result_malformed}}
+            end;
+        _ -> {error, {andon, op15_result_malformed}}
+    catch
+        error:_ -> {error, {andon, op15_result_malformed}}
+    end.
+
+plain_result(T) when is_function(T); is_pid(T); is_port(T); is_reference(T) ->
+    false;
+plain_result([H | T]) -> plain_result(H) andalso plain_result(T);
+plain_result(T) when is_tuple(T) -> plain_result(tuple_to_list(T));
+plain_result(T) when is_map(T) ->
+    lists:all(fun({K, V}) -> plain_result(K) andalso plain_result(V) end,
+              maps:to_list(T));
+plain_result(_) -> true.
 
 discover_batch_segments(Root) ->
     {Sealed, _} = journal_sealed_names(Root),
@@ -193,7 +221,20 @@ discover_batch_segments(Root) ->
 %% Batch clause: {dt_lakehouse_batch_query, SchemaDigest, Segs} — ANDON
 %% first (zero reads), then the fail-closed batch computation.
 op15(Body) when is_binary(Body) ->
-    case catch binary_to_term(Body, [safe]) of
+    Decoded = try {ok, binary_to_term(Body, [safe])}
+              catch error:badarg -> unsafe_term
+              end,
+    case Decoded of
+        unsafe_term ->
+            unsafe_term_refused();
+        {ok, Term} ->
+            op15_term(Body, Term)
+    end;
+op15(_) ->
+    {error, {andon, op15_body_not_binary}}.
+
+op15_term(Body, Term) ->
+    case Term of
         {dt_lakehouse_batch_query, SchemaDigest, Segs} ->
             case andon_query(SchemaDigest) of
                 true ->
@@ -212,9 +253,13 @@ op15(Body) when is_binary(Body) ->
             end;
         _ ->
             malformed_refused()
-    end;
-op15(_) ->
-    {error, {andon, op15_body_not_binary}}.
+    end.
+
+%% undecodable under [safe] (unknown atom / corrupt ext format): distinct
+%% reason, same wire shape as the other andon refusals.
+unsafe_term_refused() ->
+    R = <<"op15_request_unsafe_term">>,
+    {error, {andon, <<?ANDON:8, (byte_size(R)):32, R/binary>>}}.
 
 andon_refused() ->
     R = <<"op15 andon pull-cord refused">>,

@@ -39,3 +39,13 @@ end
 if System.get_env("SMALT_BIND_ALL_INTERFACES") in ["1", "true"] do
   config :smalt, :bind_all_interfaces, true
 end
+
+case System.get_env("SMALT_RAID_ROOT") do
+  root when is_binary(root) and root != "" ->
+    config :smalt, :raid_root, root
+
+  _ ->
+    if config_env() == :prod and is_nil(Application.get_env(:smalt, :raid_root)) do
+      config :smalt, :raid_root, Path.expand("var/raid", File.cwd!())
+    end
+end

@@ -194,6 +194,7 @@ defmodule Smalt.POWL2.ChangeFeed do
         to = events |> List.last() |> elem(0)
         send(data.sub, {:cdc_batch, from, to, events})
         data2 = %{data | last_sent: to}
+        trim_cdc(data2)
 
         if to < :atomics.get(data.seq, @seq_index) do
           {:next_state, :draining, data2, [{:next_event, :internal, :drain}]}
@@ -246,6 +247,21 @@ defmodule Smalt.POWL2.ChangeFeed do
     :ets.insert(data.docs, {key, etag, seq, body})
     :ets.insert(data.cdc, {seq, :put, elem(key, 0), elem(key, 1), etag})
     {etag, seq}
+  end
+
+  # Bounded CDC log: delete rows that are both older than the newest
+  # `:change_feed_retain` rows (default 100_000) and already delivered
+  # (seq <= last_sent). Undelivered rows (e.g. paused / no subscriber) are
+  # never trimmed, so a later drain or resume from last_sent stays complete.
+  defp trim_cdc(data) do
+    retain = Application.get_env(:smalt, :change_feed_retain, 100_000)
+    cutoff = min(data.last_sent, :atomics.get(data.seq, @seq_index) - retain)
+
+    if cutoff > 0 do
+      :ets.select_delete(data.cdc, [{{:"$1", :_, :_, :_, :_}, [{:"=<", :"$1", cutoff}], [true]}])
+    end
+
+    :ok
   end
 
   defp notify_watermark(sub, seq) when is_pid(sub), do: send(sub, {:cdc_watermark, seq})

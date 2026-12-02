@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -173,10 +174,17 @@ func NewServer(opts ...ServerOption) *Server {
 	mux.HandleFunc("/", s.dispatch)
 
 	s.httpServer = &http.Server{
-		Handler: s.turnstileMiddleware(mux),
+		Handler:           s.turnstileMiddleware(mux),
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       3 * time.Second,
+		WriteTimeout:      5 * time.Second,
+		IdleTimeout:       30 * time.Second,
 	}
 	return s
 }
+
+// maxMockBodyBytes caps request bodies read by the mock ARM provider.
+const maxMockBodyBytes = 4 << 20
 
 // turnstileMiddleware wraps requests, captures the body, and attaches cryptographic
 // BLAKE3 turnstile headers to the response.
@@ -185,10 +193,19 @@ func (s *Server) turnstileMiddleware(next http.Handler) http.Handler {
 		var bodyBytes []byte
 		if r.Body != nil {
 			var err error
-			bodyBytes, err = io.ReadAll(r.Body)
-			if err == nil {
-				r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			bodyBytes, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxMockBodyBytes))
+			if err != nil {
+				var mbe *http.MaxBytesError
+				if errors.As(err, &mbe) {
+					sendARMError(w, http.StatusRequestEntityTooLarge, "RequestEntityTooLarge",
+						fmt.Sprintf("The request body exceeds the %d byte limit.", maxMockBodyBytes), r.URL.Path)
+					return
+				}
+				sendARMError(w, http.StatusBadRequest, "InvalidRequestContent",
+					"The request body could not be read.", r.URL.Path)
+				return
 			}
+			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		}
 
 		// Compute turnstile timestamp
@@ -595,7 +612,10 @@ func (s *Server) handleResourceGroups(w http.ResponseWriter, r *http.Request, su
 				Location string            `json:"location"`
 				Tags     map[string]string `json:"tags"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil && err != io.EOF {
+				sendARMError(w, http.StatusBadRequest, "InvalidRequestContent", "The request content was invalid and could not be deserialized.", rgID)
+				return
+			}
 			if reqBody.Location == "" {
 				reqBody.Location = "eastus"
 			}
@@ -623,7 +643,10 @@ func (s *Server) handleResourceGroups(w http.ResponseWriter, r *http.Request, su
 			var reqBody struct {
 				Tags map[string]string `json:"tags"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil && err != io.EOF {
+				sendARMError(w, http.StatusBadRequest, "InvalidRequestContent", "The request content was invalid and could not be deserialized.", rgID)
+				return
+			}
 
 			s.state.mu.Lock()
 			rg, ok := s.state.resourceGroups[rgKey]

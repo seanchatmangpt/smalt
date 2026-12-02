@@ -42,14 +42,36 @@ defmodule Smalt.Identity.SamlIdp do
   @validity_seconds 5 * 60
   @clock_skew_seconds 60
 
-  @logout_request_re ~r/(<[\w.:-]*LogoutRequest\b.*<\/[\w.:-]*LogoutRequest>)/s
+
+  @max_body_bytes 65_536
+  @max_b64_bytes 65_536
+  @max_inflated_bytes 256 * 1024
 
   plug Plug.Parsers,
     parsers: [:urlencoded],
-    pass: ["*/*"]
+    pass: ["*/*"],
+    length: 65_536
 
+  plug :secure_headers
   plug :match
   plug :dispatch
+
+  @doc false
+  def max_body_bytes, do: @max_body_bytes
+
+  @doc """
+  Anti-caching / anti-framing response headers for token-bearing and form
+  responses: `cache-control: no-store`, `pragma: no-cache`,
+  `x-frame-options: DENY`, CSP `frame-ancestors 'none'`.
+  """
+  def secure_headers(conn, _opts \\ []) do
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_header("pragma", "no-cache")
+    |> put_resp_header("x-frame-options", "DENY")
+    |> put_resp_header("content-security-policy", "frame-ancestors 'none'")
+    |> put_resp_header("x-content-type-options", "nosniff")
+  end
 
   get "/metadata" do
     conn
@@ -153,6 +175,10 @@ defmodule Smalt.Identity.SamlIdp do
   Decodes a SAMLRequest: REDIRECT binding (DEFLATE raw + base64) or POST
   binding (plain base64 XML).
   """
+  def decode_request(b64) when byte_size(b64) > @max_b64_bytes do
+    {:error, "SAML_REQUEST_TOO_LARGE"}
+  end
+
   def decode_request(b64) do
     case Base.decode64(b64, ignore: :whitespace) do
       {:ok, raw} ->
@@ -171,13 +197,30 @@ defmodule Smalt.Identity.SamlIdp do
 
   defp safe_inflate(raw) do
     # DEFLATE raw (no zlib header) — the SAML REDIRECT binding shape.
+    # Bounded: aborts (nil) once output exceeds @max_inflated_bytes.
+    z = :zlib.open()
+
     try do
-      case :zlib.unzip(raw) do
-        xml when is_binary(xml) -> xml
-        _ -> nil
-      end
+      :ok = :zlib.inflateInit(z, -15)
+      inflate_loop(z, :zlib.safeInflate(z, raw), 0, [])
     rescue
       _ -> nil
+    catch
+      _, _ -> nil
+    after
+      :zlib.close(z)
+    end
+  end
+
+  defp inflate_loop(z, {status, out}, size, acc) do
+    size = size + IO.iodata_length(out)
+    acc = [acc, out]
+
+    cond do
+      size > @max_inflated_bytes -> nil
+      status == :finished -> IO.iodata_to_binary(acc)
+      status == :continue -> inflate_loop(z, :zlib.safeInflate(z, []), size, acc)
+      true -> nil
     end
   end
 
@@ -220,7 +263,7 @@ defmodule Smalt.Identity.SamlIdp do
   defp verify_slo_signature(request_xml, conn, _relay_state) do
     cond do
       SamlSlo.signed?(request_xml) ->
-        case SamlSlo.verify_enveloped_signature(request_xml, @logout_request_re) do
+        case SamlSlo.verify_logout_signature(request_xml) do
           :ok -> :ok
           {:error, _reason} -> {:error, "INVALID_SIGNATURE"}
         end
@@ -306,6 +349,9 @@ defmodule Smalt.Identity.SamlIdp do
       not is_binary(acs) ->
         {:error, "INVALID_ACS"}
 
+      control_chars?(acs) ->
+        {:error, "INVALID_ACS"}
+
       acs in allowed_acs() ->
         :ok
 
@@ -325,8 +371,18 @@ defmodule Smalt.Identity.SamlIdp do
     Application.get_env(:smalt, :saml_idp, []) |> Keyword.get(:allowed_acs, [])
   end
 
-  defp loopback_host?(host) do
-    host in ["localhost", "::1", "[::1]"] or String.starts_with?(host, "127.")
+  defp control_chars?(s), do: String.match?(s, ~r/[\x00-\x1f\x7f]/)
+
+  @doc false
+  def loopback_host?(host) when is_binary(host) do
+    bare = host |> String.trim_leading("[") |> String.trim_trailing("]")
+
+    bare == "localhost" or
+      case :inet.parse_address(String.to_charlist(bare)) do
+        {:ok, {127, _, _, _}} -> true
+        {:ok, {0, 0, 0, 0, 0, 0, 0, 1}} -> true
+        _ -> false
+      end
   end
 
   # ------------------------------------------------------------------
@@ -607,12 +663,7 @@ defmodule Smalt.Identity.SamlIdp do
   # ------------------------------------------------------------------
 
   defp scan(xml) do
-    case :xmerl_scan.string(String.to_charlist(xml)) do
-      {doc, _} -> {:ok, flatten(List.wrap(doc))}
-      _ -> {:error, :scan}
-    end
-  rescue
-    e -> {:error, {:scan, Exception.message(e)}}
+    with {:ok, doc} <- SamlSlo.safe_scan(xml), do: {:ok, flatten([doc])}
   end
 
   # xmerl keeps prefixed tag names as-is (e.g. :"saml:Assertion"); courts

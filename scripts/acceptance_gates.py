@@ -15,7 +15,7 @@ G5 dual-pass:     court_x2 law — two consecutive `just court` greens at one SH
 Exit 0 only when no gate FAILs; PENDING gates (suites not landed) are reported
 honestly and exit 3 overall until they resolve. Never fakes a pass.
 """
-import subprocess, sys, os
+import subprocess, sys, os, re
 
 REPO = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                       capture_output=True, text=True).stdout.strip()
@@ -44,13 +44,20 @@ EXPECTED_TEST_SET = {
     "test/sb_topic_fanout_test.exs",              # topic fan-out (root: fence)
 }
 
-def run(cmd, **kw):
-    return subprocess.run(cmd, shell=True, capture_output=True, text=True, **kw)
+def run(argv, env=None, cwd=None, timeout=None):
+    """Run an argv list (never a shell string); env entries overlay os.environ."""
+    assert isinstance(argv, (list, tuple)), "argv list required (no shell)"
+    full_env = None
+    if env:
+        full_env = dict(os.environ)
+        full_env.update(env)
+    return subprocess.run(list(argv), env=full_env, cwd=cwd, timeout=timeout,
+                          capture_output=True, text=True)
 
 results = []
 
 # G1 — exact set-difference
-r = run("git ls-files test/")
+r = run(["git", "ls-files", "test/"])
 got = set(r.stdout.split())
 if r.returncode != 0:
     results.append(("G1", "FAIL", "git ls-files failed"))
@@ -63,7 +70,7 @@ else:
     results.append(("G1", "FAIL", f"UNEXPECTED paths present: {sorted(got - EXPECTED_TEST_SET)}"))
 
 # G2 — revert-the-diff falsifier
-r = run("bash scripts/shim_court/coverage_falsifier_court.sh",
+r = run(["bash", "scripts/shim_court/coverage_falsifier_court.sh"],
         cwd=REPO, timeout=1800)
 if r.returncode == 0:
     results.append(("G2", "PASS", "suites caught the injected CAS break"))
@@ -73,19 +80,30 @@ else:
     results.append(("G2", "FAIL", "VACUOUS COVERAGE — suites green under the protocol break"))
 
 # G3 — exhaustive cell discovery
-r = run(f"{sys.executable} scripts/sdk_coverage.py --strict", cwd=REPO, timeout=300)
+r = run([sys.executable, "scripts/sdk_coverage.py", "--strict"], cwd=REPO, timeout=300)
 if r.returncode == 0:
     results.append(("G3", "PASS", "every surface cell pass-or-registered"))
 else:
-    results.append(("G3", "PENDING" if "MISSING" in r.stdout else "FAIL",
+    # Typed predicate (V2611-3552): sdk_coverage always prints a "MISSING=n"
+    # summary, so substring presence proves nothing. PENDING only when rc==1
+    # (findings, not a crash) and EVERY FINDING line is a MISSING-class cell.
+    findings = [ln for ln in r.stdout.splitlines() if ln.startswith("FINDING:")]
+    only_missing = bool(findings) and all(
+        re.search(r": MISSING (probe cell|receipt|capability receipt|KD row)", ln)
+        for ln in findings)
+    results.append(("G3", "PENDING" if (r.returncode == 1 and only_missing) else "FAIL",
                     f"rc={r.returncode} (tail: {r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr.strip()[-120:]})"))
 
 # G4 — non-duplication + census fence
-r = run(f"{sys.executable} scripts/non_duplication_gate.py", cwd=REPO)
+r = run([sys.executable, "scripts/non_duplication_gate.py"], cwd=REPO)
 g4a = r.returncode == 0
-r2 = run("MIX_BUILD_ROOT=_build-acc-gate mix test test/internal/internal_tier_census_test.exs",
-         cwd=REPO, timeout=600)
-g4b = r2.returncode == 0 and "0 failures" in r2.stdout
+r2 = run(["mix", "test", "test/internal/internal_tier_census_test.exs"],
+         env={"MIX_BUILD_ROOT": "_build-acc-gate"}, cwd=REPO, timeout=600)
+# Typed predicate (V2611-3552): ExUnit summary "N tests, F failures" parsed as
+# integers; "0 failures" substring also matched "10 failures". Require rc==0,
+# F==0 and N>=1 (a census that ran zero tests is not a green fence).
+_m = re.search(r"(\d+) tests?, (\d+) failures?", r2.stdout)
+g4b = r2.returncode == 0 and _m is not None and int(_m.group(2)) == 0 and int(_m.group(1)) >= 1
 if g4a and g4b:
     results.append(("G4", "PASS", "non-duplication clean + census fence green"))
 elif g4a:

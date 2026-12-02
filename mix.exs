@@ -120,6 +120,7 @@ defmodule Smalt.MixProject do
       # Smalt.GraphlawEx.AdmissionGate; only doc strings mention the dep).
       # Required for `mix hex.build` — path deps outside dev/test are fatal
       # to packaging (publish-dry gate 1, r03; same pattern as ggen_igniter).
+      # SWAP_TO_HEX_ON_RELEASE
       {:graphlaw_ex, path: "../graphlaw/graphlaw_ex", only: [:dev, :test]},
       {:bandit, "~> 1.6"},
       # v26.10.29 T-02 lane: azure_cache.ex drives Azure Redis Enterprise via
@@ -141,12 +142,14 @@ defmodule Smalt.MixProject do
       # publish-dry rider in justfile.d/08-publish-dry.just pins exactly this
       # line's shape (no only: on ash_graphlaw) and WO-10's close condition is
       # the hex publication of ash_graphlaw itself (vendoring fallback).
+      # SWAP_TO_HEX_ON_RELEASE
       {:ash_graphlaw,
        path: System.get_env("ASH_GRAPHLAW_PATH") || "../ash_graphlaw"},
       # Semantic projection (lane: semantic projection). Path deps per house
       # pattern; `only:` widened from the spec's :dev to [:dev, :test] so the
       # gate (`mix test test/semantic_projection_test.exs`, MIX_ENV=test) can
       # compile them. Disclosed in docs/SEMANTIC_PROJECTION.md.
+      # SWAP_TO_HEX_ON_RELEASE
       {:ash_r2rml, path: "../ash_r2rml", only: [:dev, :test], optional: true},
       {:ash_ex4pm, "~> 26.10.1", only: [:dev, :test], optional: true},
       # Process-intelligence + attestation engine (operator ruling,
@@ -188,10 +191,10 @@ defmodule Smalt.MixProject do
       # B-11 recon soak (docs/jira/v26.10.14/receipts/errc7-recon.md): BEAM-level
       # leak evidence (processes/binaries/atoms/ETS) that RSS alone cannot give.
       {:recon, "~> 2.5", only: :test},
-      # WASM engine (lane 601, v26.10.16): pin mirrors ash_a2a mix.exs:522
-      # ("~> 0.15.1") so graphlaw and affidavit share one wasmex identity.
+      # WASM engine (lane 601, v26.10.16): range ">= 0.15.1 and < 0.19.0" is shared with
+      # ash_graphlaw so graphlaw and affidavit share one wasmex identity.
       # Fail-closed host: {:error, :engine_unavailable} when artifact absent.
-      {:wasmex, "~> 0.15.1"}
+      {:wasmex, ">= 0.15.1 and < 0.19.0", override: true}
     ]
   end
 end

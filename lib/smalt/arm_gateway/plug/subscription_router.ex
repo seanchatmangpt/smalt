@@ -152,9 +152,14 @@ defmodule Smalt.ArmGateway.Plug.SubscriptionRouter do
           existing
           |> Map.put("tags", normalize_tags(merged_tags))
 
-        Store.put(:smalt_resource_groups, key, updated)
-        :ok = ProviderState.touch_lifecycle(rg_id)
-        send_json(conn, 200, Jason.encode!(normalize_rg(updated)))
+        case ProviderState.touch_lifecycle(rg_id) do
+          :ok ->
+            Store.put(:smalt_resource_groups, key, updated)
+            send_json(conn, 200, Jason.encode!(normalize_rg(updated)))
+
+          {:error, :row_cap_exceeded} ->
+            send_row_cap_error(conn, rg_id)
+        end
 
       _ ->
         send_arm_error(
@@ -276,15 +281,30 @@ defmodule Smalt.ArmGateway.Plug.SubscriptionRouter do
       "systemData" => @system_data
     }
 
-    Store.put(:smalt_resource_groups, String.downcase(rg_id), rg)
-    :ok = ProviderState.touch_lifecycle(rg_id)
+    case ProviderState.touch_lifecycle(rg_id) do
+      :ok ->
+        Store.put(:smalt_resource_groups, String.downcase(rg_id), rg)
 
-    # V7 lane: RG-level writes join the activity log (previously only generic
-    # resource PUT/PATCH/DELETE were hooked — an RG-put alone never appeared).
-    # Fail-safe post-store sideband, same law as the resource hooks.
-    Smalt.ArmGateway.ActivityLog.record(conn, :write, rg_id, rg_name)
+        # V7 lane: RG-level writes join the activity log (previously only generic
+        # resource PUT/PATCH/DELETE were hooked — an RG-put alone never appeared).
+        # Fail-safe post-store sideband, same law as the resource hooks.
+        Smalt.ArmGateway.ActivityLog.record(conn, :write, rg_id, rg_name)
 
-    send_json(conn, if(existed?, do: 200, else: 201), Jason.encode!(rg))
+        send_json(conn, if(existed?, do: 200, else: 201), Jason.encode!(rg))
+
+      {:error, :row_cap_exceeded} ->
+        send_row_cap_error(conn, rg_id)
+    end
+  end
+
+  defp send_row_cap_error(conn, target) do
+    send_arm_error(
+      conn,
+      429,
+      "TooManyRequests",
+      "The ARM row capacity limit was reached; the write was refused (RowCapExceeded).",
+      target
+    )
   end
 
 

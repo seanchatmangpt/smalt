@@ -36,24 +36,14 @@ defmodule Smalt.Sync.Store do
   end
 
   @doc """
-  Ensures the singleton is up (idempotent; safe from any process). UNLINKED
-  start on purpose: the first caller is a short-lived Bandit request process
-  — a start_link there would kill the store (and its ETS) when that process
-  exits. Documented deviation: not in the supervision tree (the tree is
-  shared-lane contention); a crash loses the table and the next ensure/0
-  restarts it empty.
+  Singleton lookup: a child of `Smalt.Plane.DataSupervisor`. A plain whereis;
+  when absent it restarts the child under the supervisor (compatibility) and
+  raises if the data plane is not booted. Never starts an unlinked process.
   """
   def ensure do
     case GenServer.whereis(__MODULE__) do
-      nil ->
-        case GenServer.start(__MODULE__, [], name: __MODULE__) do
-          {:ok, _} -> :ok
-          {:error, {:already_started, _}} -> :ok
-          other -> other
-        end
-
-      _pid ->
-        :ok
+      nil -> Smalt.Plane.DataSupervisor.ensure_child(__MODULE__)
+      _pid -> :ok
     end
   end
 
@@ -138,10 +128,13 @@ defmodule Smalt.Sync.Store do
       {:reply, {:error, :seq_regression}, state}
     else
       key = <<client_id::64, seq::64>>
-      :ets.insert(@table, {key, frame_wire})
-
       new_chain = Smalt.Sync.Receipt.absorb(chain, frame_wire)
-      :ets.insert(@table, {<<client_id::64>>, {:sync_meta, seq, new_chain}})
+
+      # Frame row + meta row in ONE insert: atomic and isolated for readers.
+      :ets.insert(@table, [
+        {key, frame_wire},
+        {<<client_id::64>>, {:sync_meta, seq, new_chain}}
+      ])
 
       journal(key, frame_wire)
       {:reply, {:ok, %{seq: seq, last_seq: seq, chain: new_chain}}, state}

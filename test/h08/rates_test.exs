@@ -38,7 +38,12 @@ defmodule Smalt.H08.RatesTest do
     assert {200, %{"observations" => 4, "accrual_days" => 4, "average_percent_x10000" => avg}} =
              get("/h08/sofr/average?start=2026-11-10&end=2026-11-13")
 
-    assert avg in 43_199..43_202
+    # Re-derived from SofrCurve.average/2 semantics: prints 4.31/4.32/4.35/4.30 % (x10000 =
+    # 43100/43200/43500/43000), one accrual day each, act/360 daily compounding:
+    # idx-1 = prod(1 + r_i/3.6e8) - 1 = 4.80086406e-4; avg = (idx-1) * 360/4 days * 1e6
+    # = 43207.77 -> 43208. The simple mean is 43200; compounding adds ~8 (x10000 percent),
+    # so the old 43199..43202 window excluded the true value. Window is true value +-1.
+    assert avg in 43_207..43_209
     assert {404, %{"error" => "no_data"}} = get("/h08/sofr/average?start=2030-01-01&end=2030-01-02")
     assert {400, _} = get("/h08/sofr/average?start=2026-11-13&end=2026-11-10")
   end

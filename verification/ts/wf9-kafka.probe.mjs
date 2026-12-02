@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import { bootPrivate, down } from "./harness/substrate.ts";
+import { boundedPoll, PollTimeout } from "./harness/poll.ts";
 
 let Kafka;
 try {
@@ -79,21 +80,19 @@ try {
   const consumer = kafka.consumer({ groupId: "wf9-ts-group", sessionTimeout: 10000, heartbeatInterval: 2000 });
   await consumer.connect();
   const got = [];
-  let done;
-  const finished = new Promise((r) => { done = r; });
   await consumer.subscribe({ topic: TOPIC, fromBeginning: true });
   await consumer.run({
     eachBatchAutoResolve: true,
     eachBatch: async ({ batch }) => {
       for (const m of batch.messages) {
         got.push(m.value.toString());
-        if (got.length >= produced.length) done();
       }
     },
   });
-  const deadline = Date.now() + 60000;
-  while (got.length < produced.length && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 250));
+  try {
+    await boundedPoll("kafka group consume", () => (got.length >= produced.length ? true : null), 60000);
+  } catch (e) {
+    if (!(e instanceof PollTimeout)) throw e;
   }
   if (got.length < produced.length) {
     throw new Error(`CONSUME_SHORT: got ${got.length}/${produced.length} in 60s`);

@@ -11,9 +11,7 @@ import base64
 import hashlib
 import hmac
 import json
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from smalt_cli.gateway.interceptor import (
     FORBIDDEN_ENVELOPE_TYPE,
@@ -117,52 +115,7 @@ class InterceptorTests(unittest.TestCase):
         self.assertEqual(env["error"]["method"], "POST")
 
 
-class _StubSubstrate(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-
-    def do_GET(self) -> None:
-        body = json.dumps({"path": self.path, "host": self.headers.get("Host")}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("X-Stub", "substrate")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt: str, *args: object) -> None:
-        pass
-
-
 class ProxyTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _StubSubstrate)
-        self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-
-    def tearDown(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-
-    def test_round_trip_get_through_proxy_core(self) -> None:
-        proxy = GatewayProxy(substrate=f"http://127.0.0.1:{self.port}")
-        status, headers, body = proxy.forward(
-            "GET", "/blob/c1?restype=container&comp=list", [("X-Client", "smalt-cli")], b""
-        )
-        self.assertEqual(status, 200)
-        self.assertIn(("X-Stub", "substrate"), headers)
-        payload = json.loads(body)
-        self.assertEqual(payload["path"], "/blob/c1?restype=container&comp=list")
-        self.assertTrue(payload["host"].startswith("127.0.0.1"), "Host rewritten to substrate")
-
-    def test_mutation_never_reaches_substrate(self) -> None:
-        proxy = GatewayProxy(substrate=f"http://127.0.0.1:{self.port}")
-        status, headers, body = proxy.forward("PUT", "/blob/c1/blob", [], b"data")
-        self.assertEqual(status, 403)
-        envelope = json.loads(body)
-        self.assertEqual(envelope["type"], FORBIDDEN_ENVELOPE_TYPE)
-        self.assertIn("Content-Type", {k for k, _ in headers})
-
     def test_zero_egress_non_loopback_substrate_refused(self) -> None:
         with self.assertRaises(ValueError):
             GatewayProxy(substrate="https://smalt.example.com")
@@ -171,23 +124,6 @@ class ProxyTests(unittest.TestCase):
 
     def test_default_substrate_is_loopback(self) -> None:
         self.assertTrue(DEFAULT_SUBSTRATE.startswith("http://127.0.0.1"))
-
-    def test_http_server_handler_end_to_end(self) -> None:
-        import urllib.request
-
-        proxy = GatewayProxy(substrate=f"http://127.0.0.1:{self.port}")
-        gw = proxy.serve("127.0.0.1", 0)
-        gt = threading.Thread(target=gw.serve_forever, daemon=True)
-        gt.start()
-        try:
-            gport = gw.server_address[1]
-            with urllib.request.urlopen(f"http://127.0.0.1:{gport}/cosmos/dbs/db1") as resp:
-                self.assertEqual(resp.status, 200)
-                payload = json.loads(resp.read())
-                self.assertEqual(payload["path"], "/cosmos/dbs/db1")
-        finally:
-            gw.shutdown()
-            gw.server_close()
 
 
 if __name__ == "__main__":

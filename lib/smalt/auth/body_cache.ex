@@ -14,6 +14,16 @@ defmodule Smalt.Auth.BodyCache do
   `apply(mod, fun, [conn, read_opts | args])`.
   """
 
+  @default_max_bytes 64 * 1024 * 1024
+
+  @doc """
+  Total cached-body ceiling in bytes (`config :smalt, :body_cache_max`,
+  default 64 MiB). Exceeding it raises `Plug.Parsers.RequestTooLargeError`
+  (plug_status 413) before the over-cap fragment is cached or parsed.
+  """
+  @spec max_bytes() :: pos_integer()
+  def max_bytes, do: Application.get_env(:smalt, :body_cache_max, @default_max_bytes)
+
   def read_body(conn, read_opts) do
     # Chunked bodies (lens-2 cycle 1): Plug.Parsers loops the body_reader
     # until :ok; caching ONLY the returned fragment overwrote :smalt_raw_body
@@ -24,13 +34,21 @@ defmodule Smalt.Auth.BodyCache do
 
     case Plug.Conn.read_body(conn, read_opts) do
       {:ok, body, conn} ->
-        {:ok, body, Plug.Conn.put_private(conn, :smalt_raw_body, already <> body)}
+        {:ok, body, Plug.Conn.put_private(conn, :smalt_raw_body, capped(already, body))}
 
       {:more, chunk, conn} ->
-        {:more, chunk, Plug.Conn.put_private(conn, :smalt_raw_body, already <> chunk)}
+        {:more, chunk, Plug.Conn.put_private(conn, :smalt_raw_body, capped(already, chunk))}
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  defp capped(already, chunk) do
+    if byte_size(already) + byte_size(chunk) > max_bytes() do
+      raise Plug.Parsers.RequestTooLargeError
+    else
+      already <> chunk
     end
   end
 end

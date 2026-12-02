@@ -197,6 +197,9 @@ defmodule Smalt.Cluster do
         target = target_node(cfg.node_prefix, addr)
 
         cond do
+          is_nil(target) ->
+            {att, err}
+
           target in Node.list(:connected) ->
             # healthy member: clear its budget
             {Map.delete(att, addr), err}
@@ -229,9 +232,40 @@ defmodule Smalt.Cluster do
     {attempts, last_error}
   end
 
+  @max_minted 256
+  @minted_key {__MODULE__, :minted_nodes}
+
+  # nil when the bounded mint budget is exhausted (logged); poll skips that address.
   defp target_node(prefix, addr) do
     ip = :inet.ntoa(addr) |> List.to_string()
-    String.to_atom("#{prefix}@#{ip}")
+
+    case node_atom("#{prefix}@#{ip}") do
+      {:ok, atom} ->
+        atom
+
+      {:error, :atom_budget_exhausted} = e ->
+        require Logger
+        Logger.warning("cluster: refusing to mint node atom for #{prefix}@#{ip}: #{inspect(e)}")
+        nil
+    end
+  end
+
+  @doc false
+  @spec node_atom(String.t()) :: {:ok, atom()} | {:error, :atom_budget_exhausted}
+  def node_atom(name) when is_binary(name) do
+    minted = :persistent_term.get(@minted_key, MapSet.new())
+
+    cond do
+      MapSet.member?(minted, name) ->
+        {:ok, String.to_existing_atom(name)}
+
+      MapSet.size(minted) >= @max_minted ->
+        {:error, :atom_budget_exhausted}
+
+      true ->
+        :persistent_term.put(@minted_key, MapSet.put(minted, name))
+        {:ok, String.to_atom(name)}
+    end
   end
 
   defp resolve(name) do

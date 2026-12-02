@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"smalt.dev/posh/internal/andon"
@@ -88,7 +89,34 @@ func startPprofIfDebug(addr string) error {
 	mux := http.NewServeMux()
 	mux.Handle("/debug/pprof/", pub)
 	fmt.Fprintf(os.Stderr, "posh: DEV-ONLY pprof on http://%s/debug/pprof/ (POSH_DEBUG=1)\n", addr)
-	return http.ListenAndServe(addr, mux)
+	return pprofServer(addr, mux).ListenAndServe()
+}
+
+// pprofWriteTimeout must exceed the default 30s CPU profile duration
+// (/debug/pprof/profile?seconds=30) or the response is cut mid-stream.
+const pprofWriteTimeout = 35 * time.Second
+
+// pprofServer builds the dev-only pprof http.Server: same ReadHeaderTimeout
+// and ReadTimeout as the membrane, but a WriteTimeout that lets 30s CPU
+// profiles complete.
+func pprofServer(addr string, h http.Handler) *http.Server {
+	s := boundedServer(addr, h)
+	s.WriteTimeout = pprofWriteTimeout
+	return s
+}
+
+// boundedServer builds an http.Server with the membrane's 3s/3s/5s timeouts.
+// The pprof and metrics surfaces are short request/response; pprof profile
+// endpoints that stream longer than 5s are out of scope for this guard.
+func boundedServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       3 * time.Second,
+		WriteTimeout:      5 * time.Second,
+		IdleTimeout:       30 * time.Second,
+	}
 }
 
 // metricsAddr resolves the POSH_METRICS_ADDR gate. Unset or empty disables
@@ -120,7 +148,7 @@ func startMetricsIfConfigured(reg *metrics.Registry) error {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", reg)
 	fmt.Fprintf(os.Stderr, "posh: metrics on http://%s/metrics (POSH_METRICS_ADDR=%s)\n", addr, os.Getenv("POSH_METRICS_ADDR"))
-	return http.ListenAndServe(addr, mux)
+	return boundedServer(addr, mux).ListenAndServe()
 }
 
 // andOnTransitionHook wires the andon signal-transition counter into the

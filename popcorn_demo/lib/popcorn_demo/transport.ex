@@ -81,13 +81,42 @@ defmodule PopcornDemo.Transport.Httpc do
           {String.to_charlist(url), headers, content_type(req.headers), body}
         end
 
-      case :httpc.request(method_atom(method), request_spec, [ssl: [verify: :verify_none], timeout: 10_000], body_format: :binary) do
+      case :httpc.request(method_atom(method), request_spec, [ssl: ssl_opts(url), timeout: 10_000], body_format: :binary) do
         {:ok, {{_version, status, _reason}, resp_headers, resp_body}} ->
           {:ok, %{status: status, headers: resp_headers_lc(resp_headers), body: resp_body}}
 
         {:error, reason} ->
           {:error, {:httpc, reason}}
       end
+    end
+  end
+
+  @doc """
+  TLS options for `:httpc`. Verifies the peer against the system CA store;
+  peer verification is disabled only when `SMALT_POPCORN_INSECURE_TLS=1`
+  (logged loudly).
+  """
+  @spec ssl_opts(String.t()) :: keyword()
+  def ssl_opts(url) do
+    if System.get_env("SMALT_POPCORN_INSECURE_TLS") == "1" do
+      require Logger
+      Logger.warning("[popcorn] SMALT_POPCORN_INSECURE_TLS=1: TLS peer verification DISABLED")
+      [verify: :verify_none]
+    else
+      host =
+        case URI.new(url) do
+          {:ok, %URI{host: h}} when is_binary(h) -> String.to_charlist(h)
+          _ -> ~c"localhost"
+        end
+
+      [
+        verify: :verify_peer,
+        cacerts: :public_key.cacerts_get(),
+        server_name_indication: host,
+        customize_hostname_check: [
+          match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+        ]
+      ]
     end
   end
 

@@ -24,8 +24,14 @@ defmodule Smalt.AWS.SNS.Router do
   end
 
   defp serve(conn, opts, region) do
-    {:ok, body, conn} = read_body(conn, length: 1_000_000)
+    case Smalt.HTTP.CappedBody.read(conn, 1_000_000) do
+      {:ok, body, conn} -> serve_body(conn, body, opts, region)
+      {:too_large, conn} -> err(conn, 413, "RequestEntityTooLarge", "Request body exceeds the maximum allowed size.")
+      {:error, _reason, conn} -> err(conn, 400, "InvalidParameterValue", "Request body could not be read.")
+    end
+  end
 
+  defp serve_body(conn, body, opts, region) do
     verified =
       if Keyword.get(opts, :verify, true), do: SigV4.verify(conn, body, Keyword.fetch!(opts, :creds)), else: {:ok, nil}
 

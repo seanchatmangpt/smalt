@@ -73,6 +73,7 @@ defmodule Smalt.Egress.MarketplaceRoutes do
 
   @api_version "2018-08-31"
   @table :smalt_marketplace_saas
+  @max_usage_events 10_000
 
   # Every arm: disabled -> pass through un-halted/un-sent (w6R miss discipline);
   # sent -> halt so the conn never reaches the blob splat (kd07 class).
@@ -317,7 +318,7 @@ defmodule Smalt.Egress.MarketplaceRoutes do
             "status" => "Accepted"
           }
 
-          true = :ets.insert(@table, {sub["id"], Map.update!(sub, "usage", &[event | &1])})
+          true = :ets.insert(@table, {sub["id"], Map.update!(sub, "usage", &Enum.take([event | &1], @max_usage_events))})
 
           send_json(conn, 200, %{
             "usageEventId" => event["usageEventId"],
@@ -347,23 +348,41 @@ defmodule Smalt.Egress.MarketplaceRoutes do
   end
 
   defp ensure_table do
-    if :ets.info(@table) == :undefined do
-      try do
-        # The creating process is a Bandit request process (dies with the
-        # connection), so the table needs an heir that outlives it — a plain
-        # long-lived holder spawned on first use.
-        heir =
-          spawn(fn ->
-            Process.sleep(:infinity)
-          end)
-
-        :ets.new(@table, [:set, :named_table, :public, read_concurrency: true, heir: heir])
-      rescue
-        ArgumentError -> :ok
-      end
-    end
+    if :ets.info(@table) == :undefined, do: create_table_with_heir()
 
     :ok
+  end
+
+  @doc false
+  # The creating process is a Bandit request process (dies with the
+  # connection), so the table needs an heir that outlives it. The heir is
+  # spawned only AFTER :ets.new wins the named-table race, so a race loser
+  # (ArgumentError) never leaks a parked heir.
+  def create_table_with_heir do
+    :ets.new(@table, [:set, :named_table, :public, read_concurrency: true])
+    install_heir()
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp install_heir do
+    heir =
+      spawn(fn ->
+        # Parked ETS heir: blocks on messages, not a clock. The only message
+        # it ever receives is the one-shot ETS-TRANSFER on owner death; it
+        # stays in the mailbox and the heir keeps owning the table.
+        receive do
+          :__never__ -> :ok
+        end
+      end)
+
+    try do
+      :ets.setopts(@table, {:heir, heir, nil})
+    rescue
+      e ->
+        Process.exit(heir, :kill)
+        reraise e, __STACKTRACE__
+    end
   end
 
   defp bearer(conn) do
@@ -378,7 +397,7 @@ defmodule Smalt.Egress.MarketplaceRoutes do
         {:resp, 401,
          %{"error" => %{"code" => "Unauthorized", "message" => "missing authorization token"}}}
 
-      header != "Bearer " <> required ->
+      not Plug.Crypto.secure_compare(header, "Bearer " <> required) ->
         {:resp, 401,
          %{"error" => %{"code" => "Unauthorized", "message" => "invalid authorization token"}}}
 
@@ -428,7 +447,13 @@ defmodule Smalt.Egress.MarketplaceRoutes do
   # stream for clients that send no parseable content-type (court helper).
   defp json_body(conn) do
     case parsed_or_raw_body(conn) do
-      {:ok, map} when is_map(map) -> {:ok, map}
+      {:ok, map} when is_map(map) ->
+        {:ok, map}
+
+      {:error, :too_large} ->
+        {:resp, 413,
+         %{"error" => %{"code" => "RequestEntityTooLarge", "message" => "request body too large"}}}
+
       _ ->
         {:resp, 400,
          %{"error" => %{"code" => "InvalidArgument", "message" => "invalid JSON body"}}}
@@ -446,9 +471,10 @@ defmodule Smalt.Egress.MarketplaceRoutes do
     if already do
       {:ok, already}
     else
-      case Plug.Conn.read_body(conn) do
+      case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
         {:ok, body, _conn} -> Jason.decode(body)
-        _ -> {:error, :unreadable}
+        {:too_large, _conn} -> {:error, :too_large}
+        {:error, _reason, _conn} -> {:error, :unreadable}
       end
     end
   end

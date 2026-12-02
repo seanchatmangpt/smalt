@@ -25,8 +25,14 @@ done
 [ -f "$config" ] || { echo "[POSH-MERGE-FAIL] config missing: $config" >&2; exit 1; }
 
 # --- Extract fragment hosts (lines of the form "- host") ---------------------
-frag_hosts=$(grep -E '^- ' "$fragment" | sed -E 's/^- //' | tr -d '[:space:]')
+# grep exits 1 on no match; under pipefail+errexit that would kill the script
+# silently before the zero-entry check below. `|| true` lets it reach exit 3.
+frag_hosts=$(grep -E '^- ' "$fragment" | sed -E 's/^- //' | tr -d '[:blank:]' || true)
 frag_count=$(printf '%s\n' "$frag_hosts" | grep -c . || true)
+if [ "$frag_count" -eq 0 ]; then
+  echo "[POSH-MERGE-FAIL] fragment has zero host entries: $fragment — refusing vacuous PASS (empty ceiling)" >&2
+  exit 3
+fi
 
 # --- Loud guard: fragment entries must be bare hostnames ---------------------
 while IFS= read -r h; do
@@ -62,9 +68,9 @@ cfg_count=$(printf '%s\n' "$cfg_hosts" | grep -c . || true)
 
 # --- Merge law: config ⊆ fragment (narrow-only) -----------------------------
 rc=0
-while IFS=-r read -r h; do
+while IFS= read -r h; do
   [ -n "$h" ] || continue
-  if ! printf '%s\n' "$frag_hosts" | grep -Fxq -- "$h"; then
+  if ! grep -Fxq -- "$h" <<< "$frag_hosts"; then
     echo "[POSH-MERGE-FAIL] operator posh.yaml egress_allowlist entry '$h' is NOT in the graph-projected set — widening (graph is the ceiling; narrow only)" >&2
     rc=1
   fi

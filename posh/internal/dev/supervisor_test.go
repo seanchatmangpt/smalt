@@ -4,10 +4,51 @@ import (
 	"context"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func TestTerminateWithDeadlineEscalatesToSIGKILL(t *testing.T) {
+	ready := filepath.Join(t.TempDir(), "ready")
+	script := "trap '' TERM; : > " + ready + "; while true; do sleep 1; done"
+	cmd := exec.Command("/bin/sh", "-c", script)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pid := cmd.Process.Pid
+
+	// Bounded poll until the TERM trap is installed.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatalf("worker never became ready")
+		}
+		// SLEEP-CLASS: POLL-STEP
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		terminateWithDeadline(cmd, 200*time.Millisecond)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("terminateWithDeadline did not return for SIGTERM-ignoring worker")
+	}
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Fatalf("expected pid %d gone (ESRCH), got %v", pid, err)
+	}
+}
 
 func TestSupervisorLifecycle(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -59,8 +100,15 @@ func TestSupervisorLifecycle(t *testing.T) {
 		t.Fatalf("expected different pid for new worker, got %d", secondPid)
 	}
 
-	// Allow graceful drain goroutine to signal old process
-	time.Sleep(100 * time.Millisecond)
+	// Bounded poll: drain goroutine must terminate and reap the first worker.
+	deadline := time.Now().Add(10 * time.Second)
+	for syscall.Kill(firstPid, 0) != syscall.ESRCH {
+		if !time.Now().Before(deadline) {
+			t.Fatalf("first worker pid %d not drained within deadline", firstPid)
+		}
+		// SLEEP-CLASS: POLL-STEP
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	// Close supervisor and verify clean cleanup
 	if err := sup.Close(); err != nil {
@@ -109,5 +157,24 @@ func TestSupervisorBuildFailureDiagnostic(t *testing.T) {
 	}
 	if reportedDiag == "" {
 		t.Fatalf("expected non-empty diagnostic message in OnCompile callback")
+	}
+}
+
+func TestWaitDialableLiveAndDead(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "poll.sock")
+
+	// Dead address: bounded poll returns false after the deadline.
+	if waitDialable("unix", sockPath, 50*time.Millisecond) {
+		t.Fatalf("expected false for address with no listener")
+	}
+
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	if !waitDialable("unix", sockPath, 2*time.Second) {
+		t.Fatalf("expected true for live listener")
 	}
 }

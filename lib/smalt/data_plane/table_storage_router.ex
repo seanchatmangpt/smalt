@@ -9,6 +9,7 @@ defmodule Smalt.DataPlane.TableStorageRouter do
 
   alias Smalt.DataPlane.TableStorage
 
+  @max_body_bytes 8_000_000
   @entity_re ~r/^Entities\((PartitionKey|RowKey)='([^']*)',\s*(PartitionKey|RowKey)='([^']*)'\)$/i
 
   def route(conn) do
@@ -60,43 +61,43 @@ defmodule Smalt.DataPlane.TableStorageRouter do
   # -- arms -------------------------------------------------------------------
 
   defp create_table_arm(conn) do
-    body = read_body_once(conn)
+    with_body(conn, fn body ->
+      case Jason.decode(body) do
+        {:ok, %{"TableName" => name}} when is_binary(name) and name != "" ->
+          respond(conn, TableStorage.create_table(name))
 
-    case Jason.decode(body) do
-      {:ok, %{"TableName" => name}} when is_binary(name) and name != "" ->
-        respond(conn, TableStorage.create_table(name))
-
-      _ ->
-        respond(conn, {:error, 400, "InvalidInput", "TableName required"})
-    end
+        _ ->
+          respond(conn, {:error, 400, "InvalidInput", "TableName required"})
+      end
+    end)
   end
 
   defp entity_write(conn, table, kind) do
-    body = read_body_once(conn)
+    with_body(conn, fn body ->
+      case Jason.decode(body) do
+        {:ok, props} when is_map(props) ->
+          respond(conn, apply(TableStorage, kind, [table, props]))
 
-    case Jason.decode(body) do
-      {:ok, props} when is_map(props) ->
-        respond(conn, apply(TableStorage, kind, [table, props]))
-
-      _ ->
-        respond(conn, {:error, 400, "InvalidInput", "JSON object body required"})
-    end
+        _ ->
+          respond(conn, {:error, 400, "InvalidInput", "JSON object body required"})
+      end
+    end)
   end
 
   defp spec_arm(conn, table, spec, kind) do
     case parse_spec(spec) do
       {pk, rk} ->
         if kind in [:replace_entity, :merge_at_entity] do
-          body = read_body_once(conn)
+          with_body(conn, fn body ->
+            case Jason.decode(body) do
+              {:ok, props} when is_map(props) ->
+                if_match = get_req_header(conn, "if-match") |> List.first()
+                respond(conn, apply(TableStorage, kind, [table, pk, rk, if_match, props]))
 
-          case Jason.decode(body) do
-            {:ok, props} when is_map(props) ->
-              if_match = get_req_header(conn, "if-match") |> List.first()
-              respond(conn, apply(TableStorage, kind, [table, pk, rk, if_match, props]))
-
-            _ ->
-              respond(conn, {:error, 400, "InvalidInput", "JSON object body required"})
-          end
+              _ ->
+                respond(conn, {:error, 400, "InvalidInput", "JSON object body required"})
+            end
+          end)
         else
           if_match = get_req_header(conn, "if-match") |> List.first()
           respond(conn, TableStorage.delete_entity(table, pk, rk, if_match))
@@ -164,8 +165,19 @@ defmodule Smalt.DataPlane.TableStorageRouter do
         end
 
       _ ->
-        {:ok, body, _conn} = Plug.Conn.read_body(conn)
-        body
+        case Plug.Conn.read_body(conn, length: @max_body_bytes) do
+          {:ok, body, _conn} -> body
+          {:more, _body, _conn} -> {:error, 413, "RequestBodyTooLarge", "request body too large"}
+          {:error, _reason} -> {:error, 400, "InvalidInput", "request body unreadable"}
+        end
+    end
+  end
+
+  # Runs `fun` with the body, or renders the typed read error.
+  defp with_body(conn, fun) do
+    case read_body_once(conn) do
+      {:error, _status, _code, _msg} = err -> respond(conn, err)
+      body when is_binary(body) -> fun.(body)
     end
   end
 end

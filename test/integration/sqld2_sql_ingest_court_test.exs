@@ -5,7 +5,10 @@
 # No mocks, no sleeps, no Jason — stdlib only.
 
 defmodule Sqld2.Court do
-  @duckdb "/opt/homebrew/bin/duckdb"
+  # Resolved from PATH (never a hardcoded brew path); absence is handled by the
+  # LOUD_SKIP moduletag on Sqld2SqlIngestCourtTest below, so run/0 only executes
+  # with a real duckdb.
+  @duckdb System.find_executable("duckdb") || "duckdb"
   @dir Path.expand("tmp/sqld2", File.cwd!())
   @dump Path.join(@dir, "orders_dump.sql")
   @counts_path Path.join(@dir, "expected_counts.terms")
@@ -177,12 +180,14 @@ defmodule Sqld2.Court do
   # — helpers —
 
   defp duck!(sql) do
-    {out, 0} = System.cmd(@duckdb, [@db, "-c", sql], stderr_to_stdout: true)
+    {out, code} = System.cmd(@duckdb, [@db, "-c", sql], stderr_to_stdout: true)
+    if code != 0, do: raise("duckdb exited #{code} on: #{sql}\n#{out}")
     out
   end
 
   defp duck_rows(sql) do
-    {out, 0} = System.cmd(@duckdb, ["-csv", "-noheader", @db, "-c", sql], stderr_to_stdout: true)
+    {out, code} = System.cmd(@duckdb, ["-csv", "-noheader", @db, "-c", sql], stderr_to_stdout: true)
+    if code != 0, do: raise("duckdb exited #{code} on: #{sql}\n#{out}")
     rows = String.split(String.trim_trailing(out, "\n"), "\n") |> Enum.reject(&(&1 == ""))
 
     Enum.map(rows, fn line ->
@@ -259,6 +264,14 @@ end
 # Court legs unchanged; the run/0 verdict is asserted, not halted on.
 defmodule Sqld2SqlIngestCourtTest do
   use ExUnit.Case, async: false
+
+  # LOUD_SKIP: under `mix test` a @moduletag skip exits 0 (it is NOT exit 3;
+  # exit 3 applies only to self-exiting scripts). The reason is reported as an
+  # ExUnit skip, so any census must count ExUnit skips explicitly or this
+  # reads as a pass.
+  if is_nil(System.find_executable("duckdb")) do
+    @moduletag skip: "LOUD_SKIP[3]: duckdb CLI not on PATH (install: brew install duckdb)"
+  end
 
   test "SQLD-2 postgres-dump ingestion court (real duckdb CLI, legs 1-6)" do
     Sqld2.Court.run()

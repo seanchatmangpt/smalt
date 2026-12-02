@@ -36,12 +36,33 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PID_FILE = "/tmp/smalt.pid"
+
+
+def private_dir(path: str) -> str:
+    """Create/validate a 0700 dir owned by the current uid; refuse (exit 1)
+    on a symlink, non-dir, or foreign-owned path (pre-planted /tmp dir)."""
+    if os.path.islink(path):
+        print(f"[vs_azurite] ERROR: refusing symlinked dir {path}", file=sys.stderr)
+        sys.exit(1)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if not os.path.isdir(path) or st.st_uid != os.getuid():
+        print(f"[vs_azurite] ERROR: {path} not a dir owned by uid {os.getuid()}",
+              file=sys.stderr)
+        sys.exit(1)
+    os.chmod(path, 0o700)
+    return path
+
+
+# Stable per-user 0700 dir: logs + receipt persist across runs by design.
+STATE_DIR = f"/tmp/smalt-stress-{os.getuid()}"
 
 SMALT_ARM_PORT = int(os.environ.get("SMALT_VSAZ_ARM_PORT", "39500"))
 SMALT_TLS_PORT = int(os.environ.get("SMALT_VSAZ_TLS_PORT", "39501"))
@@ -271,7 +292,7 @@ def _smalt_boot(port: int, receipt: dict) -> dict:
                    subprocess.run(["bash", "-c",
                                    'printf \'%s\' "$(hostname)smalt-dev-sb" | openssl dgst -sha256 -binary | base64'],
                                   capture_output=True, text=True).stdout.strip())
-    log_path = f"/tmp/vs_azurite_smalt_{port}.log"
+    log_path = os.path.join(private_dir(STATE_DIR), f"vs_azurite_smalt_{port}.log")
     log = open(log_path, "w")
     eval_expr = (
         f'Application.put_env(:smalt, :egress_port, {port}); '
@@ -324,7 +345,8 @@ def smalt_down(receipt: dict) -> None:
 
 
 def run_bench(target: str, url: str, account: str, key: str) -> dict:
-    js_path = "/tmp/vs_azurite_client.js"
+    js_dir = tempfile.mkdtemp(prefix="vs_azurite-")  # per-run, 0700
+    js_path = os.path.join(js_dir, "client.js")
     with open(js_path, "w") as f:
         f.write(NODE_CLIENT_JS)
     sdk_root = os.environ.get("SMALT_SDK_ROOT", "/usr/local/share/smalt-sdk/node_modules")
@@ -335,7 +357,10 @@ def run_bench(target: str, url: str, account: str, key: str) -> dict:
         "BENCH_TAG": target,
     })
     t0 = time.monotonic()
-    r = subprocess.run(["node", js_path], capture_output=True, text=True, timeout=600, env=env)
+    try:
+        r = subprocess.run(["node", js_path], capture_output=True, text=True, timeout=600, env=env)
+    finally:
+        shutil.rmtree(js_dir, ignore_errors=True)
     out = {
         "target": target, "url": url, "node_exit": r.returncode,
         "wall_s": round(time.monotonic() - t0, 2),
@@ -399,7 +424,7 @@ def main() -> int:
                  "azurite": az_receipt},
         "results": {"smalt": bench_smalt, "azurite": bench_az},
     }
-    out_path = "/tmp/vs_azurite_receipt.json"
+    out_path = os.path.join(private_dir(STATE_DIR), "vs_azurite_receipt.json")
     with open(out_path, "w") as f:
         json.dump(receipt, f, indent=2)
 

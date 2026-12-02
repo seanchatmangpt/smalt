@@ -6,6 +6,7 @@ defmodule Smalt.GCP.Identity do
   signature, not by a table.
   """
   import Plug.Conn
+  require Logger
 
   @token_uri "https://oauth2.googleapis.com/token"
   @ttl 3600
@@ -93,9 +94,17 @@ defmodule Smalt.GCP.Identity do
       _ -> :error
     end
   rescue
-    _ -> :error
+    e in [ArgumentError, FunctionClauseError, MatchError, CaseClauseError] ->
+      Logger.debug("gcp identity: JWT verify rejected: " <> Exception.message(e))
+      :error
+
+    e ->
+      Logger.warning("gcp identity: unexpected JWT verify error: " <> Exception.message(e))
+      :error
   catch
-    _, _ -> :error
+    kind, reason ->
+      Logger.warning("gcp identity: JWT verify #{kind}: #{inspect(reason)}")
+      :error
   end
 
   ## ---- OAuth2 token endpoint ----
@@ -130,7 +139,13 @@ defmodule Smalt.GCP.Identity do
     %JOSE.JWT{fields: %{"iss" => iss}} = JOSE.JWT.peek_payload(jws)
     {:ok, iss}
   rescue
-    _ -> :error
+    e in [ArgumentError, FunctionClauseError, MatchError, CaseClauseError] ->
+      Logger.debug("gcp identity: unreadable JWT payload: " <> Exception.message(e))
+      :error
+
+    e ->
+      Logger.warning("gcp identity: unexpected peek_iss error: " <> Exception.message(e))
+      :error
   end
 
   def tokeninfo(conn) do

@@ -12,6 +12,7 @@
 # listener must not. A structural assert pins the exact parity option.
 defmodule Smalt.Test.Internal.H2ResetRateParityTest do
   use ExUnit.Case, async: false
+  import SmaltTest.AssertEventually, only: [assert_eventually: 2]
 
   @calm 0xB # ENHANCE_YOUR_CALM
   @probe_headers [
@@ -45,6 +46,8 @@ defmodule Smalt.Test.Internal.H2ResetRateParityTest do
 
     {:ok, sock} = h2_connect(port)
     send_reset_burst(sock, 600)
+    # One continuous deadline-bounded read (HEAD behaviour): slicing the read
+    # into short windows can time out mid-frame and drop the GOAWAY payload.
     frames = collect_frames(sock, 5_000)
 
     assert {:goaway, @calm} = goaway(frames),
@@ -110,24 +113,55 @@ defmodule Smalt.Test.Internal.H2ResetRateParityTest do
   defp start_bandit(port, opts) do
     start_supervised!({Bandit, Keyword.merge(opts, plug: Probe)})
     wait_listening(port, 20)
+    wait_tls_ready(port)
     :ok
   end
 
-  defp wait_listening(port, tries) do
-    case :gen_tcp.connect(~c"127.0.0.1", port, [], 500) do
-      {:ok, s} ->
-        :gen_tcp.close(s)
-        :ok
+  # Bounded poll on a real TCP accept on the bandit port (AssertEventually).
+  defp wait_listening(port, _tries) do
+    assert_eventually(
+      fn ->
+        case :gen_tcp.connect(~c"127.0.0.1", port, [], 500) do
+          {:ok, s} ->
+            :gen_tcp.close(s)
+            true
 
-      _ when tries > 0 ->
-        # SLEEP-CLASS: POLL-STEP — bounded (20 tries) listen-reachable poll on
-        # the observable that matters: a real TCP accept on the bandit port.
-        Process.sleep(100)
-        wait_listening(port, tries - 1)
+          _ ->
+            false
+        end
+      end,
+      timeout: 5_000,
+      interval: 20
+    )
 
-      _ ->
-        flunk("bandit never listened on #{port}")
-    end
+    :ok
+  end
+
+  # Readiness beyond port-up: a real TLS+ALPN h2 handshake completes.
+  defp wait_tls_ready(port) do
+    :ssl.start()
+
+    assert_eventually(
+      fn ->
+        case :ssl.connect(
+               ~c"127.0.0.1",
+               port,
+               [verify: :verify_none, alpn_advertised_protocols: [<<"h2">>], active: false],
+               1_000
+             ) do
+          {:ok, s} ->
+            :ssl.close(s)
+            true
+
+          _ ->
+            false
+        end
+      end,
+      timeout: 5_000,
+      interval: 20
+    )
+
+    :ok
   end
 
   defp free_port do

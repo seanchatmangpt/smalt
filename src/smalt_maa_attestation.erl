@@ -36,13 +36,15 @@ pinned_reticle_hash() ->
 %%   Type     :: sevsnpvm | sgxenclave | wasmreticle
 %%   QuoteBin :: 32-byte binary quote measurement
 %%   Opts     :: #{ nonce => integer()
-%%                , pqc_sig => <<_:1024>>   (default: zeros)
+%%                , pqc_sig := <<_:1024>>   (required, non-zero 128-byte binary)
 %%                , timestamp => integer()  (default: os:system_time(millisecond))
 %%                }
 %%
 %% Returns {ok, Receipt40Words}
 %%       | {error, unsupported_env_type}
 %%       | {error, attestation_quote_mismatch}
+%%       | {error, missing_pqc_signature}
+%%       | {error, invalid_pqc_signature}
 attest_environment(Type, Quote, Opts) when is_binary(Quote) ->
     case Type of
         sevsnpvm -> do_attest(Type, Quote, Opts);
@@ -63,11 +65,34 @@ do_attest(Type, Quote, Opts) ->
             Pinned = pinned_reticle_hash(),
             case hash_equals(Quote, Pinned) of
                 true ->
-                    {ok, mint_receipt(Type, Quote, Opts)};
+                    case validate_pqc_sig(Opts) of
+                        {ok, PQCSig} ->
+                            {ok, mint_receipt(Type, Quote, PQCSig, Opts)};
+                        {error, _} = Err ->
+                            Err
+                    end;
                 false ->
                     {error, attestation_quote_mismatch}
             end
     end.
+
+validate_pqc_sig(Opts) when is_map(Opts) ->
+    case maps:find(pqc_sig, Opts) of
+        {ok, Sig} when is_binary(Sig), byte_size(Sig) =:= 128 ->
+            case is_all_zero(Sig) of
+                true -> {error, invalid_pqc_signature};
+                false -> {ok, Sig}
+            end;
+        {ok, _} ->
+            {error, invalid_pqc_signature};
+        error ->
+            {error, missing_pqc_signature}
+    end;
+validate_pqc_sig(_) ->
+    {error, missing_pqc_signature}.
+
+is_all_zero(<<0:1024>>) -> true;
+is_all_zero(_) -> false.
 
 %% Constant-time equality over the 256-bit measurement, word-wise
 %% (fold over 4 x 64-bit words with an accumulator XOR so no early exit).
@@ -93,11 +118,10 @@ hash_equals(_, _) -> false.
 %%   16 PQC signature words (1024-bit slot)
 %%   10 zero padding words
 %% Total 39 elements + 1 tuple word = 40.
-mint_receipt(Type, Quote, Opts) ->
+mint_receipt(Type, Quote, PQCSig, Opts) ->
     <<Q1:64, Q2:64, Q3:64, Q4:64>> = Quote,
     Pinned = pinned_reticle_hash(),
     <<R1:64, R2:64, R3:64, R4:64>> = Pinned,
-    PQCSig = maps:get(pqc_sig, Opts, <<0:1024>>),
     <<P1:64, P2:64, P3:64, P4:64, P5:64, P6:64, P7:64, P8:64,
       P9:64, P10:64, P11:64, P12:64, P13:64, P14:64, P15:64, P16:64>> =
         PQCSig,

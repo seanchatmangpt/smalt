@@ -61,17 +61,14 @@ defmodule Smalt.Identity.SamlSloTest do
     {:ok, base: base}
   end
 
-  defp wait_until(base), do: wait_until(base, 500)
+  defp wait_until(base) do
+    SmaltTest.AssertEventually.assert_eventually(
+      fn -> match?({:ok, _}, :httpc.request(:get, {~c"#{base}/metadata", []}, [], [])) end,
+      timeout: 5_000,
+      interval: 10
+    )
 
-  defp wait_until(_base, 0), do: flunk("IdP listener never came up")
-
-  defp wait_until(base, tries) do
-    case :httpc.request(:get, {~c"#{base}/metadata", []}, [], []) do
-      {:ok, _} -> :ok
-      {:error, _} ->
-        Process.sleep(10)
-        wait_until(base, tries - 1)
-    end
+    :ok
   end
 
   # ------------------------------------------------------------------

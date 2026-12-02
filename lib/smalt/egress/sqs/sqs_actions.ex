@@ -568,7 +568,8 @@ defmodule Smalt.Egress.Sqs.SqsActions do
     with {:ok, {tq, seq, token, _deadline}} <- SqsReceipt.decode(handle),
          :ok <- if(tq == queue, do: :ok, else: {:error, :receipt_handle_is_invalid}),
          {:ok, m} <- Smalt.Store.get(:smalt_sb_messages, {queue, seq}),
-         %{} = m when m.lock_token == token <- m,
+         %{lock_token: stored} when is_binary(stored) and is_binary(token) <- m,
+         true <- Plug.Crypto.secure_compare(stored, token),
          {:ok, lock} <- LockManager.get(token),
          :ok <- if(lock.locked_until > System.system_time(:millisecond), do: :ok, else: {:error, :receipt_handle_is_invalid}) do
       {:ok, {queue, seq, token, lock.locked_until}}

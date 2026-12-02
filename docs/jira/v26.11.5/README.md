@@ -5,7 +5,7 @@ Milestone pointer file for the AoQ-on-BEAM program (smalt QUIC plane) in
 receipt census (`receipts/` read at use time, not from memory).
 
 Standing: PARTIAL_ALIVE — 24 lane receipts landed; QUIC phase-2, p09 shm,
-and KD-90 remain open.
+and KD-90 remain open. AoQ QUIC face ALIVE; 1350B padding + RFC 9266 decoy aspirational (not implemented).
 
 ## Charter
 

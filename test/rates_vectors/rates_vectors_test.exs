@@ -29,16 +29,18 @@ defmodule Smalt.RatesVectorsTest do
     assert length(lens) == 1
   end
 
-  test "lib/smalt/rates drives the vectors" do
-    if File.dir?(@rates_dir) do
-      for m <- [Smalt.Rates.NyFed, Smalt.Rates.Fred, Smalt.Rates.Edgar] do
-        assert Code.ensure_loaded?(m), "#{inspect(m)} not loadable"
-      end
+  unless File.dir?(@rates_dir) do
+    @tag skip:
+           "LOUD_SKIP[3]: lib/smalt/rates directory is absent; land Smalt.Rates.NyFed/Fred/Edgar " <>
+             "under lib/smalt/rates to drive the NY Fed/FRED/EDGAR vectors against the twin"
+  end
 
-      %{"refRates" => [r | _]} = Smalt.Rates.NyFed.ref_rates(:sofr)
-      assert is_map(r) and Map.has_key?(r, "percentRate")
-    else
-      IO.puts("[SKIP] lib/smalt/rates absent: NY Fed/FRED/EDGAR vectors not driven against twin")
+  test "lib/smalt/rates drives the vectors" do
+    for m <- [Smalt.Rates.NyFed, Smalt.Rates.Fred, Smalt.Rates.Edgar] do
+      assert Code.ensure_loaded?(m), "#{inspect(m)} not loadable"
     end
+
+    %{"refRates" => [r | _]} = Smalt.Rates.NyFed.ref_rates(:sofr)
+    assert is_map(r) and Map.has_key?(r, "percentRate")
   end
 end

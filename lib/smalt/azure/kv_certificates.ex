@@ -7,6 +7,7 @@ defmodule Smalt.Azure.KvCertificates do
   """
 
   alias Smalt.DataPlane.Certificates
+  require Logger
   alias Smalt.Store
 
   @table :smalt_vault_certificates
@@ -97,9 +98,17 @@ defmodule Smalt.Azure.KvCertificates do
     {:Validity, nb, na} = elem(elem(cert, 1), 5)
     {:ok, to_unix(nb), to_unix(na)}
   rescue
-    _ -> :error
+    e in [ArgumentError, FunctionClauseError, MatchError, CaseClauseError] ->
+      Logger.debug("kv_certificates: undecodable certificate: " <> Exception.message(e))
+      :error
+
+    e ->
+      Logger.warning("kv_certificates: unexpected validity error: " <> Exception.message(e))
+      :error
   catch
-    _, _ -> :error
+    kind, reason ->
+      Logger.warning("kv_certificates: validity #{kind}: #{inspect(reason)}")
+      :error
   end
 
   defp to_unix({_, t}), do: to_unix(t)

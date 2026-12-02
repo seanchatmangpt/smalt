@@ -28,6 +28,13 @@
 # Exit: 0 all cycles green / 1 typed failure / 2 preflight refusal / 3 skip.
 set -euo pipefail
 
+for _tool in pgrep; do # exactly the external tools this script calls (pgrep; pkill ships with it)
+  command -v "$_tool" >/dev/null 2>&1 || {
+    echo "[SKIP] boot-burn: required tool '$_tool' not found on PATH" >&2
+    exit 3
+  }
+done
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 COMPOSE_IMG=${BURN_IMAGE:-smalt:local}
@@ -203,6 +210,9 @@ zombies_remaining() {
   pgrep -f 'beam.smp|epmd|erl_child_setup' >/dev/null 2>&1
 }
 
+# Same-shell negation for wait_until (no `bash -c`: functions are not exported).
+no_zombies() { ! zombies_remaining; }
+
 # Crash-report assertion: no crash.log in cwd, no SASL crash report in the
 # release log (AZB-13 spec). Echoes the hit count.
 crash_report_count() {
@@ -356,7 +366,7 @@ for cycle in $(seq 1 "$CYCLES"); do
     echo "[boot-burn] JIDOKA line-stop: remaining cycles NOT_RUN" >&2
     exit 1
   fi
-  if ! wait_until 10 bash -c '! zombies_remaining'; then
+  if ! wait_until 10 no_zombies; then
     emit "$cycle" "teardown" "ZOMBIE_BEAM" '[]' \
       "beam.smp/epmd/erl_child_setup remains after stop: $(pgrep -f 'beam.smp|epmd|erl_child_setup' | tr '\n' ' ')"
     echo "[boot-burn] JIDOKA line-stop: remaining cycles NOT_RUN" >&2

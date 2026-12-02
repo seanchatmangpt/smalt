@@ -246,6 +246,27 @@ defmodule SmaltTest.Integration.Ttv4JournalBootReplayCourt do
              boot_refusal(cdir, Ttv4CorruptStoreB)
   end
 
+  @tag :ttv4
+  test "leg5: persisted never-loaded atom (safe decode) boot-refuses typed, no crash" do
+    cdir = corrupt_dir(%{test: "leg5"})
+    on_exit(fn -> File.rm_rf!(cdir) end)
+
+    # Hand-built external term format: ATOM_UTF8_EXT (119) for a name never loaded.
+    name = "smalt_ttv4_never_loaded_#{System.unique_integer([:positive])}"
+    hostile = <<131, 119, byte_size(name)::8, name::binary>>
+
+    start_sink(cdir)
+    JournalSink.append(JournalSink, @evt_put, 0, "ttv4-hostile-key", hostile)
+    JournalSink.seal(JournalSink)
+    stop_sink()
+
+    assert {:error, {:shutdown, {:failed_to_start_child, Smalt.Store.Boot,
+                                  {:journal_replay_failed, {:bad_payload, info}}}}} =
+             boot_refusal(cdir, Ttv4HostileStore)
+
+    assert Keyword.fetch!(info, :key) == "ttv4-hostile-key"
+  end
+
   defp rewrite_manifest_sha(_dir, seg) do
     meta_path = seg <> ".meta.json"
     {:ok, body} = File.read(meta_path)

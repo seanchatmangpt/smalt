@@ -9,6 +9,7 @@
 
 defmodule SmaltTest.KafkaGroupCourtTest do
   use ExUnit.Case, async: false
+  import SmaltTest.AssertEventually, only: [assert_eventually: 2]
 
   alias Smalt.Messaging.Kafka.GroupManager
 
@@ -27,18 +28,10 @@ defmodule SmaltTest.KafkaGroupCourtTest do
   defp run(args),
     do: System.cmd("python3", args, env: probe_env(), into: "")
 
-  defp wait_until(fun, tries \\ 200)
-
-  defp wait_until(_fun, 0), do: flunk("wait_until exhausted")
-
-  defp wait_until(fun, tries) do
-    if fun.() do
-      :ok
-    else
-      # SLEEP-CLASS: POLL-STEP — bounded poll on real GroupManager ETS state.
-      Process.sleep(50)
-      wait_until(fun, tries - 1)
-    end
+  # Bounded poll on real GroupManager ETS state (AssertEventually, no sleep).
+  defp wait_until(fun) do
+    assert_eventually(fun, timeout: 10_000, interval: 20)
+    :ok
   end
 
   # -- raw-TCP helpers ------------------------------------------------------------
@@ -237,9 +230,13 @@ defmodule SmaltTest.KafkaGroupCourtTest do
 
     assert err1b == 0 and err2 == 0
     assert gen2 == 2 and gen2b == 2
-    # leader sees the subscription list; follower sees empty members array
-    assert nm1 == 2
-    assert nm2 == 0
+    # Leader = lexicographically-first member id (STRING order: "smalt-10" <
+    # "smalt-9"), so which socket leads depends on the global id counter.
+    # The leader sees the subscription list; the follower an empty array.
+    assert Enum.sort([nm1, nm2]) == [0, 2]
+    assert leader_from_join(f1b) == leader_from_join(f2)
+    leader_nm = if leader_from_join(f1b) == m1, do: nm1, else: nm2
+    assert leader_nm == 2
 
     g = GroupManager.groups()[group]
     assert g.state == :completing
@@ -271,20 +268,32 @@ defmodule SmaltTest.KafkaGroupCourtTest do
     {:ok, f2} = recv_frame(sock2)
     m2 = member_id_from_join(f2)
 
-    # leader (lexicographically-first member id) submits broker roundrobin:
-    # empty group_assignment -> GroupManager computes it
-    :ok = :gen_tcp.send(sock1, req(14, 0, 23, sync_body(group, 2, m1, [])))
+    # leader = lexicographically-first member id (string order, so either
+    # socket may lead). Leader submits broker roundrobin: empty
+    # group_assignment -> GroupManager computes it.
+    {lsock, lmid, lcorr, fsock, fmid, fcorr} =
+      if leader_from_join(f1b) == m1,
+        do: {sock1, m1, 23, sock2, m2, 24},
+        else: {sock2, m2, 24, sock1, m1, 23}
+
+    :ok = :gen_tcp.send(lsock, req(14, 0, lcorr, sync_body(group, 2, lmid, [])))
+
     {:ok,
-     <<_::unsigned-32, 23::unsigned-32, err::signed-16, alen::signed-32,
-       _a::binary-size(alen)-unit(8)>>} = recv_frame(sock1)
+     <<_::unsigned-32, lc::unsigned-32, err::signed-16, alen::signed-32,
+       _a::binary-size(alen)-unit(8)>>} = recv_frame(lsock)
+
+    assert lc == lcorr
     assert err == 0
     assert alen > 0
 
-    # follower's parked sync answered with its own assignment
-    :ok = :gen_tcp.send(sock2, req(14, 0, 24, sync_body(group, 2, m2, [])))
+    # follower's sync answered with its own assignment
+    :ok = :gen_tcp.send(fsock, req(14, 0, fcorr, sync_body(group, 2, fmid, [])))
+
     {:ok,
-     <<_::unsigned-32, 24::unsigned-32, err2::signed-16, alen2::signed-32,
-       _a2::binary-size(alen2)-unit(8)>>} = recv_frame(sock2)
+     <<_::unsigned-32, fc::unsigned-32, err2::signed-16, alen2::signed-32,
+       _a2::binary-size(alen2)-unit(8)>>} = recv_frame(fsock)
+
+    assert fc == fcorr
     assert err2 == 0 and alen2 > 0
 
     g = GroupManager.groups()[group]
@@ -419,6 +428,24 @@ defmodule SmaltTest.KafkaGroupCourtTest do
 
   test "layer2: real kafka-python-ng consumer group lifecycle (join/sync/heartbeat/commit/resume/leave)" do
     tag = "kd190-#{System.unique_integer([:positive])}"
+
+    # Readiness: Log + GroupManager live and the produce path armed (no test
+    # guard left over), observed on real state, bounded.
+    Application.delete_env(:smalt, :kafka_guard)
+
+    wait_until(fn ->
+      try do
+        Process.whereis(Smalt.Messaging.Kafka.Log) != nil and
+          Process.whereis(GroupManager) != nil and
+          is_integer(Smalt.Messaging.Kafka.Log.high_watermark(@topic, 0)) and
+          is_map(GroupManager.offsets())
+      rescue
+        ArgumentError -> false
+      catch
+        :exit, _ -> false
+      end
+    end)
+
     {out, 0} = run([@probe, "--port", to_string(kafka_port()), "--tag", tag])
     assert out =~ "PASS legA"
     assert out =~ "PASS legB"
@@ -437,5 +464,16 @@ defmodule SmaltTest.KafkaGroupCourtTest do
     >> = frame
 
     mid
+  end
+
+  # leader member id carried in a JoinGroup response
+  defp leader_from_join(frame) do
+    <<
+      _::unsigned-32, _::unsigned-32, 0::signed-16, _::signed-32,
+      plen::unsigned-16, _::binary-size(plen)-unit(8),
+      llen::unsigned-16, leader::binary-size(llen)-unit(8), _::binary
+    >> = frame
+
+    leader
   end
 end

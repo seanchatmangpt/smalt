@@ -101,6 +101,6 @@ defmodule Smalt.WebPubSub.Token do
   defp normalize_roles(_), do: []
 
   defp access_key do
-    Application.get_env(:smalt, :web_pubsub_access_key, "smalt-wps-dev-access-key")
+    Smalt.Secrets.fetch!("SMALT_WPS_ACCESS_KEY", :web_pubsub_access_key)
   end
 end

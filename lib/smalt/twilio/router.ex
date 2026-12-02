@@ -34,8 +34,18 @@ defmodule Smalt.Twilio.Router do
   defp refuse(conn, status, code, why),
     do: json(conn, status, %{"code" => code, "message" => to_string(why), "refused" => to_string(why), "status" => status})
 
-  defp record(conn, act, objs),
-    do: Agent.update(store(conn), fn s -> %{s | events: [Core.ocel_event(act, objs) | s.events]} end)
+  @max_entries 10_000
+
+  @doc "Default per-collection entry cap for the store (override with `max_entries:`)."
+  def max_entries, do: @max_entries
+
+  # Newest-first lists, truncated to the cap (oldest evicted).
+  defp push_entry(conn, key, item) do
+    cap = opt(conn, :max_entries, @max_entries)
+    Agent.update(store(conn), fn s -> Map.update!(s, key, &Enum.take([item | &1], cap)) end)
+  end
+
+  defp record(conn, act, objs), do: push_entry(conn, :events, Core.ocel_event(act, objs))
 
   # Route law: refused at the edge before any state access.
   get "/:role/:oid/:surface" do
@@ -88,7 +98,7 @@ defmodule Smalt.Twilio.Router do
 
   defp handle_rest(conn, acct, "IncomingPhoneNumbers.json") do
     r = Core.incoming_number(acct, conn.body_params)
-    Agent.update(store(conn), fn s -> %{s | numbers: [r | s.numbers]} end)
+    push_entry(conn, :numbers, r)
     record(conn, "number_provisioned", [r["sid"]])
     json(conn, 201, r)
   end
@@ -100,7 +110,7 @@ defmodule Smalt.Twilio.Router do
       refuse(conn, 400, 21604, :missing_to_or_from)
     else
       r = Core.message(acct, p)
-      Agent.update(store(conn), fn s -> %{s | messages: [r | s.messages]} end)
+      push_entry(conn, :messages, r)
       record(conn, "message_created", [r["sid"]])
       json(conn, 201, r)
     end
@@ -113,7 +123,7 @@ defmodule Smalt.Twilio.Router do
       refuse(conn, 400, 21201, :missing_to_or_from)
     else
       r = Core.call(acct, p)
-      Agent.update(store(conn), fn s -> %{s | calls: [r | s.calls]} end)
+      push_entry(conn, :calls, r)
       record(conn, "call_created", [r["sid"]])
       json(conn, 201, r)
     end

@@ -37,6 +37,19 @@ defmodule Smalt.Identity.OidcAuthorize do
   # Authorize + consent leg (conn handlers delegated from OidcIdp)
   # ------------------------------------------------------------------
 
+  @doc """
+  Anti-caching / anti-framing headers: `cache-control: no-store`,
+  `pragma: no-cache`, `x-frame-options: DENY`, CSP `frame-ancestors 'none'`.
+  """
+  def secure_headers(conn) do
+    conn
+    |> Plug.Conn.put_resp_header("cache-control", "no-store")
+    |> Plug.Conn.put_resp_header("pragma", "no-cache")
+    |> Plug.Conn.put_resp_header("x-frame-options", "DENY")
+    |> Plug.Conn.put_resp_header("content-security-policy", "frame-ancestors 'none'")
+    |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
+  end
+
   @doc "GET /{tenant}/authorize — validate the authorization request, then render the auto-approve consent form."
   def get_authorize(conn) do
     params = conn.query_params
@@ -81,7 +94,8 @@ defmodule Smalt.Identity.OidcAuthorize do
   `{:error, {status, error_code, description}}`.
   """
   def validate_authorize(params) when is_map(params) do
-    with :ok <- require_client_id(params),
+    with :ok <- require_scalar_params(params),
+         :ok <- require_client_id(params),
          :ok <- validate_redirect_uri(params["redirect_uri"]),
          :ok <- require_response_type_code(params),
          :ok <- require_pkce(params) do
@@ -99,6 +113,12 @@ defmodule Smalt.Identity.OidcAuthorize do
     cond do
       not is_binary(uri) or uri == "" ->
         {:error, {400, "invalid_request", "redirect_uri required"}}
+
+      String.match?(uri, ~r/[\x00-\x1f\x7f]/) ->
+        {:error, {400, "invalid_request", "redirect_uri contains control characters"}}
+
+      String.contains?(uri, "#") ->
+        {:error, {400, "invalid_request", "redirect_uri must not contain a fragment"}}
 
       uri in allowed_redirect_uris() ->
         :ok
@@ -118,6 +138,14 @@ defmodule Smalt.Identity.OidcAuthorize do
              {400, "invalid_request", "redirect_uri not allowed (loopback or allowlisted only)"}}
         end
     end
+  end
+
+  # `a[]=1` / `a[b]=1` parse to list/map values; every authorize parameter
+  # is a scalar string, so anything else is a typed 400 (never reaches esc/1).
+  defp require_scalar_params(params) do
+    if Enum.all?(params, fn {k, v} -> is_binary(k) and is_binary(v) end),
+      do: :ok,
+      else: {:error, {400, "invalid_request", "authorize parameters must be scalar strings"}}
   end
 
   defp require_client_id(params) do
@@ -148,7 +176,11 @@ defmodule Smalt.Identity.OidcAuthorize do
     end
   end
 
-  defp check_challenge_method(nil), do: :ok
+  # A missing method must never silently become `plain` (RFC 7636 default);
+  # explicit `plain` stays accepted (pinned by existing integration tests).
+  defp check_challenge_method(nil) do
+    {:error, {400, "invalid_request", "code_challenge_method required (S256)"}}
+  end
 
   defp check_challenge_method(method) when method in ["S256", "plain"] do
     :ok
@@ -177,9 +209,7 @@ defmodule Smalt.Identity.OidcAuthorize do
     end
   end
 
-  defp loopback_host?(host) do
-    host in ["localhost", "::1", "[::1]"] or String.starts_with?(host, "127.")
-  end
+  defp loopback_host?(host), do: Smalt.Identity.SamlIdp.loopback_host?(host)
 
   # ------------------------------------------------------------------
   # Code minting
@@ -193,7 +223,7 @@ defmodule Smalt.Identity.OidcAuthorize do
         "client_id" => params["client_id"],
         "redirect_uri" => params["redirect_uri"],
         "code_challenge" => params["code_challenge"],
-        "code_challenge_method" => params["code_challenge_method"] || "plain",
+        "code_challenge_method" => params["code_challenge_method"],
         "sub" => consent_subject(),
         "tenant" => tenant,
         "nonce" => params["nonce"]
@@ -276,10 +306,53 @@ defmodule Smalt.Identity.OidcAuthorize do
     rt = "rt-" <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
     family = "fam-" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
-    :ets.insert(@refresh_table, {rt, refresh_record(record, client_id, family), false})
+    insert_refresh(rt, refresh_record(record, client_id, family))
 
     rt
   end
+
+  # Insert with lazy bounded sweep of expired rows + hard cap (evict oldest).
+  defp insert_refresh(rt, record) do
+    now = refresh_now()
+    ttl = Application.get_env(:smalt, :oidc_refresh_ttl, @refresh_ttl)
+    max = Application.get_env(:smalt, :oidc_refresh_max, 100_000)
+
+    sweep_refresh(now)
+
+    record = Map.merge(record, %{"created_at" => now, "expires_at" => now + ttl})
+    :ets.insert(@refresh_table, {rt, record, false})
+
+    size = :ets.info(@refresh_table, :size)
+
+    if size > max do
+      @refresh_table
+      |> :ets.tab2list()
+      |> Enum.sort_by(fn {_k, r, _c} -> Map.get(r, "created_at", 0) end)
+      |> Enum.take(size - max)
+      |> Enum.each(fn {k, _, _} -> :ets.delete(@refresh_table, k) end)
+    end
+
+    :ok
+  end
+
+  defp sweep_refresh(now) do
+    ms = [{{:"$1", %{"expires_at" => :"$2"}, :_}, [{:<, :"$2", now}], [:"$1"]}]
+
+    case :ets.select(@refresh_table, ms, 1_000) do
+      {keys, _cont} -> Enum.each(keys, &:ets.delete(@refresh_table, &1))
+      :"$end_of_table" -> :ok
+    end
+  end
+
+  defp refresh_now do
+    case Application.get_env(:smalt, :oidc_now_fun) do
+      f when is_function(f, 0) -> f.()
+      _ -> System.system_time(:second)
+    end
+  end
+
+  defp refresh_expired?(%{"expires_at" => exp}), do: refresh_now() >= exp
+  defp refresh_expired?(_), do: false
 
   @doc """
   The refresh_token grant, delegated from the `OidcIdp` token endpoint.
@@ -287,17 +360,16 @@ defmodule Smalt.Identity.OidcAuthorize do
   re-presented (consumed) token is reuse and revokes the whole family.
   """
   def refresh_grant(conn) do
-    params = conn.body_params
-
     with {:ok, {rt, record}} <- lookup_consumable(conn.body_params["refresh_token"]),
-         :ok <- check_refresh_client(record, params["client_id"]),
+         presented = Smalt.Identity.OidcIdp.presented_client_id(conn),
+         :ok <- check_refresh_client(record, presented),
          :ok <- consume(rt) do
       new_rt = "rt-" <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-      :ets.insert(@refresh_table, {new_rt, record, false})
+      insert_refresh(new_rt, record)
 
       id_token =
         record
-        |> Smalt.Identity.OidcIdp.id_token_claims(effective_client_id(params, record))
+        |> Smalt.Identity.OidcIdp.id_token_claims(effective_client_id(presented, record))
         |> mint_id_token()
 
       conn
@@ -324,28 +396,44 @@ defmodule Smalt.Identity.OidcAuthorize do
          {400, "invalid_grant", "refresh token reuse detected; token family revoked"}}
 
       [{^rt, record, false}] ->
-        {:ok, {rt, record}}
+        if refresh_expired?(record) do
+          :ets.delete(@refresh_table, rt)
+          {:error, {400, "invalid_grant", "refresh token not found"}}
+        else
+          {:ok, {rt, record}}
+        end
 
       _ ->
         {:error, {400, "invalid_grant", "refresh token not found"}}
     end
   end
 
-  defp check_refresh_client(_record, nil), do: :ok
+  defp check_refresh_client(_record, :conflict) do
+    {:error, {400, "invalid_client", "client_id mismatch between body and Authorization header"}}
+  end
 
-  defp check_refresh_client(record, client_id) do
-    if record["client_id"] == client_id do
-      :ok
-    else
-      {:error, {400, "invalid_client", "client_id mismatch"}}
+  defp check_refresh_client(record, nil) do
+    case record["client_id"] do
+      bound when is_binary(bound) ->
+        {:error, {400, "invalid_client", "client_id required for this refresh token"}}
+
+      _ ->
+        {:error, {400, "invalid_client", "client_id required"}}
     end
   end
 
-  defp effective_client_id(params, record) do
-    case params["client_id"] do
-      cid when is_binary(cid) and cid != "" -> cid
-      _ -> record["client_id"]
+  defp check_refresh_client(record, client_id) when is_binary(client_id) do
+    case record["client_id"] do
+      bound when is_binary(bound) and bound != client_id ->
+        {:error, {400, "invalid_client", "client_id mismatch"}}
+
+      _ ->
+        :ok
     end
+  end
+
+  defp effective_client_id(presented, record) when is_binary(presented) do
+    if is_binary(record["client_id"]), do: record["client_id"], else: presented
   end
 
   # Atomic single-use flip: only a row still in `false` state flips to

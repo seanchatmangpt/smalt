@@ -177,12 +177,9 @@ test("04: dead-letter routing", { timeout: 60_000 }, async () => {
 
 test(
   "05: lock expiry redelivery (LockDuration PT2S)",
-  // KD-50 (OPEN, registered): ARM PUT camelCase `lockDuration` reads back
-  // snake_case in QueueStore — the 2s lock never expires on the delivery
-  // path, so redelivery-after-expiry is not reachable. Loud named skip per
-  // the shim-court protocol (a skip is never a faked pass); flip to a hard
-  // assert when KD-50 closes.
-  { timeout: 60_000, skip: "KD-50 OPEN — ARM lockDuration casing starves the lock-expiry path" },
+  // KD-50: QueueStore.queue_settings reads the camelCase `lockDuration`
+  // exactly as the ARM PUT persists it, so the 2s lock expires and redelivers.
+  { timeout: 60_000 },
   async () => {
   const q = QUEUE_LOCK2S;
   const sb = fix();
@@ -206,12 +203,9 @@ test(
 
 test(
   "06: delivery annotations (x-opt-enqueued-time)",
-  // Candidate KD row (unregistered, witnessed 2026-10-16 lane 522): the
-  // delivery encoder stamps `x-opt-enqueued-time-utc` while the real SB wire
-  // annotation the SDK materializes enqueuedTimeUtc from is
-  // `x-opt-enqueued-time` — SDK-side the field is undefined. Loud skip; flip
-  // to hard asserts when the encoder key lands.
-  { timeout: 60_000, skip: "candidate-KD — encoder stamps x-opt-enqueued-time-utc, SDK reads x-opt-enqueued-time" },
+  // KD-85: the delivery encoder stamps both `x-opt-enqueued-time-utc` and
+  // `x-opt-enqueued-time`, the key the SDK materializes enqueuedTimeUtc from.
+  { timeout: 60_000 },
   async () => {
   const q = QUEUE + "-ann";
   const sb = fix();

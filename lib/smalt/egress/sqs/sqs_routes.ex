@@ -34,11 +34,18 @@ defmodule Smalt.Egress.Sqs.SqsRoutes do
 
   def call(conn, opts) do
     if sqs_face?(conn) do
-      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      case Smalt.HTTP.CappedBody.read(conn, 4 * 1024 * 1024) do
+        {:ok, body, conn} ->
+          case verify_sig(conn, body, opts) do
+            {:ok, _akid} -> handle(conn, body)
+            {:error, reason} -> auth_error(conn, reason)
+          end
 
-      case verify_sig(conn, body, opts) do
-        {:ok, _akid} -> handle(conn, body)
-        {:error, reason} -> auth_error(conn, reason)
+        {:too_large, conn} ->
+          auth_respond(conn, 413, "RequestEntityTooLarge", "The request body exceeds the 4 MiB limit.")
+
+        {:error, _reason, conn} ->
+          auth_respond(conn, 400, "InvalidRequest", "The request body could not be read.")
       end
     else
       conn
@@ -52,7 +59,7 @@ defmodule Smalt.Egress.Sqs.SqsRoutes do
     if Keyword.get(opts, :verify, true) do
       creds =
         Keyword.get_lazy(opts, :creds, fn ->
-          Application.get_env(:smalt, :aws_creds, %{"AKIDLOCAL" => "secretLocal"})
+          Smalt.AWS.SigV4.default_creds()
         end)
 
       Smalt.AWS.SigV4.verify(conn, body, creds)

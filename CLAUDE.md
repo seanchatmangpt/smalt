@@ -91,7 +91,7 @@ ride the 9444 TLS twin with `NODE_EXTRA_CA_CERTS=.smalt/tls/ca-cert.pem`.
 - `lib/smalt/` — data_plane (blob/cosmos/kv/arm), messaging/amqp,
   egress_router, mcp (gen/ templates → generated/)
 - `workspace/` — Next.js 16 Sovereign Console (air-gapped, zero-egress).
-  Networking ONLY through `lib/smalt.ts` (`smaltFetch`, `assertLocalUrl`);
+  Networking ONLY through `workspace/lib/smalt.ts` (`smaltFetch`, `assertLocalUrl`);
   ESLint bans raw `fetch` literals + http clients. Tests =
   `workspace/scripts/e2e-court.mjs`
   (`just ws-court`), no jest/vitest.
@@ -100,7 +100,8 @@ ride the 9444 TLS twin with `NODE_EXTRA_CA_CERTS=.smalt/tls/ca-cert.pem`.
   is the dialect engine hosting Dialect #1 (Azure/ARM), with sub-dialects
   `armkv` (ARM KV face) and `kv7` (8443 KV REST 7.4 data plane — a distinct
   sub-dialect, never deleted with an ARM strip). Import-cycle law:
-  `internal/api` never imports `internal/egress`.
+  the `api` package never imports the `egress` package (package names;
+  no `internal/api` or `internal/egress` directories exist on disk).
 - `gates/` — invariant gates with negative-fixture non-vacuity contracts
   (verdict must REFUSE mutated observations; a gate that can't exit 1 is the failure)
 - `docs/jira/v26.10.14/` — closed milestone (the pattern exemplar);
@@ -119,9 +120,9 @@ ride the 9444 TLS twin with `NODE_EXTRA_CA_CERTS=.smalt/tls/ca-cert.pem`.
 | `docs/jira/v*/RECEIPTS.md`, `receipts/INDEX.md` | `just receipt-index` |
 | `docs/jira/v*/BENCH_RESULTS.md` | `just bench-report` |
 | `docs/jira/v*/SDK_MATRIX.md` | `just sdk-matrix-md` (fails on MISSING/UNREGISTERED-GAP) |
-| `lib/smalt/mcp/generated/mcp_descriptor.ex` | ggen_igniter.sync from `lib/smalt/mcp/gen/smalt_mcp_surface.ttl` |
+| `lib/smalt/mcp/descriptor.ex` | ggen_igniter.sync from `lib/smalt/mcp/gen/mcp_descriptor.ex.eex` + `lib/smalt/mcp/gen/smalt_mcp_surface.ttl` |
 | `lib/smalt/registry.ex` | `mix smalt.gen` (byte-identical replay test-fenced) |
-| `lib/smalt/config.ex`, `lib/smalt/store_tables.ex`, `lib/smalt/cascade_edges.ex`, `lib/smalt/telemetry/semconv/registry.ex` | `mix smalt.gen` (byte-identical replay test-fenced; semconv from
+| `lib/smalt/config.ex`, `lib/smalt/store_tables.ex`, `lib/smalt/telemetry/semconv/registry.ex` | `mix smalt.gen` (byte-identical replay test-fenced; semconv from
 `lib/smalt/telemetry/semconv/model/smalt.yaml`) |
 | `docs/capabilities.json`, `docs/THIRD_PARTY.md` | `mix run -e 'Smalt.Projection.Canonical.write()'` (Canonical.write riders) |
 

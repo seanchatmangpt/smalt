@@ -26,7 +26,7 @@ defmodule Smalt.Application do
           Smalt.Telemetry.RollingCounters,
           Smalt.Monitor.Metrics
         ] ++ gcp_children() ++ aws_children() ++ mcp_tail ++ virtual_hw_child() ++ journal_sink_child() ++ cluster_child() ++
-             posh_child() ++ quic_listener_child()
+             posh_child() ++ quic_listener_child() ++ tcp443_aoq1_child()
 
     # SBKEY: a configured :sb_shared_key below SasVerifier's 32-byte floor is a
     # boot-config defect (M4: 12-byte key made CBS SAS signing impossible, real
@@ -99,6 +99,26 @@ defmodule Smalt.Application do
     case Application.get_env(:smalt, :aoq_quic_listener) do
       opts when is_list(opts) and opts != [] -> [{Smalt.Aoq.Quic.Listener, opts}]
       _ -> []
+    end
+  end
+
+  # GAP-02 / operator ruling 5 (ALEPH-OMNIBUS 27.1): config-gated supervised
+  # TCP-443 AoQ1 listener (Smalt.Aoq.TcpListener), started LAST. Two keys:
+  # the flag `config :smalt, enable_tcp443_aoq1: true` AND the listener opts
+  # `config :smalt, :aoq_tcp_listener, port: .., cert_der: .., key_der: ..`.
+  # Default OFF: flag absent/false adds NO child (byte-identical boot). The
+  # opts are supplied by whoever enables the flag (transport/burn-in court
+  # or runtime.exs), never here; flag true with missing/empty opts starts
+  # no child — an unconfigured optional listener never takes the app down.
+  @doc false
+  def tcp443_aoq1_child do
+    if Application.get_env(:smalt, :enable_tcp443_aoq1, false) do
+      case Application.get_env(:smalt, :aoq_tcp_listener) do
+        opts when is_list(opts) and opts != [] -> [{Smalt.Aoq.TcpListener, opts}]
+        _ -> []
+      end
+    else
+      []
     end
   end
 

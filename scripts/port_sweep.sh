@@ -15,6 +15,16 @@
 #   -b  boot window in seconds (default: SMALT_UP_TIMEOUT or 90)
 set -uo pipefail
 
+# V2611-351 fail-loud guard: every probe below shells out to lsof/pgrep and
+# treats a failed probe as "nothing listening". An absent tool would read as
+# "all ports free / 0 orphans" — refuse instead (typed LOUD_SKIP, rc 3).
+for tool in lsof pgrep; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "port_sweep: required tool '$tool' absent — refusing to fake-pass (rc=3)" >&2
+    exit 3
+  }
+done
+
 LOCK=/tmp/smalt-substrate.lock
 STATE_DIR=/tmp/smalt-substrate-state
 PID_FILE=$STATE_DIR/substrate.pid

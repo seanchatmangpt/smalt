@@ -22,6 +22,7 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
 
   import Plug.Conn
 
+  @max_body_bytes 4 * 1024 * 1024
   @vertex_adapter "Xaas.ServEngine.Operations.ProposalGenerator.VertexAdapter"
   @stub_adapter "Xaas.ServEngine.Operations.ProposalGenerator.StubAdapter"
   @proposal_refine_path "/api/ai/proposal-refine"
@@ -368,6 +369,9 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
           respond_vertex(conn, result, vertex_cfg)
       end
     else
+      {:error, :too_large, conn} ->
+        send_json(conn, 413, %{error: "request body too large", code: "payload_too_large"})
+
       {:error, :invalid_json, conn} ->
         send_json(conn, 400, %{error: "invalid JSON payload", code: "invalid_json"})
     end
@@ -455,7 +459,7 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
   end
 
   defp read_json_params(%Plug.Conn{body_params: %Plug.Conn.Unfetched{}} = conn) do
-    case read_body(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, @max_body_bytes) do
       {:ok, "", conn} ->
         {:ok, %{}, conn}
 
@@ -465,10 +469,10 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
           _ -> {:error, :invalid_json, conn}
         end
 
-      {:more, _partial, conn} ->
-        {:error, :invalid_json, conn}
+      {:too_large, conn} ->
+        {:error, :too_large, conn}
 
-      {:error, _reason} ->
+      {:error, _reason, conn} ->
         {:error, :invalid_json, conn}
     end
   end

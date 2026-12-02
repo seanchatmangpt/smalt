@@ -5,8 +5,21 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# Sibling path-dep refs (SHA/tag). REQUIRED non-empty: the clone step fails
+# loudly if any is empty. Operator sets them as repository variables
+# (Settings > Secrets and variables > Actions > Variables).
+env:
+  SIBLING_REF_GRAPHLAW: ${{ vars.SIBLING_REF_GRAPHLAW }}
+  SIBLING_REF_ASH_GRAPHLAW: ${{ vars.SIBLING_REF_ASH_GRAPHLAW }}
+  SIBLING_REF_ASH_R2RML: ${{ vars.SIBLING_REF_ASH_R2RML }}
+  SIBLING_REF_GGEN_IGNITER: ${{ vars.SIBLING_REF_GGEN_IGNITER }}
+
 jobs:
   elixir:
+    timeout-minutes: 45
     strategy:
       matrix:
         os: [ubuntu-latest, macos-14]
@@ -16,16 +29,38 @@ jobs:
 
       - uses: erlef/setup-beam@v1
         with:
-          elixir-version: "1.18"
-          otp-version: "27"
+          version-file: .tool-versions
+          version-type: strict
 
       - uses: actions/cache@v4
         with:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-1.18-27-${{ hashFiles('mix.lock') }}
-          restore-keys: ${{ runner.os }}-mix-1.18-27-
+          key: ${{ runner.os }}-mix-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
+          restore-keys: ${{ runner.os }}-mix-${{ hashFiles('.tool-versions') }}-
+
+      # V2611-006: mix.exs path deps (../graphlaw/graphlaw_ex, ../ash_graphlaw,
+      # ../ash_r2rml, ../ggen_igniter) resolve against the workspace parent.
+      # actions/checkout cannot write outside the workspace, so clone there.
+      # Any clone failure fails the job (bash -e); no `|| true`.
+      - name: Clone sibling path-deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          PARENT="$(dirname "$GITHUB_WORKSPACE")"
+          : "${SIBLING_REF_GRAPHLAW:?set repository variable SIBLING_REF_GRAPHLAW to a pinned SHA/tag}"
+          : "${SIBLING_REF_ASH_GRAPHLAW:?set repository variable SIBLING_REF_ASH_GRAPHLAW to a pinned SHA/tag}"
+          : "${SIBLING_REF_ASH_R2RML:?set repository variable SIBLING_REF_ASH_R2RML to a pinned SHA/tag}"
+          : "${SIBLING_REF_GGEN_IGNITER:?set repository variable SIBLING_REF_GGEN_IGNITER to a pinned SHA/tag}"
+          for repo in graphlaw ash_graphlaw ash_r2rml ggen_igniter; do
+            var="SIBLING_REF_$(printf '%s' "$repo" | tr '[:lower:]' '[:upper:]')"
+            ref="${!var:-}"
+            [ -n "$ref" ] || { echo "$var is empty" >&2; exit 1; }
+            git clone "https://github.com/seanchatmangpt/${repo}" "${PARENT}/${repo}"
+            git -C "${PARENT}/${repo}" checkout "$ref"
+          done
+          test -d "${PARENT}/graphlaw/graphlaw_ex"
 
       - name: Install dependencies
         run: mix deps.get
@@ -68,8 +103,10 @@ jobs:
       - name: Terraform fixture tier
         run: |
           python3 scripts/doctor.py
-          mix run --no-halt &
+          SUBSTRATE_LOG="$GITHUB_WORKSPACE/tmp-substrate.log"
+          mix run --no-halt > "$SUBSTRATE_LOG" 2>&1 &
           SMALT_PID=$!
+          trap 'kill $SMALT_PID 2>/dev/null || true; tail -n 40 "$SUBSTRATE_LOG" || true' EXIT
           for _ in $(seq 1 30); do
             nc -z 127.0.0.1 9443 && break
             sleep 1

@@ -76,7 +76,11 @@ defmodule Smalt.WebPubSub.Events do
       url ->
         # Delivery stays async (module contract), but the result of the
         # real POST is checked and the witness buffer is told the truth.
-        spawn(fn -> deliver(url, event) end)
+        {:ok, _pid} =
+          Task.Supervisor.start_child(Smalt.WebPubSub.TaskSup, fn -> deliver(url, event) end,
+            restart: :temporary
+          )
+
         :ok
     end
   end
@@ -113,9 +117,6 @@ defmodule Smalt.WebPubSub.Events do
       end
 
     GenServer.cast(Smalt.WebPubSub, {:delivery_result, event["id"], delivered?, status})
-  rescue
-    e ->
-      GenServer.cast(Smalt.WebPubSub, {:delivery_result, event["id"], false, "refused:#{inspect(e)}"})
   end
 
   defp event_id do

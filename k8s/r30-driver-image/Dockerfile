@@ -8,3 +8,5 @@ RUN update-ca-certificates && npm i -g playwright@1.56.0 openid-client@6 --no-au
 
 # Deterministic workdir; scenario scripts mount in via ConfigMap.
 WORKDIR /court
+# W233: drop root; pwuser is built into the playwright base image.
+USER pwuser

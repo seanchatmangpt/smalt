@@ -11,6 +11,7 @@
 
 defmodule SmaltTest.KafkaKd174CourtTest do
   use ExUnit.Case, async: false
+  import SmaltTest.AssertEventually, only: [assert_eventually: 2]
 
   alias Smalt.Messaging.Kafka.{Log, Records}
 
@@ -176,17 +177,9 @@ defmodule SmaltTest.KafkaKd174CourtTest do
     end
   end
 
-  defp wait_until(fun, tries \\ 100)
-
-  defp wait_until(_fun, 0), do: flunk("wait_until exhausted")
-
-  defp wait_until(fun, tries) do
-    if fun.() do
-      :ok
-    else
-      # SLEEP-CLASS: POLL-STEP — bounded poll on real Log high-watermarks.
-      Process.sleep(50)
-      wait_until(fun, tries - 1)
-    end
+  # Bounded poll on real Log high-watermarks (AssertEventually, no sleep).
+  defp wait_until(fun) do
+    assert_eventually(fun, timeout: 5_000, interval: 20)
+    :ok
   end
 end

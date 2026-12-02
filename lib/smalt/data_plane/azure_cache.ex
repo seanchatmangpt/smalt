@@ -697,35 +697,101 @@ defmodule Smalt.DataPlane.AzureCache do
   # Internals: keyspace enumeration (KEYS/SCAN)
   # ===========================================================================
 
+  @max_glob_bytes 4096
+
   defp keys_matching(cache, pattern) do
     case Cachex.keys(cache) do
       {:ok, keys} ->
-        re = glob_regex(pattern)
-
-        {:matched,
-         keys
-         |> Enum.filter(&is_binary/1)
-         |> Enum.filter(&Regex.match?(re, &1))
-         |> Enum.sort()}
+        if byte_size(pattern) > @max_glob_bytes do
+          resp_error("ERR pattern too long (max #{@max_glob_bytes} bytes)")
+        else
+          {:matched,
+           keys
+           |> Enum.filter(&is_binary/1)
+           |> Enum.filter(&glob_match?(pattern, &1))
+           |> Enum.sort()}
+        end
 
       {:error, reason} ->
         resp_error("ERR keys failed: #{inspect(reason)}")
     end
   end
 
-  # Glob with `*` and `?` only (the ticket's simple form); everything else is
-  # regex-escaped.
-  defp glob_regex(pattern) do
-    source =
-      pattern
-      |> String.codepoints()
-      |> Enum.map_join("", fn
-        "*" -> ".*"
-        "?" -> "."
-        c -> Regex.escape(c)
-      end)
+  # Iterative two-pointer glob matcher (no regex): `*`, `?`, `[..]`, `[^..]`
+  # (with `a-z` ranges) and `\` escapes. Worst case O(n*m): on mismatch the
+  # matcher retreats only to the most recent `*`, never nested backtracking.
+  defp glob_match?(p, s), do: gm(p, s, 0, 0, nil, 0, byte_size(p), byte_size(s))
 
-    Regex.compile!("^" <> source <> "$")
+  defp gm(p, s, pi, si, star, mark, pl, sl) when si < sl do
+    if pi < pl and :binary.at(p, pi) == ?* do
+      gm(p, s, pi + 1, si, pi + 1, si, pl, sl)
+    else
+      case pi < pl && glob_step(p, pi, pl, :binary.at(s, si)) do
+        {:ok, npi} -> gm(p, s, npi, si + 1, star, mark, pl, sl)
+        _ -> gm_retreat(p, s, star, mark, pl, sl)
+      end
+    end
+  end
+
+  defp gm(p, _s, pi, _si, _star, _mark, pl, _sl), do: only_stars?(p, pi, pl)
+
+  defp gm_retreat(_p, _s, nil, _mark, _pl, _sl), do: false
+
+  defp gm_retreat(p, s, star, mark, pl, sl),
+    do: gm(p, s, star, mark + 1, star, mark + 1, pl, sl)
+
+  defp only_stars?(_p, pi, pl) when pi >= pl, do: true
+  defp only_stars?(p, pi, pl), do: :binary.at(p, pi) == ?* and only_stars?(p, pi + 1, pl)
+
+  # Consume one pattern element against byte `c`: {:ok, next_pi} | :nomatch.
+  defp glob_step(p, pi, pl, c) do
+    case :binary.at(p, pi) do
+      ?? ->
+        {:ok, pi + 1}
+
+      ?\\ when pi + 1 < pl ->
+        if :binary.at(p, pi + 1) == c, do: {:ok, pi + 2}, else: :nomatch
+
+      ?[ ->
+        case glob_class(p, pi + 1, pl, c) do
+          {:ok, matched?, npi} -> if matched?, do: {:ok, npi}, else: :nomatch
+          :unterminated -> if c == ?[, do: {:ok, pi + 1}, else: :nomatch
+        end
+
+      b ->
+        if b == c, do: {:ok, pi + 1}, else: :nomatch
+    end
+  end
+
+  defp glob_class(p, i, pl, c) do
+    {neg?, start} =
+      if i < pl and :binary.at(p, i) == ?^, do: {true, i + 1}, else: {false, i}
+
+    case class_scan(p, start, start, pl, c, false) do
+      {:ok, hit, npi} -> {:ok, hit != neg?, npi}
+      :unterminated -> :unterminated
+    end
+  end
+
+  defp class_scan(_p, i, _start, pl, _c, _hit) when i >= pl, do: :unterminated
+  defp class_scan(p, i, start, pl, c, hit) do
+    b = :binary.at(p, i)
+
+    cond do
+      b == ?] and i > start ->
+        {:ok, hit, i + 1}
+
+      b == ?\\ and i + 1 < pl ->
+        class_scan(p, i + 2, start, pl, c, hit or :binary.at(p, i + 1) == c)
+
+      i + 2 < pl and :binary.at(p, i + 1) == ?- and :binary.at(p, i + 2) != ?] ->
+        hi = :binary.at(p, i + 2)
+        {lo, hi} = if b <= hi, do: {b, hi}, else: {hi, b}
+        class_scan(p, i + 3, start, pl, c, hit or (c >= lo and c <= hi))
+
+      true ->
+        class_scan(p, i + 1, start, pl, c, hit or b == c)
+    end
   end
 
   defp parse_scan_opts(["MATCH", p | rest], _match, count), do: parse_scan_opts(rest, p, count)

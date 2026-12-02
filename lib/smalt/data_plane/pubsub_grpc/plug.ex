@@ -24,6 +24,7 @@ defmodule Smalt.PubSubGrpc.Plug do
 
   @grpc_invalid_argument 3
   @grpc_not_found 5
+  @grpc_resource_exhausted 8
   @grpc_unimplemented 12
   @grpc_internal 13
   @grpc_unauthenticated 16
@@ -53,8 +54,14 @@ defmodule Smalt.PubSubGrpc.Plug do
   # ── request reading ────────────────────────────────────────────────
 
   defp read_message(conn) do
-    {:ok, body, conn} = Plug.Conn.read_body(conn)
+    case Plug.Conn.read_body(conn, length: max_message_bytes() + 5) do
+      {:ok, body, conn} -> parse_frame(body, conn)
+      {:more, _body, _conn} -> {:error, @grpc_resource_exhausted, "message exceeds ceiling"}
+      {:error, _reason} -> {:error, @grpc_internal, "unreadable request body"}
+    end
+  end
 
+  defp parse_frame(body, conn) do
     case body do
       <<0::size(8), len::size(32), payload::binary-size(len)>> ->
         if byte_size(payload) > max_message_bytes() do
