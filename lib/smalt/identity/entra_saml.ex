@@ -4,13 +4,13 @@ defmodule Smalt.Identity.EntraSaml do
 
   An additive sibling face to `Smalt.Identity.SamlIdp` that mints the FULL
   Entra attribute surface via `Smalt.Identity.EntraClaims` (the claim shapes
-  courtroom-platform-az's claims.ts reads) plus the Entra NameID/issuer/
+  the downstream consumer's claims reader reads) plus the Entra NameID/issuer/
   audience shape:
 
     * entityID `https://sts.windows.net/{tid}/` (the consumer SAML_IDP_ISSUER
-      derivation default, config.ts:152-156)
+      derivation default: issuer derived from the tenant id)
     * NameID `urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified` with the
-      UPN value (consumer SAML_NAMEID_FORMAT default, config.ts:245)
+      UPN value (consumer SAML_NAMEID_FORMAT default)
     * Conditions carrying an AudienceRestriction for the SP entity
       (node-saml validates audience = consumer SAML_ISSUER)
     * the full Entra claim set (groups GUIDs, role, tenantid, oid, amr,

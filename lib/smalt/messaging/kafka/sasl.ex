@@ -2,9 +2,10 @@ defmodule Smalt.Messaging.Kafka.Sasl do
   @moduledoc """
   AZ-1 — Kafka SASL admission kernel (pure module, no socket ownership).
 
-  Config posture (default-off): with no `config :smalt, kafka: [...]`
-  entry the face is byte-identical to the pre-SASL surface —
-  `required?/0` is false, every connection boots in phase `:open`.
+  Config posture (fail-closed): with no `config :smalt, kafka: [...]`
+  entry `required?/0` is true and every connection boots in phase
+  `:await_sasl`. Only an explicit `sasl_required: false` (dev opt-out)
+  restores the open pre-SASL surface.
 
   Config read site (raw Application reads by law — `lib/smalt/config.ex`
   is GENERATED, never hand-edited):
@@ -15,8 +16,8 @@ defmodule Smalt.Messaging.Kafka.Sasl do
     routable until authentication succeeds.
 
   Mechanisms: `:plain` (RFC 4616 — non-blank authcid + password, dev-STS
-  posture: with `sasl_required` false any non-blank pair is admitted; with
-  `sasl_required: true` the pair must match `sasl_credentials` (constant-time,
+  posture: with explicit `sasl_required: false` any non-blank pair is
+  admitted; otherwise (default) the pair must match `sasl_credentials` (constant-time,
   none configured => refused). Blank is refused
   `{:refused, :invalid_client}`); `:anonymous` admitted only when
   configured AND `Smalt.Config.auth_mode()` is not `:enforce`.
@@ -36,10 +37,13 @@ defmodule Smalt.Messaging.Kafka.Sasl do
     Application.get_env(:smalt, :kafka, [])[:sasl_mechanisms] || [:plain]
   end
 
-  @doc "SASL-required posture — false default keeps the face byte-identical."
+  @doc """
+  SASL-required posture — fail-closed: required unless config explicitly sets
+  `sasl_required: false` (loud dev opt-out).
+  """
   @spec required?() :: boolean()
   def required? do
-    Application.get_env(:smalt, :kafka, [])[:sasl_required] == true
+    Application.get_env(:smalt, :kafka, [])[:sasl_required] != false
   end
 
   @doc "Wire mechanism name for a configured mechanism atom."

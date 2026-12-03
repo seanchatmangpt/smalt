@@ -107,6 +107,19 @@ defmodule Smalt.MixProject do
     ]
   end
 
+  # Resolution order: env override (always honored, unchanged behavior),
+  # sibling checkout, vendored copy, else optional so consumers resolve.
+  defp ash_graphlaw_dep do
+    env_path = System.get_env("ASH_GRAPHLAW_PATH")
+
+    cond do
+      env_path -> {:ash_graphlaw, path: env_path}
+      File.dir?("../ash_graphlaw") -> {:ash_graphlaw, path: "../ash_graphlaw"}
+      File.dir?("vendor/ash_graphlaw") -> {:ash_graphlaw, path: "vendor/ash_graphlaw"}
+      true -> {:ash_graphlaw, path: "../ash_graphlaw", optional: true}
+    end
+  end
+
   defp deps do
     [
       # K-IN lane (v26.11.6+): SigV4 re-sign-and-compare verification for the
@@ -142,9 +155,13 @@ defmodule Smalt.MixProject do
       # publish-dry rider in justfile.d/08-publish-dry.just pins exactly this
       # line's shape (no only: on ash_graphlaw) and WO-10's close condition is
       # the hex publication of ash_graphlaw itself (vendoring fallback).
+      # Consumer resolvability: a consumer pinning smalt as a git dep has no
+      # sibling ../ash_graphlaw, so the unconditional path dep cannot resolve.
+      # ash_graphlaw_dep/0 resolves ASH_GRAPHLAW_PATH, then ../ash_graphlaw,
+      # then vendor/ash_graphlaw; if none exist the dep is optional: true and
+      # the consumer must provide ash_graphlaw itself.
       # SWAP_TO_HEX_ON_RELEASE
-      {:ash_graphlaw,
-       path: System.get_env("ASH_GRAPHLAW_PATH") || "../ash_graphlaw"},
+      ash_graphlaw_dep(),
       # Semantic projection (lane: semantic projection). Path deps per house
       # pattern; `only:` widened from the spec's :dev to [:dev, :test] so the
       # gate (`mix test test/semantic_projection_test.exs`, MIX_ENV=test) can

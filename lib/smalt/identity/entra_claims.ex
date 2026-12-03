@@ -2,8 +2,8 @@ defmodule Smalt.Identity.EntraClaims do
   @moduledoc """
   Entra claim-shaping for the consumer contract (lane S3, r16; census row R7).
 
-  The consumer `courtroom-platform-az` reads EXACTLY the attribute URIs in
-  `apps/api/src/claims.ts` (`CLAIMS` map). This module mints those claim
+  The downstream consumer reads EXACTLY the attribute URIs in its claims
+  reader's claim-URI map. This module mints those claim
   shapes so the consumer's `mapProfile/authorizationDenial` sees the real
   Entra attribute surface: groups with GUID casing (the consumer lowercases
   for its policy compare), the app-role `role` claim, objectidentifier and
@@ -68,7 +68,7 @@ defmodule Smalt.Identity.EntraClaims do
   @auth_methods_default ["http://schemas.microsoft.com/claims/pwd"]
 
   @spec claim_uris() :: %{optional(atom()) => String.t()}
-  @doc "The exact claim URIs the consumer reads - mirror of claims.ts CLAIMS."
+  @doc "The exact claim URIs the consumer reads - mirror of the consumer's claim-URI map."
   def claim_uris do
     %{
       displayname: @displayname_uri,

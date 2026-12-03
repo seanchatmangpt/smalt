@@ -7,6 +7,11 @@ set -uo pipefail
 export PATH="$HOME/.asdf/shims:$PATH"
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
 cd /Users/sac/smalt
+if [ ! -x scripts/courtroom_kind_court.sh ] || [ ! -f k8s/r30-driver.yaml ] \
+  || [ -z "${COURTROOM_CONSUMER:-}" ]; then
+  echo "[SKIP] consumer court absent (client wrapper not checked out)" >&2
+  exit 3
+fi
 if command -v timeout >/dev/null 2>&1; then
   TO=timeout
 elif command -v gtimeout >/dev/null 2>&1; then

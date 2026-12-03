@@ -109,7 +109,6 @@ defmodule SmaltTest.Courts.OffsetRestart do
 
     cmd =
       "cd #{@repo} && " <>
-        "PATH=/Users/sac/.asdf/installs/elixir/1.20.4-otp-29/bin:/Users/sac/.asdf/installs/erlang/29.1.2/bin:$PATH " <>
         "MIX_ENV=#{@mix_env} #{build_root_env()} " <>
         "COURT_DIR=#{sh_quote(dir)} COURT_RESULT=#{sh_quote(result)} " <>
         "COURT_PID=#{sh_quote(pidfile)} COURT_MODE=#{mode} " <>

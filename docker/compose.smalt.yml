@@ -25,6 +25,9 @@ services:
       # Docker port-forwarding reaches the container over eth0, so all
       # listeners must bind 0.0.0.0 in-container (host side stays 127.0.0.1).
       SMALT_BIND_IP: "0.0.0.0"
+      # Local dev only: opt in to the entrypoint's dev-CA minting (the image
+      # refuses to boot without mounted certs unless this is "1").
+      SMALT_DEV_TLS: "1"
     ports:
       - "127.0.0.1:9443:9443"
       - "127.0.0.1:9444:9444"

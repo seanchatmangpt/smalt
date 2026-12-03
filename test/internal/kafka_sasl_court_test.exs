@@ -172,7 +172,10 @@ defmodule SmaltTest.KafkaSaslCourtTest do
     assert Sasl.parse_plain(<<>>) == {:error, :malformed_plain}
   end
 
-  test "authenticate: plain blank creds refused, non-blank admitted" do
+  test "authenticate: plain blank creds refused, non-blank admitted (explicit dev opt-out)" do
+    # Fail-closed is the default (see sasl_default_test.exs); the permissive
+    # non-blank admission is the loud `sasl_required: false` dev mode only.
+    Application.put_env(:smalt, :kafka, sasl_required: false)
     assert Sasl.authenticate(:plain, {:ok, "", "", ""}) == {:refused, :invalid_client}
     assert Sasl.authenticate(:plain, {:ok, "", "alice", "pw"}) == {:ok, "alice"}
     assert Sasl.authenticate(:plain, {:error, :malformed_plain}) == {:error, :malformed_plain}
@@ -215,8 +218,10 @@ defmodule SmaltTest.KafkaSaslCourtTest do
 
   # -- default-off regression ------------------------------------------------------
 
-  test "default-off: no sasl env keeps the face open from the first byte" do
-    Application.delete_env(:smalt, :kafka)
+  test "dev opt-out: explicit sasl_required false keeps the face open from the first byte" do
+    # Premise re-pinned: the default is now fail-closed (required unless
+    # explicitly disabled); the open face is the documented dev opt-out.
+    Application.put_env(:smalt, :kafka, sasl_required: false)
     assert Sasl.required?() == false
 
     c = open_conn()

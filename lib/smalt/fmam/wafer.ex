@@ -1,11 +1,17 @@
 defmodule Smalt.Fmam.Wafer do
   @moduledoc """
-  Fail-closed BEAM host for `/Users/sac/fmam/dist/fmam.wasm` over the 5-pin ABI
+  Fail-closed BEAM host for `fmam.wasm` over the 5-pin ABI
   (`fmam_alloc`, `fmam_free`, `fmam_call`, `fmam_verify`, `fmam_tick`, `memory`).
 
+  The wasm is located by `resolve_paths/1`: start option > `FMAM_WASM_PATH` >
+  `config :smalt, :fmam_wasm_path` > `priv/fmam/fmam.wasm` in the app dir. The first
+  candidate that is a regular file wins; if none exists the host refuses with
+  `{:fmam_wasm_unavailable, searched_paths}`. There is no hardcoded host path.
+
   Admission laws enforced before instantiation:
-  1. Verifies the `.wasm` SHA-256 against `dist/SHA256SUMS` (`FMAM_SHA256SUMS_PATH`
-     or `/Users/sac/fmam/dist/SHA256SUMS`).
+  1. Verifies the `.wasm` SHA-256 against `SHA256SUMS` (start option >
+     `FMAM_SHA256SUMS_PATH` > `config :smalt, :fmam_sha256sums_path` >
+     `priv/fmam/SHA256SUMS`); refusal is `{:fmam_sha256sums_unavailable, searched_paths}`.
   2. Uses `Wasmex.Store.new_wasi(%Wasmex.Wasi.WasiOptions{})` with zero preopened
      directories, zero args, and zero env vars (zero host FS/network egress).
   3. Validates `Wasmex.Module.imports/1` strictly against the 28-symbol
@@ -19,8 +25,6 @@ defmodule Smalt.Fmam.Wafer do
 
   alias Smalt.Storage.AOD
 
-  @default_wasm_path "/Users/sac/fmam/dist/fmam.wasm"
-  @default_sha256sums_path "/Users/sac/fmam/dist/SHA256SUMS"
   @fmam_magic "FMAM"
   @fmam_header_len 64
   @fmam_alloc_align 64
@@ -128,11 +132,10 @@ defmodule Smalt.Fmam.Wafer do
 
   @impl true
   def init(opts) do
-    wasm_path = resolve_wasm_path(opts)
-    sums_path = resolve_sums_path(opts)
     engine = Wasmex.Engine.default()
 
-    with {:ok, wasm_bytes} <- File.read(wasm_path),
+    with {:ok, {wasm_path, sums_path}} <- resolve_paths(opts),
+         {:ok, wasm_bytes} <- File.read(wasm_path),
          {:ok, sha256} <- verify_sha256sums(wasm_bytes, wasm_path, sums_path),
          {:ok, store} <- Wasmex.Store.new_wasi(%Wasmex.Wasi.WasiOptions{}, nil, engine),
          {:ok, module} <- load_or_compile_module(store, engine, wasm_bytes, sha256, opts),
@@ -217,18 +220,52 @@ defmodule Smalt.Fmam.Wafer do
 
   # --- Admission Helpers ---
 
-  defp resolve_wasm_path(opts) do
-    opts[:wasm_path] ||
-      System.get_env("FMAM_WASM_PATH") ||
-      Application.get_env(:smalt, :fmam_wasm_path) ||
-      @default_wasm_path
+  @doc """
+  Resolves `{wasm_path, sha256sums_path}` (option > env > app env > app priv dir).
+
+  Returns a typed refusal listing every searched path when a file is missing.
+  """
+  @spec resolve_paths(keyword()) ::
+          {:ok, {String.t(), String.t()}}
+          | {:error, {:fmam_wasm_unavailable | :fmam_sha256sums_unavailable, [String.t()]}}
+  def resolve_paths(opts \\ []) do
+    with {:ok, wasm} <-
+           first_regular(
+             :fmam_wasm_unavailable,
+             [
+               opts[:wasm_path],
+               System.get_env("FMAM_WASM_PATH"),
+               Application.get_env(:smalt, :fmam_wasm_path),
+               priv_path("fmam.wasm")
+             ]
+           ),
+         {:ok, sums} <-
+           first_regular(
+             :fmam_sha256sums_unavailable,
+             [
+               opts[:sha256sums_path],
+               System.get_env("FMAM_SHA256SUMS_PATH"),
+               Application.get_env(:smalt, :fmam_sha256sums_path),
+               priv_path("SHA256SUMS")
+             ]
+           ) do
+      {:ok, {wasm, sums}}
+    end
   end
 
-  defp resolve_sums_path(opts) do
-    opts[:sha256sums_path] ||
-      System.get_env("FMAM_SHA256SUMS_PATH") ||
-      Application.get_env(:smalt, :fmam_sha256sums_path) ||
-      @default_sha256sums_path
+  defp priv_path(name) do
+    Path.join(Application.app_dir(:smalt, "priv/fmam"), name)
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp first_regular(tag, candidates) do
+    searched = candidates |> Enum.reject(&(&1 in [nil, ""])) |> Enum.map(&to_string/1)
+
+    case Enum.find(searched, &File.regular?/1) do
+      nil -> {:error, {tag, searched}}
+      path -> {:ok, path}
+    end
   end
 
   defp verify_sha256sums(wasm_bytes, wasm_path, sums_path) do

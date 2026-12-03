@@ -2,7 +2,7 @@ defmodule Smalt.DataPlane.AppConfigTenant do
   @moduledoc """
   Per-tenant App Configuration technique (lane S4, v26.10.29, census rows
   R11+R14): the consumer's tenant-config zod contract
-  (courtroom-platform-az packages/tenant-config/src/schema.ts — slug,
+  (a consumer tenant-config schema: slug,
   displayName, hostnames {canonical, redirects}, loginMethods ["entra-saml"],
   access `assigned-users|allowed-groups`) projected onto the smalt App
   Configuration plane as per-tenant key-values + feature flags.

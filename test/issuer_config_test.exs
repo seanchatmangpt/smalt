@@ -135,7 +135,7 @@ defmodule Smalt.IssuerConfigTest do
   end
 
   test "issuer_host with embedded path refuses the mint" do
-    Application.put_env(:smalt, :issuer_host, "https://sts.corp.example/courtroom-ai")
+    Application.put_env(:smalt, :issuer_host, "https://sts.corp.example/tenant-a")
 
     assert_raise Plug.Conn.WrapperError, ~r/:issuer_host/, fn ->
       :post

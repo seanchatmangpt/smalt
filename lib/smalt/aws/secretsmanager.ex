@@ -3,15 +3,84 @@ defmodule Smalt.AWS.SecretsManager do
   Secrets Manager core (AS3). Versions carry stage labels; PutSecretValue moves
   AWSCURRENT to the new version and demotes the prior holder to AWSPREVIOUS.
   Delete is soft (recovery window, RestoreSecret undoes) unless
-  ForceDeleteWithoutRecovery. Pure functions over a state map + Agent wrapper.
-  """
-  use Agent
-  @acct "000000000000"
+  ForceDeleteWithoutRecovery. Pure functions over a state map.
 
-  def start_link(opts), do: Agent.start_link(fn -> %{} end, name: Keyword.get(opts, :name, __MODULE__))
+  State is owned by a GenServer that does no request-driven work: `call/3`
+  snapshots the state, runs the pure operation in the CALLER process, and
+  commits the result with a version check (optimistic CAS, bounded retry).
+  When persistence is on the committed state is written to a `:dets` file and
+  synced before the commit is acknowledged, so a crash + supervised restart
+  reloads every acknowledged secret. Persistence is on when `:dir` is given
+  or the server is `Smalt.AWS.SecretsManager.Default` (dir `tmp/dets`);
+  other unnamed-dir instances (tests) are memory-only.
+  """
+  use GenServer
+  @acct "000000000000"
+  @ops [:create, :put_value, :get_value, :describe, :delete, :restore, :list]
+  @max_retries 50
+  @default_dir "tmp/dets"
+
+  def start_link(opts) do
+    name = Keyword.get(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, Keyword.put(opts, :name, name), name: name)
+  end
+
   def child_spec(opts), do: %{id: Keyword.get(opts, :name, __MODULE__), start: {__MODULE__, :start_link, [opts]}}
 
-  def call(s, fun, args), do: Agent.get_and_update(s, fn st -> apply(__MODULE__, fun, [st | args]) end)
+  @doc "Runs op `fun` (one of the public pure ops) against the current state and commits."
+  def call(s, fun, args) when fun in @ops, do: attempt(s, fun, args, @max_retries)
+
+  defp attempt(_s, _fun, _args, 0), do: {:error, "InternalFailure", "state contention, retry"}
+
+  defp attempt(s, fun, args, left) do
+    {vsn, st} = GenServer.call(s, :snapshot)
+    {reply, st2} = apply(__MODULE__, fun, [st | args])
+
+    cond do
+      st2 == st -> reply
+      GenServer.call(s, {:commit, vsn, st2}) == :ok -> reply
+      true -> attempt(s, fun, args, left - 1)
+    end
+  end
+
+  @impl true
+  def init(opts) do
+    name = Keyword.fetch!(opts, :name)
+    dir = Keyword.get(opts, :dir) || if(name == __MODULE__.Default, do: @default_dir)
+
+    case dir do
+      nil ->
+        {:ok, %{vsn: 0, st: %{}, dets: nil}}
+
+      dir ->
+        File.mkdir_p!(dir)
+        tab = :"#{name}_secrets_dets"
+        file = dir |> Path.join("secretsmanager_#{name}.dets") |> String.to_charlist()
+        {:ok, ^tab} = :dets.open_file(tab, file: file, type: :set, repair: true)
+
+        st =
+          case :dets.lookup(tab, :state) do
+            [{:state, saved}] -> saved
+            [] -> %{}
+          end
+
+        {:ok, %{vsn: 0, st: st, dets: tab}}
+    end
+  end
+
+  @impl true
+  def handle_call(:snapshot, _from, s), do: {:reply, {s.vsn, s.st}, s}
+
+  def handle_call({:commit, vsn, st2}, _from, %{vsn: vsn} = s) do
+    if s.dets do
+      :ok = :dets.insert(s.dets, {:state, st2})
+      :ok = :dets.sync(s.dets)
+    end
+
+    {:reply, :ok, %{s | vsn: vsn + 1, st: st2}}
+  end
+
+  def handle_call({:commit, _stale, _st2}, _from, s), do: {:reply, :conflict, s}
 
   def create(st, region, p) do
     name = p["Name"]

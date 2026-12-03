@@ -13,10 +13,14 @@ defmodule Smalt.Aoq.Arrow.FlatbufCourtTest do
   # m: {:map, :utf8, :i32, false} with cgap:kind=probe metadata,
   # ts: {:timestamp, :nanosecond, "UTC}]). The cgap-arrow court c_fb5c
   # structurally decodes the same hex (tests/data/elixir_schema_fb.hex).
-  @fixture_hex File.read!(
-                 "/Users/sac/cgap/crates/cgap-arrow/tests/data/elixir_schema_fb.hex"
-               )
-               |> String.trim()
+  @cgap_root System.get_env("CGAP_ROOT") ||
+               Path.expand("../cgap", Path.expand("../../../..", __DIR__))
+  @fixture_path Path.join(@cgap_root, "crates/cgap-arrow/tests/data/elixir_schema_fb.hex")
+  @fixture_present File.regular?(@fixture_path)
+  @fixture_skip if @fixture_present,
+                  do: false,
+                  else: "SKIP[FIXTURE_ABSENT]: #{@fixture_path} missing; set CGAP_ROOT"
+  @fixture_hex if @fixture_present, do: @fixture_path |> File.read!() |> String.trim(), else: ""
 
   # PROVENANCE: pyarrow 23.0.1 schema message (pa.ipc.new_stream schema-only
   # stream, first message; pyarrow omits the ARROW1 file identifier in the
@@ -24,6 +28,7 @@ defmodule Smalt.Aoq.Arrow.FlatbufCourtTest do
   # cgap golden_vectors.rs "golden_utf8" case.
   @pyarrow_utf8_hex "1000000000000a000c000600050008000a000000000104000c000000080008000000040008000000040000000100000014000000100014000800060007000c00000010001000000000000105100000001800000004000000000000000100000073000000040004000400000000000000"
 
+  @tag skip: @fixture_skip
   test "encode/decode roundtrip over the closed grammar subset" do
     schema =
       Schema.new("court_probe", [
@@ -43,6 +48,7 @@ defmodule Smalt.Aoq.Arrow.FlatbufCourtTest do
     assert {:ok, _} = Flatbuf.decode(@fixture_hex |> Base.decode16!(case: :mixed))
   end
 
+  @tag skip: @fixture_skip
   test "fixture pin: sha256 + structural decode" do
     bin = Base.decode16!(@fixture_hex, case: :mixed)
     assert Base.encode16(:crypto.hash(:sha256, bin), case: :lower) == @elixir_fixture_sha256

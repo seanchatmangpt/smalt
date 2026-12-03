@@ -17,7 +17,7 @@ defmodule Smalt.Test.Integration.TenantRegistryTest do
   import SmaltTest.AssertEventually, only: [assert_eventually: 2]
 
   @home "00000000-0000-0000-0000-000000000000"
-  @mint_tenant "courtroom-ai"
+  @mint_tenant "tenant-a"
 
   setup_all do
     {:ok, _} = Application.ensure_all_started(:smalt)
@@ -70,7 +70,7 @@ defmodule Smalt.Test.Integration.TenantRegistryTest do
     {status, body}
   end
 
-  test "mint under courtroom-ai -> /tenants lists it with a distinct id; home always present" do
+  test "mint under a second tenant -> /tenants lists it with a distinct id; home always present" do
     Smalt.Egress.SignIns.clear()
     token = mint(@mint_tenant)
 

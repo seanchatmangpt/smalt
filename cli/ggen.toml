@@ -10,13 +10,16 @@ rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 rdfs = "http://www.w3.org/2000/01/rdf-schema#"
 xsd = "http://www.w3.org/2001/XMLSchema#"
 
+# ggen-marketplace is expected as a SIBLING checkout of the smalt repo
+# (<smalt>/../ggen-marketplace, i.e. ../../ggen-marketplace from this file).
+# ggen.lock records these path sources; re-run `ggen sync` after changing them.
 [packs]
-clap-noun-verb-schema-pack = { path = "/Users/sac/ggen-marketplace/packs/clap-noun-verb-schema-pack" }
-clap-noun-verb-crate-pack = { path = "/Users/sac/ggen-marketplace/packs/clap-noun-verb-crate-pack" }
-clap-noun-verb-routing-pack = { path = "/Users/sac/ggen-marketplace/packs/clap-noun-verb-routing-pack" }
-clap-noun-verb-behavior-pack = { path = "/Users/sac/ggen-marketplace/packs/clap-noun-verb-behavior-pack" }
-clap-noun-verb-boundary-pack = { path = "/Users/sac/ggen-marketplace/packs/clap-noun-verb-boundary-pack" }
-clap-noun-verb-verification-pack = { path = "/Users/sac/ggen-marketplace/packs/clap-noun-verb-verification-pack" }
+clap-noun-verb-schema-pack = { path = "../../ggen-marketplace/packs/clap-noun-verb-schema-pack" }
+clap-noun-verb-crate-pack = { path = "../../ggen-marketplace/packs/clap-noun-verb-crate-pack" }
+clap-noun-verb-routing-pack = { path = "../../ggen-marketplace/packs/clap-noun-verb-routing-pack" }
+clap-noun-verb-behavior-pack = { path = "../../ggen-marketplace/packs/clap-noun-verb-behavior-pack" }
+clap-noun-verb-boundary-pack = { path = "../../ggen-marketplace/packs/clap-noun-verb-boundary-pack" }
+clap-noun-verb-verification-pack = { path = "../../ggen-marketplace/packs/clap-noun-verb-verification-pack" }
 
 [templates]
 dir = "."

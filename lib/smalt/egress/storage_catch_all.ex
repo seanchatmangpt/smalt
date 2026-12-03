@@ -2887,11 +2887,31 @@ defmodule Smalt.Egress.StorageCatchAll do
   # Blob metadata). Scoped to the x-ms-meta-* subset — the stored header map
   # carries the full PUT request headers (auth, x-ms-version) and only user
   # metadata is wire-safe to emit.
+  #
+  # V2611-2057/2156: the prior body parsed as `headers || (%{} |> filter)` —
+  # the filter bound only to the empty-map fallback, so the full stored PUT
+  # header map (authorization, cookie, ...) was echoed to readers. The filter
+  # now applies to the stored map, with a credential denylist as a second fence.
   defp stored_meta_wire(blob) do
-    blob
-    |> Map.get("headers", %{}) ||
-      %{}
-      |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "x-ms-meta-") end)
+    (Map.get(blob, "headers") || %{})
+    |> Enum.filter(fn {k, _v} ->
+      String.starts_with?(k, "x-ms-meta-") and not credential_header?(k)
+    end)
+  end
+
+  @credential_headers ~w(authorization cookie set-cookie proxy-authorization
+                         x-ms-copy-source-authorization)
+
+  # Denylist for credential-bearing header names. User metadata names
+  # (x-ms-meta-*) are user data, not credentials: the substring rule does not
+  # apply to them, only the exact-name list.
+  defp credential_header?(name) when is_binary(name) do
+    lower = String.downcase(name)
+
+    lower in @credential_headers or
+      (not String.starts_with?(lower, "x-ms-meta-") and
+         (String.contains?(lower, "key") or String.contains?(lower, "token") or
+            String.contains?(lower, "secret")))
   end
 
   # T-18 (v26.10.28): the content type a blob GET/HEAD serves is the one Set

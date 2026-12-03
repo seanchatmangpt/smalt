@@ -1,7 +1,7 @@
 defmodule Smalt.ServengineSim.AiElements.VertexClientSim do
   @moduledoc """
   Vertex AI `locations/global` host and model allowlist validator/simulator
-  aligned with `/Users/sac/srve` AI Elements (IDE, Workflow, Chatbot).
+  aligned with the srve AI Elements (IDE, Workflow, Chatbot).
 
   Enforces two critical Vertex AI invariants:
 
@@ -180,7 +180,7 @@ defmodule Smalt.ServengineSim.AiElements.VertexClientSim do
   end
 
   @doc """
-  Builds a simulated `VertexStatusResponse` map matching `/Users/sac/srve`'s
+  Builds a simulated `VertexStatusResponse` map matching srve's
   `vertexClient.ts` contract.
   """
   @spec status_response(keyword()) :: map()

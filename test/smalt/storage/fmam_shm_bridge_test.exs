@@ -7,17 +7,27 @@ defmodule Smalt.Storage.FmamShmBridgeTest do
   alias Smalt.Posh.Blake3
   alias Smalt.Storage.{AOD, ShmRing}
 
-  @wasm_path "/Users/sac/fmam/dist/fmam.wasm"
-  @sums_path "/Users/sac/fmam/dist/SHA256SUMS"
+  # Same resolution as Wafer: FMAM_WASM_PATH / FMAM_SHA256SUMS_PATH > app env > priv/fmam.
+  # Unavailable wasm => every test is skipped loudly (never a faked pass).
+  case Wafer.resolve_paths() do
+    {:ok, {wasm, sums}} ->
+      @wasm_path wasm
+      @sums_path sums
+
+    {:error, reason} ->
+      @wasm_path nil
+      @sums_path nil
+      @moduletag skip: "fmam wasm unavailable: #{inspect(reason)}"
+  end
 
   setup_all do
-    unless File.regular?(@wasm_path) and File.regular?(@sums_path) do
-      raise "Missing /Users/sac/fmam/dist/fmam.wasm or SHA256SUMS"
+    if is_nil(@wasm_path) do
+      :ok
+    else
+      {:ok, wafer} = Wafer.start_link(wasm_path: @wasm_path, sha256sums_path: @sums_path)
+      on_exit(fn -> Wafer.stop(wafer) end)
+      {:ok, wafer: wafer}
     end
-
-    {:ok, wafer} = Wafer.start_link(wasm_path: @wasm_path, sha256sums_path: @sums_path)
-    on_exit(fn -> Wafer.stop(wafer) end)
-    {:ok, wafer: wafer}
   end
 
   test "Wafer enforces SHA256SUMS, 28-symbol WASI allowlist (0 sockets), and 6 ABI exports", %{

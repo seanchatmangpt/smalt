@@ -126,9 +126,20 @@ LEAF="$CERT_DIR/dev-cert.pem"
 KEY="$CERT_DIR/dev-key.pem"
 mkdir -p "$CERT_DIR"
 
-# Generate-if-absent: honor mounted certs (shared-secret mode) first — if the
-# pod mounts SMALT_TLS_CERTFILE/KEYFILE, mint nothing.
-if [ -z "${SMALT_TLS_CERTFILE:-}" ] && [ ! -f "$LEAF" ] ; then
+# Fail-closed by default: dev CA minting is opt-in (SMALT_DEV_TLS=1). Without
+# it a pod MUST mount SMALT_TLS_CERTFILE/KEYFILE or boot is refused (exit 2) —
+# a misconfigured production pod never silently runs on a dev CA.
+if [ "${SMALT_DEV_TLS:-}" != "1" ]; then
+  if [ -z "${SMALT_TLS_CERTFILE:-}" ] || [ -z "${SMALT_TLS_KEYFILE:-}" ] \
+     || [ ! -f "$SMALT_TLS_CERTFILE" ] || [ ! -f "$SMALT_TLS_KEYFILE" ]; then
+    echo "[smalt-entrypoint] FATAL: TLS cert/key missing; set SMALT_TLS_CERTFILE/SMALT_TLS_KEYFILE (dev CA minting requires SMALT_DEV_TLS=1)" >&2
+    exit 2
+  fi
+fi
+
+# Generate-if-absent (dev only): honor mounted certs (shared-secret mode)
+# first — if the pod mounts SMALT_TLS_CERTFILE/KEYFILE, mint nothing.
+if [ "${SMALT_DEV_TLS:-}" = "1" ] && [ -z "${SMALT_TLS_CERTFILE:-}" ] && [ ! -f "$LEAF" ] ; then
   echo "[smalt-entrypoint] minting dev CA + leaf into $CERT_DIR"
   openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
     -keyout "$CA_KEY" -out "$CA_CERT" \

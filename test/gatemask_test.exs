@@ -1,8 +1,14 @@
 defmodule Smalt.GatemaskTest do
   use ExUnit.Case, async: true
 
-  @vectors "/Users/sac/fnox/fixtures/gatemask_vectors.json"
+  @fnox_root System.get_env("FNOX_ROOT") ||
+               Path.expand("../../fnox", Path.expand("..", __DIR__))
+  @vectors Path.join(@fnox_root, "fixtures/gatemask_vectors.json")
+  @vectors_skip if File.regular?(@vectors),
+                  do: false,
+                  else: "SKIP[VECTORS_ABSENT]: #{@vectors} missing; set FNOX_ROOT"
 
+  @tag skip: @vectors_skip
   test "shared vectors" do
     vecs = @vectors |> File.read!() |> Jason.decode!()
     assert vecs != []

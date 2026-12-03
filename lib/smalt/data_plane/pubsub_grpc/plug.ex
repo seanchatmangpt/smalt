@@ -80,12 +80,18 @@ defmodule Smalt.PubSubGrpc.Plug do
 
   # ── auth ───────────────────────────────────────────────────────────
 
-  # Config :smalt, :pubsub_api_key unset → anonymous; set + missing/wrong
-  # credential → UNAUTHENTICATED(16) Trailers-Only (F-P6 auth law).
+  # Fail-closed (V2611-1493): :pubsub_api_key unset → UNAUTHENTICATED(16)
+  # unless :smalt, :auth_mode is :anonymous (the repo-wide dev switch);
+  # set + missing/wrong credential → UNAUTHENTICATED(16) Trailers-Only
+  # (F-P6 auth law).
   defp authorize(conn) do
     case Application.get_env(:smalt, :pubsub_api_key) do
       nil ->
-        :ok
+        if Application.get_env(:smalt, :auth_mode, :enforce) == :anonymous do
+          :ok
+        else
+          {:error, @grpc_unauthenticated, "pubsub api key not configured"}
+        end
 
       expected ->
         got =

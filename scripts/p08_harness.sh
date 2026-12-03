@@ -8,6 +8,10 @@
 set -uo pipefail
 export PATH="$HOME/.asdf/shims:$PATH"
 cd /Users/sac/smalt
+if [ ! -x scripts/courtroom_kind_court.sh ] || [ -z "${COURTROOM_CONSUMER:-}" ]; then
+  echo "[SKIP] consumer court absent (client wrapper not checked out)" >&2
+  exit 3
+fi
 LOGDIR=/tmp/p08
 mkdir -p "$LOGDIR"
 RESULTS=/tmp/p08/summary.tsv
@@ -77,7 +81,7 @@ VERDICT=ALIVE
   echo "# r-p08-harness — v26.10.30 milestone gate receipt"
   echo
   echo "- window: v26.10.30 · date: $(date +%F) · subject: smalt working tree"
-  echo "  + courtroom-platform-az @ $(git -C /Users/sac/cai/courtroom-platform-az rev-parse --short=8 HEAD 2>/dev/null)"
+  echo "  + courtroom-platform-az @ $(git -C "$COURTROOM_CONSUMER" rev-parse --short=8 HEAD 2>/dev/null)"
   echo "- standing: **$VERDICT ($PASS/$TOTAL stages rc=0)**"
   echo
   echo "| stage | rc |"

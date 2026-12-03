@@ -4,7 +4,11 @@ defmodule Smalt.ServengineSim.AiElements.ContractProbeSim do
   Workflow, IDE) backed by GCP Vertex AI (`global` / `gemini-4-neon` /
   `gemini-4-neon`).
 
-  Parses and cross-checks three authoritative source files from `/Users/sac/srve`:
+  Parses and cross-checks three authoritative source files from the srve checkout
+  (root: env `SMALT_SIM_SRVE_ROOT` > `config :smalt, :sim_srve_root` > `../srve`
+  relative to the repo; per-file env `SMALT_SIM_VERTEX_CLIENT_PATH`,
+  `SMALT_SIM_CONTROLLER_PATH`, `SMALT_SIM_ROUTER_PATH` or app env
+  `:sim_vertex_client_path`, `:sim_controller_path`, `:sim_router_path` win over the root):
 
     1. `servengine-frontend/src/api/ai-elements/vertexClient.ts`
     2. `xaas/lib/xaas_web/controllers/ai_elements_controller.ex`
@@ -21,9 +25,13 @@ defmodule Smalt.ServengineSim.AiElements.ContractProbeSim do
     * Required/core FE request fields vs BE controller accepted `params[...]` keys
   """
 
-  @default_vertex_client_path "/Users/sac/srve/servengine-frontend/src/api/ai-elements/vertexClient.ts"
-  @default_controller_path "/Users/sac/srve/xaas/lib/xaas_web/controllers/ai_elements_controller.ex"
-  @default_router_path "/Users/sac/srve/xaas/lib/xaas_web/router.ex"
+  # Repo root (this file lives at lib/smalt/servengine_sim/ai_elements/); the srve
+  # checkout is expected as a sibling directory unless overridden.
+  @repo_root Path.expand("../../../..", __DIR__)
+
+  @vertex_client_rel "servengine-frontend/src/api/ai-elements/vertexClient.ts"
+  @controller_rel "xaas/lib/xaas_web/controllers/ai_elements_controller.ex"
+  @router_rel "xaas/lib/xaas_web/router.ex"
 
   @expected_models ["gemini-4-neon"]
 
@@ -43,7 +51,8 @@ defmodule Smalt.ServengineSim.AiElements.ContractProbeSim do
         }
 
   @doc """
-  Returns the default `/Users/sac/srve` file paths probed by this simulator.
+  Returns the resolved srve file paths probed by this simulator
+  (per-file env > per-file app env > srve root + relative path).
   """
   @spec default_paths() :: %{
           vertex_client: String.t(),
@@ -51,30 +60,65 @@ defmodule Smalt.ServengineSim.AiElements.ContractProbeSim do
           router: String.t()
         }
   def default_paths do
+    root = srve_root()
+
     %{
-      vertex_client: @default_vertex_client_path,
-      controller: @default_controller_path,
-      router: @default_router_path
+      vertex_client:
+        resolve_path("SMALT_SIM_VERTEX_CLIENT_PATH", :sim_vertex_client_path, root, @vertex_client_rel),
+      controller:
+        resolve_path("SMALT_SIM_CONTROLLER_PATH", :sim_controller_path, root, @controller_rel),
+      router: resolve_path("SMALT_SIM_ROUTER_PATH", :sim_router_path, root, @router_rel)
     }
   end
 
   @doc """
-  Reads the live `/Users/sac/srve` files (or custom `:vertex_client`,
-  `:controller`, `:router` paths via `opts`) and verifies 100% FE<->BE parity.
+  Resolves the srve checkout root: env `SMALT_SIM_SRVE_ROOT` > app env
+  `:smalt, :sim_srve_root` > `../srve` relative to the smalt repo root.
   """
-  @spec probe_files(keyword()) :: {:ok, parity_report()} | {:error, term()}
+  @spec srve_root() :: String.t()
+  def srve_root do
+    nonempty(System.get_env("SMALT_SIM_SRVE_ROOT")) ||
+      nonempty(Application.get_env(:smalt, :sim_srve_root)) ||
+      Path.expand("../srve", @repo_root)
+  end
+
+  @doc """
+  Reads the srve files (or custom `:vertex_client`, `:controller`, `:router`
+  paths via `opts`) and verifies 100% FE<->BE parity. A missing source file
+  returns `{:error, {:contract_source_missing, path}}`.
+  """
+  @spec probe_files(keyword()) ::
+          {:ok, parity_report()}
+          | {:error, parity_report() | {:contract_source_missing, String.t()} | {:contract_source_unreadable, String.t(), term()}}
   def probe_files(opts \\ []) do
     paths = default_paths()
     vc_path = Keyword.get(opts, :vertex_client, paths.vertex_client)
     ctrl_path = Keyword.get(opts, :controller, paths.controller)
     router_path = Keyword.get(opts, :router, paths.router)
 
-    with {:ok, vc_src} <- File.read(vc_path),
-         {:ok, ctrl_src} <- File.read(ctrl_path),
-         {:ok, router_src} <- File.read(router_path) do
+    with {:ok, vc_src} <- read_source(vc_path),
+         {:ok, ctrl_src} <- read_source(ctrl_path),
+         {:ok, router_src} <- read_source(router_path) do
       verify_parity(vc_src, ctrl_src, router_src)
     end
   end
+
+  defp read_source(path) do
+    case File.read(path) do
+      {:ok, src} -> {:ok, src}
+      {:error, :enoent} -> {:error, {:contract_source_missing, path}}
+      {:error, reason} -> {:error, {:contract_source_unreadable, path, reason}}
+    end
+  end
+
+  defp resolve_path(env_name, app_key, root, rel) do
+    nonempty(System.get_env(env_name)) ||
+      nonempty(Application.get_env(:smalt, app_key)) ||
+      Path.join(root, rel)
+  end
+
+  defp nonempty(v) when is_binary(v) and v != "", do: v
+  defp nonempty(_), do: nil
 
   @doc """
   Verifies 100% FE<->BE route, model, envelope, and payload parity from raw

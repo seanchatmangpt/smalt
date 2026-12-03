@@ -16,10 +16,19 @@ defmodule AoqLayoutDriftCourt do
 
   alias Smalt.Aoq.GeneratedAoqHeaderLayout
 
-  @ontology_path "/Users/sac/ggen-marketplace/packs/aoq-pack/ontology.ttl"
+  @smalt_root Path.expand("../..", __DIR__)
+  @marketplace_root System.get_env("GGEN_MARKETPLACE_ROOT") ||
+                      Path.expand("../ggen-marketplace", @smalt_root)
+  @ontology_path Path.join(@marketplace_root, "packs/aoq-pack/ontology.ttl")
+  # Loud typed skip (reported by ExUnit with this reason) when the sibling is absent.
+  @ontology_skip if File.regular?(@ontology_path),
+                   do: false,
+                   else:
+                     "SKIP[ONTOLOGY_ABSENT]: #{@ontology_path} missing; set GGEN_MARKETPLACE_ROOT"
 
   # ── graph-vs-twin equality ──────────────────────────────────────────
 
+  @tag skip: @ontology_skip
   test "landed ontology field table == generated twin, field by field" do
     ttl = File.read!(@ontology_path)
     graph_fields = parse_header_fields!(ttl)
@@ -40,6 +49,7 @@ defmodule AoqLayoutDriftCourt do
 
   # ── intent (16 B) / page (28 B) headers (FNOX-SJ-AOQF-4) ────────────
 
+  @tag skip: @ontology_skip
   test "ontology intent/page chains == Frame layout tables" do
     ttl = File.read!(@ontology_path)
     assert parse_sub_header!(ttl, "hfi") == Smalt.Aoq.Frame.intent_layout()
@@ -48,6 +58,7 @@ defmodule AoqLayoutDriftCourt do
     assert Enum.sum(Enum.map(Smalt.Aoq.Frame.page_layout(), &elem(&1, 2))) == 28
   end
 
+  @tag skip: @ontology_skip
   test "anti-vacuity: perturbed intent offset in graph differs from Frame table" do
     ttl =
       mutate_ttl(
@@ -75,6 +86,7 @@ defmodule AoqLayoutDriftCourt do
 
   # ── anti-vacuity: mutated TTL copies must RED ───────────────────────
 
+  @tag skip: @ontology_skip
   test "anti-vacuity: offset mutation in the graph flips the court" do
     ttl = mutate_ttl("aoq:offset 60 ; aoq:sizeBytes 4 ; aoq:wireKind \"fnv1a32\"", "aoq:offset 59 ; aoq:sizeBytes 4 ; aoq:wireKind \"fnv1a32\"")
 
@@ -82,6 +94,7 @@ defmodule AoqLayoutDriftCourt do
     assert graph != twin, "mutated digest offset (60→59) MUST flip the court, never silent-pass"
   end
 
+  @tag skip: @ontology_skip
   test "anti-vacuity: wireKind mutation in the graph flips the court" do
     ttl = mutate_ttl("aoq:wireKind \"reserved-zero\"", "aoq:wireKind \"u32\"")
 
@@ -89,6 +102,7 @@ defmodule AoqLayoutDriftCourt do
     assert graph != twin, "mutated wireKind (reserved-zero→u32) MUST flip the court"
   end
 
+  @tag skip: @ontology_skip
   test "anti-vacuity: sizeBytes mutation in the graph flips the court" do
     ttl = mutate_ttl("aoq:offset 8 ; aoq:sizeBytes 8", "aoq:offset 8 ; aoq:sizeBytes 16")
 
@@ -96,6 +110,7 @@ defmodule AoqLayoutDriftCourt do
     assert graph != twin, "mutated key_id sizeBytes (8→16) MUST flip the court"
   end
 
+  @tag skip: @ontology_skip
   test "anti-vacuity: version value mutation in the graph flips the court" do
     ttl = mutate_ttl(~S{aoq:value 1 ;
     aoq:nextOffset aoq:hf-epoch}, ~S{aoq:value 2 ;

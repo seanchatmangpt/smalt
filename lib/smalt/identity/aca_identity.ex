@@ -198,7 +198,7 @@ defmodule Smalt.Identity.AcaIdentity do
     case Application.get_env(:smalt, :aca_identity, [])[:mi_resource_id] do
       rid when is_binary(rid) and rid != "" -> rid
       _ ->
-        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/courtroom-rg/" <>
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example-rg/" <>
           "providers/Microsoft.ManagedIdentity/userAssignedIdentities/smalt-mi"
     end
   end
