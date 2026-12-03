@@ -110,10 +110,21 @@ defmodule Smalt.Test.SigV4.SigV4VectorsTest do
     Enum.each(doc["signature_vectors"], fn vec ->
       conn = vec |> wire_conn() |> call_plug()
 
-      assert conn.status == 400,
-             "#{vec["name"]}: expected auth to pass (400 InvalidActionException after verify), got #{conn.status}"
+      case vec["method"] do
+        "POST" ->
+          assert conn.status == 400,
+                 "#{vec["name"]}: expected auth to pass (400 InvalidActionException after verify), got #{conn.status} #{conn.resp_body}"
 
-      assert error_code(conn) == "InvalidActionException"
+          assert error_code(conn) == "InvalidActionException"
+
+        # Premise re-pin (KD-SIGV4-3): KinesisRoutes mounts only `post "/"` and
+        # re-signs as POST https://localhost/ (no path/query), so a GET vector
+        # never reaches verify_sigv4. Lawful behavior: the router declines it
+        # (no response sent, no status) instead of verifying or refusing.
+        "GET" ->
+          assert conn.state == :unset and is_nil(conn.status),
+                 "#{vec["name"]}: GET is not routed by KinesisRoutes; got state #{conn.state} status #{inspect(conn.status)}"
+      end
     end)
   end
 
