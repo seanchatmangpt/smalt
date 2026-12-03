@@ -7,6 +7,22 @@
 
 defmodule SmaltTest.KafkaWireTest do
   use ExUnit.Case, async: false
+
+  # SASL is fail-closed by default; these wire courts exercise the
+  # unauthenticated face, so they opt out explicitly (documented dev mode).
+  setup do
+    orig = Application.fetch_env(:smalt, :kafka)
+    Application.put_env(:smalt, :kafka, sasl_required: false)
+
+    on_exit(fn ->
+      case orig do
+        {:ok, v} -> Application.put_env(:smalt, :kafka, v)
+        :error -> Application.delete_env(:smalt, :kafka)
+      end
+    end)
+
+    :ok
+  end
   import SmaltTest.AssertEventually, only: [assert_eventually: 2]
 
   @probe "scripts/az1/kafka_probe.py"

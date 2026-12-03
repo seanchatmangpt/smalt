@@ -21,21 +21,41 @@ defmodule Smalt.Test.Integration.TenantRegistryTest do
 
   setup_all do
     {:ok, _} = Application.ensure_all_started(:smalt)
-    arm_port = Application.fetch_env!(:smalt, :arm_port)
+    # Ephemeral port chosen by config/test.exs (SMALT_TEST_ARM_PORT overrides).
+    arm_port = Smalt.Config.arm_port()
 
-    assert_eventually(
-      fn ->
-        case :gen_tcp.connect(~c"127.0.0.1", arm_port, [:binary, active: false], 500) do
-          {:ok, s} ->
-            :gen_tcp.close(s)
-            true
+    up? =
+      try do
+        assert_eventually(
+          fn ->
+            case :gen_tcp.connect(~c"127.0.0.1", arm_port, [:binary, active: false], 500) do
+              {:ok, s} ->
+                :gen_tcp.close(s)
+                true
 
-          _ ->
-            false
-        end
-      end,
-      timeout: 10_000
-    )
+              _ ->
+                false
+            end
+          end,
+          timeout: 10_000
+        )
+
+        true
+      rescue
+        _ -> false
+      end
+
+    {:ok, arm_up: up?, arm_port: arm_port}
+  end
+
+  setup %{arm_up: up?, arm_port: port} do
+    # Loud, typed refusal instead of a setup_all timeout; never a fake pass.
+    unless up? do
+      flunk(
+        "ARM listener on 127.0.0.1:#{port} never accepted within 10s " <>
+          "(self-booted ephemeral port); tenant registry court cannot witness /tenants"
+      )
+    end
 
     :ok
   end

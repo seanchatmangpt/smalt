@@ -1,6 +1,6 @@
 defmodule Smalt.Test.Integration.CosmosAadAuthHeaderTest do
   @moduledoc """
-  V21 registry-namespacing regression court (athena customer1-simulation HOP 1
+  V21 registry-namespacing regression court (tenant-a customer1-simulation HOP 1
   falsifier).
 
   The @azure/cosmos SDK does NOT send `Authorization: Bearer <jwt>` — it sends
@@ -8,7 +8,7 @@ defmodule Smalt.Test.Integration.CosmosAadAuthHeaderTest do
   tenant-resolution seam that pattern-matches only the `Bearer ` prefix
   (`TenantLaw.extract_tenant/1`, `tenant_from_headers/1`) silently resolves the
   SDK-path caller to the HOME tenant, while the same caller's raw-fetch calls
-  (Authorization: Bearer, athena's authedFetch in ensureCaseSpace) resolve to
+  (Authorization: Bearer, the client's authedFetch in ensureCaseSpace) resolve to
   its real `tid`. After the D3 registry-namespacing wave the registry keys are
   tenant-dependent, so:
 
@@ -33,7 +33,7 @@ defmodule Smalt.Test.Integration.CosmosAadAuthHeaderTest do
     db = "v21-db-#{ts}"
     coll = "cases"
 
-    # Create db + container as tid "common" via raw Bearer (the athena
+    # Create db + container as tid "common" via raw Bearer (the client
     # ensureCaseSpace transport).
     assert {201, _} =
              authed(:post, :aad, base, cert, "/dbs", Jason.encode!(%{"id" => db}), [

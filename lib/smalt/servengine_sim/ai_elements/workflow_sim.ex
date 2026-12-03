@@ -4,7 +4,7 @@ defmodule Smalt.ServengineSim.AiElements.WorkflowSim do
   (`Intake -> Triage -> Dispatch -> Proposal -> QA`) with sequential Vertex AI
   step chaining.
 
-  Aligned with `/Users/sac/srve` AI Elements (`WorkflowWorkspace.tsx` and
+  Aligned with the reference AI Elements (`WorkflowWorkspace.tsx` and
   `vertexClient.ts`) and Vertex AI (`location: "global"`,
   `gemini-4-neon`).
 

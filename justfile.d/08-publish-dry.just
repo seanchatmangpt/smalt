@@ -10,6 +10,8 @@ publish-dry:
 # WO-10 promotion rider (lane 9, v26.11.6): ash_graphlaw is an unconditional
 # path dep — the publish-dry gate must never regress it to dev/test-only
 # (a `only:` on ash_graphlaw would silently drop the SHACL admission path
-# from the packaged product surface).
+# from the packaged product surface). mix.exs now resolves it via the
+# ash_graphlaw_dep/0 helper (ASH_GRAPHLAW_PATH, ../ash_graphlaw, vendor/);
+# the shape check itself lives in scripts/publish_dry_rider.sh.
 publish-dry-rider:
     @bash scripts/publish_dry_rider.sh

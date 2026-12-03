@@ -7,7 +7,7 @@
 #
 # Closure: the 201 body is exactly the four documented members; the chain
 # members stay OFF the append wire face but remain on the GET list/get faces
-# (the audit path the athena s17 append-only court reads) and in the sealed
+# (the audit path the client s17 append-only court reads) and in the sealed
 # receipt.
 #
 # Chicago discipline: real ConfidentialLedger ETS store, real EgressRouter
@@ -25,7 +25,7 @@ defmodule Smalt.Test.Integration.LedgerAppendEnvelopeTest do
   @run "w2-envelope-" <> Integer.to_string(System.unique_integer([:positive]))
 
   # The egress ledger face admits the body object itself as the ledger
-  # contents (the athena clients POST the raw object, not a {"contents": ...}
+  # contents (the tenant-a clients POST the raw object, not a {"contents": ...}
   # wrapper).
   defp post_append(contents) do
     conn =
@@ -86,7 +86,7 @@ defmodule Smalt.Test.Integration.LedgerAppendEnvelopeTest do
     assert receipt["contents"] == contents
 
     # Chain math over the list face (s17 reads the list), pairwise exactly like
-    # the athena auditReceipt: data_hash is the sha256 of the canonical
+    # the client auditReceipt: data_hash is the sha256 of the canonical
     # (key-sorted) JSON encoding of contents; merkle_root = sha256(prev_hash <>
     # data_hash); the second append's prev_hash equals the first's merkle_root.
     receipts = list_receipts()

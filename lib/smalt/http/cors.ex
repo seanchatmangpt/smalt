@@ -26,6 +26,55 @@ defmodule Smalt.HTTP.CORS do
   #   * headers allowlist -> access-control-allow-headers is the CONFIGURED
   #     list joined with "," (pinned: "authorization,x-ms-version")
   #   * preflight (OPTIONS + allowed Origin) -> 204, halted
+  @loopback_hosts ["localhost", "127.0.0.1", "[::1]", "::1"]
+
+  @doc """
+  Default CORS allowlist marker: loopback origins (any port, http or https).
+  Pass `origin: :loopback` to `init/1`, or use `resolve_origins/1`.
+  """
+  def loopback_origin?(origin) when is_binary(origin) do
+    case URI.parse(origin) do
+      %URI{scheme: s, host: h, path: p}
+      when s in ["http", "https"] and h != nil and p in [nil, ""] ->
+        h in @loopback_hosts
+
+      _ ->
+        false
+    end
+  end
+
+  def loopback_origin?(_), do: false
+
+  @doc """
+  Resolves a configured origin list. `nil` or `:loopback` yields `:loopback`
+  (loopback-only default); a list passes through, including an explicit `["*"]`.
+
+      iex> Smalt.HTTP.CORS.resolve_origins(nil)
+      :loopback
+      iex> Smalt.HTTP.CORS.resolve_origins(["https://a.example"])
+      ["https://a.example"]
+  """
+  def resolve_origins(nil), do: :loopback
+  def resolve_origins(:loopback), do: :loopback
+  def resolve_origins(list) when is_list(list), do: list
+
+  @doc """
+  Host allowlist check. `hosts` defaults to `:smalt, :allowed_hosts`, falling
+  back to loopback hosts. An entry `"*"` admits any host (explicit opt-in).
+
+      iex> Smalt.HTTP.CORS.host_allowed?("localhost", nil)
+      true
+      iex> Smalt.HTTP.CORS.host_allowed?("evil.example", nil)
+      false
+      iex> Smalt.HTTP.CORS.host_allowed?("a.example", ["a.example"])
+      true
+  """
+  def host_allowed?(host, hosts \\ nil) when is_binary(host) do
+    hosts = hosts || Application.get_env(:smalt, :allowed_hosts) || @loopback_hosts
+    h = String.downcase(host)
+    Enum.any?(hosts, fn a -> a == "*" or String.downcase(a) == h end)
+  end
+
   def call(conn, opts) do
     origins = Keyword.get(opts, :origin, [])
     headers = Keyword.get(opts, :headers, [])
@@ -79,6 +128,9 @@ defmodule Smalt.HTTP.CORS do
 
   # Returns the access-control-allow-origin value, or nil when the origin is
   # not admitted.
+  defp origin_allowed(:loopback, origin),
+    do: if(loopback_origin?(origin), do: origin, else: nil)
+
   defp origin_allowed(["*" | _], _origin), do: "*"
 
   defp origin_allowed([allowed | rest], origin) do

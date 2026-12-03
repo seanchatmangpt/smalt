@@ -13,6 +13,22 @@
 defmodule SmaltTest.KafkaExp4CourtTest do
   use ExUnit.Case, async: false
 
+  # SASL is fail-closed by default; this court exercises the
+  # unauthenticated face, so it opts out explicitly (documented dev mode).
+  setup do
+    orig = Application.fetch_env(:smalt, :kafka)
+    Application.put_env(:smalt, :kafka, sasl_required: false)
+
+    on_exit(fn ->
+      case orig do
+        {:ok, v} -> Application.put_env(:smalt, :kafka, v)
+        :error -> Application.delete_env(:smalt, :kafka)
+      end
+    end)
+
+    :ok
+  end
+
   import Bitwise
   alias Smalt.Messaging.Kafka.{Log, Records, Wire}
   @topic "kafka"

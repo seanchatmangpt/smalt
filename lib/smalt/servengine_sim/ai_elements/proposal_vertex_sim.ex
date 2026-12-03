@@ -8,7 +8,7 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
   Enforces:
     * Zero `StubAdapter` usage in runtime configuration, adapter bindings, or
       generated proposal outputs.
-    * Strict Vertex AI configuration aligned with `/Users/sac/srve`:
+    * Strict Vertex AI configuration aligned with the reference frontend/backend:
         * `location`: `"global"`
         * `model`: `"gemini-4-neon"`
         * non-empty `project`

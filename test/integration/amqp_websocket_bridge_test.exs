@@ -6,7 +6,7 @@
 # AMQP header->open exchange on the Azure-SDK path alias. No mocks.
 #
 # Falsifier carried forward for the coordinator (SDK-level court, outside
-# this lane's in-process reach): post-restart, an athena-side
+# this lane's in-process reach): post-restart, a tenant-a-side
 # @azure/service-bus client with
 # `webSocketOptions: { customEndpointAddress: "ws://127.0.0.1:<port>" }`
 # and connection string

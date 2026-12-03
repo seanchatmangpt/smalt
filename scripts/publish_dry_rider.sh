@@ -8,7 +8,7 @@ command -v rg >/dev/null 2>&1 || { echo "refusing to fake-pass (no rg)"; exit 2;
 set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-LINE="$(rg -n 'ash_graphlaw' "$REPO/mix.exs" | rg -v '^\s*[0-9]+:\s*#' | head -1)"
+LINE="$(rg -n 'ash_graphlaw_dep\(\),' "$REPO/mix.exs" | rg -v '^\s*[0-9]+:\s*#' | head -1)"
 
 if [ -z "$LINE" ]; then
   echo "FAIL: no ash_graphlaw dep line found in mix.exs"

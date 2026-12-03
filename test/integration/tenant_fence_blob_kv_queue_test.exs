@@ -135,7 +135,7 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
 
     # Owner list: 3 bundles, newest-first, byte-exact values, documented
     # SecretBundle members on every entry (incl. the "version" member the
-    # athena s19/s10 courts read — the V20a fix; never the internal
+    # client s19/s10 courts read — the V20a fix; never the internal
     # versions/created_seq/is_version_row bookkeeping).
     {st, body} = authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "", bearer: t1)
     assert st == 200, "t1 versions list: #{st} #{inspect(body)}"

@@ -6,6 +6,33 @@ Audit of the split between smalt (public) and the downstream consumer. Materiali
 session audit; no item below has a closing receipt. Each closes only with a receipt carrying
 sha == HEAD, the gate command, and its un-piped exit code. No new GAP tokens are minted here.
 
+## Status (as of 2026-12-02)
+
+Standing for every row stays UNVERIFIED until a closing receipt lands; the lines below record
+landed commits and in-flight work only, not closure.
+
+- Wave 1 landed in smalt as commit `8e9ff16a` ("client-split gap closure wave 1: fail-closed
+  defaults, portable paths, neutralization"). Per-item closure still needs a receipt each
+  (sha == HEAD, gate command, un-piped exit code); none is claimed here.
+- Athena (consumer repo) landed commit `2450c55`. P0-5 and P0-6 stay open until the pin,
+  latency gate and courts are re-read from the consumer repo and receipted.
+- Wave 2 lanes, inferred from uncommitted working-tree edits at this date (lane names are not
+  recorded on disk; the coordinator's dispatch list is authoritative):
+  - secrets durability and refusal (`lib/smalt/secrets.ex`, `test/smalt/secrets_refusal_test.exs`,
+    `k8s/README-secrets.md`)
+  - k8s TLS front (`k8s/r30-tls-front.yaml`)
+  - publish-dry module (`justfile.d/08-publish-dry.just`)
+  - servengine_sim neutralization (`lib/smalt/servengine_sim/ai_elements/*`)
+  - integration and Kafka test hardening (`test/integration/*`, `test/internal/kafka_*`,
+    `test/smalt/data_plane/body_limit_test.exs`)
+  - wrapper scaffold (`wrapper-scaffold/`)
+  - plan-status (this file and `MOVE_MANIFEST.md`)
+- Remaining backlog: every P1 and P2 item below, plus any P0 item lacking a closing receipt.
+  The P1 move has not started.
+- Pending decision: whether the consumer-owned wrapper repo is created and where it lives.
+  `wrapper-scaffold/` is a draft only. The MOVE class in `MOVE_MANIFEST.md` does not execute
+  until that decision is made and the listed blockers clear.
+
 ## P0 (blocks the split)
 
 | # | Item | Locus | Close condition |

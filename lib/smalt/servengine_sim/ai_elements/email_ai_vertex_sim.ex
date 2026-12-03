@@ -4,7 +4,7 @@ defmodule Smalt.ServengineSim.AiElements.EmailAiVertexSim do
   `gemini-4-neon`) + `EmailAiThread`
   AshPostgres (`crud_email_ai_threads`) contract simulator and validator.
 
-  Mirrors the production `/Users/sac/srve` contracts:
+  Mirrors the reference production contracts:
     * `Xaas.AI.VertexAI` — global & regional endpoint URL construction,
       `systemInstruction` payload, thought-part filtering, and `finishReason`
       rejection (`MAX_TOKENS`, `SAFETY`, `RECITATION`, `BLOCKLIST`).

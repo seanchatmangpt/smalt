@@ -19,14 +19,58 @@ defmodule Smalt.DataPlane.BodyLimitTest do
     assert %{"error" => %{"code" => "RequestBodyTooLarge"}} = Jason.decode!(conn.resp_body)
   end
 
-  test "pubsub grpc oversize body answers RESOURCE_EXHAUSTED trailers-only" do
-    body = <<0::8, 0::32>> <> String.duplicate("a", 4 * 1024 * 1024 + 10)
+end
+
+defmodule Smalt.DataPlane.BodyLimitPubsubTest do
+  # async: false — mutates global :smalt app env (auth_mode, pubsub_api_key).
+  use ExUnit.Case, async: false
+
+  import Plug.Test
+
+  defp put_env_restoring(key, value) do
+    case Application.fetch_env(:smalt, key) do
+      {:ok, old} -> on_exit(fn -> Application.put_env(:smalt, key, old) end)
+      :error -> on_exit(fn -> Application.delete_env(:smalt, key) end)
+    end
+
+    Application.put_env(:smalt, key, value)
+  end
+
+  defp oversize_body, do: <<0::8, 0::32>> <> String.duplicate("a", 4 * 1024 * 1024 + 10)
+
+  test "pubsub grpc oversize body answers RESOURCE_EXHAUSTED trailers-only (explicit anonymous)" do
+    put_env_restoring(:auth_mode, :anonymous)
+    put_env_restoring(:pubsub_api_key, nil)
 
     conn =
-      conn(:post, "/google.pubsub.v1.Publisher/Publish", body)
+      conn(:post, "/google.pubsub.v1.Publisher/Publish", oversize_body())
       |> Smalt.PubSubGrpc.Plug.call(Smalt.PubSubGrpc.Plug.init([]))
 
     assert conn.status == 200
     assert Plug.Conn.get_resp_header(conn, "grpc-status") == ["8"]
+  end
+
+  test "pubsub grpc oversize body with valid bearer answers RESOURCE_EXHAUSTED" do
+    put_env_restoring(:auth_mode, :enforce)
+    put_env_restoring(:pubsub_api_key, "body-limit-key")
+
+    conn =
+      conn(:post, "/google.pubsub.v1.Publisher/Publish", oversize_body())
+      |> Plug.Conn.put_req_header("x-api-key", "body-limit-key")
+      |> Smalt.PubSubGrpc.Plug.call(Smalt.PubSubGrpc.Plug.init([]))
+
+    assert conn.status == 200
+    assert Plug.Conn.get_resp_header(conn, "grpc-status") == ["8"]
+  end
+
+  test "pubsub grpc with enforce and no key configured fails closed UNAUTHENTICATED" do
+    put_env_restoring(:auth_mode, :enforce)
+    put_env_restoring(:pubsub_api_key, nil)
+
+    conn =
+      conn(:post, "/google.pubsub.v1.Publisher/Publish", oversize_body())
+      |> Smalt.PubSubGrpc.Plug.call(Smalt.PubSubGrpc.Plug.init([]))
+
+    assert Plug.Conn.get_resp_header(conn, "grpc-status") == ["16"]
   end
 end

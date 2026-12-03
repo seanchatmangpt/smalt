@@ -6,6 +6,14 @@ Inventory of what moves from smalt to a consumer-owned repo, what stays, and wha
 move. Nothing has been moved; paths below are from the audit and need a re-read from disk
 before execution.
 
+## Status (as of 2026-12-02)
+
+Still nothing moved. Wave 1 landed as `8e9ff16a` and Athena as `2450c55`; neither executed
+this manifest. A draft wrapper scaffold exists in `wrapper-scaffold/` (with `MOVE_LIST.txt`).
+Execution is gated on the pending wrapper-repo decision (existence and location) and the
+blockers below. `k8s/r30-tls-front.yaml` has uncommitted edits from a wave 2 lane, so re-read
+the MOVE paths from disk before executing.
+
 ## MOVE class (consumer-specific)
 
 - `k8s/courtroom-api.yaml`

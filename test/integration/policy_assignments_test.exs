@@ -3,7 +3,7 @@
 # Chicago discipline: real in-process dispatch through
 # Smalt.ArmGateway.Router, real :smalt_policy rows (seeded through
 # Smalt.ArmGateway.PolicyAssignments.seed/1). No mocks. The documented
-# envelope and the seeded athena-encoded classes (required-tags audit-deny,
+# envelope and the seeded tenant-a-encoded classes (required-tags audit-deny,
 # location-allowlist) are asserted on the REAL list routes at BOTH scopes,
 # plus the documented empty envelope for an unknown scope.
 

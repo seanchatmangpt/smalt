@@ -43,12 +43,6 @@ PATTERN="athena|$HOME|courtroom|\bcai\b|morluto"
 # SMALT_SDK_ROOT fallbacks; machine lockfiles/manifests; docs quoting the
 # scan terms; redteam/e2e captured receipts; jira work orders quoting terms.
 ALLOWLIST=(
-  # .env.example legacy personal defaults (REPORTED, lane 14 owns cleanup)
-  ".env.example:12"
-  ".env.example:15"
-  ".env.example:19"
-  ".env.example:20"
-  ".env.example:24"
   # SMALT_SDK_ROOT fallback paths (REPORTED-TO-LANE, scripts/sdk-smoke owners)
   # Machine-generated lock/config (ggen lane; regenerated, not hand-edited)
   "cli/ggen.lock:4"
@@ -57,17 +51,6 @@ ALLOWLIST=(
   "cli/ggen.lock:16"
   "cli/ggen.lock:20"
   "cli/ggen.lock:24"
-  "cli/ggen.toml:14"
-  "cli/ggen.toml:15"
-  "cli/ggen.toml:16"
-  "cli/ggen.toml:17"
-  "cli/ggen.toml:18"
-  "cli/ggen.toml:19"
-  # docker docs + build receipt (docker docs owner, v2/v3 open item)
-  "docker/BUILD_RECEIPT.md:5"
-  "docker/BUILD_RECEIPT.md:16"
-  "docker/BUILD_RECEIPT.md:17"
-  "docker/BUILD_RECEIPT.md:28"
   # examples/ wave receipts (foreign examples workstream; evidence receipts
   # quoting their own environment — same tolerated class as docs/jira/*/
   # receipts; tree scheduled for removal at integration)
@@ -85,7 +68,6 @@ ALLOWLIST=(
   "examples/media-drm-custody/receipt.md:5"
   "examples/retail-order-pipeline/receipt.md:4"
   "examples/saas-provisioning/receipt.md:4"
-  "docker/BUILD_RECEIPT.md:55"
   # docs quoting the scan terms themselves (meta self-reference).
   # The docs/PUBLISH_CHECK.md:* entries were retired 2026-10-16 when the file
   # moved to docs/archive/ (excluded above as an evidence-record surface);
@@ -103,10 +85,11 @@ ALLOWLIST=(
   "docs/jira/v26.10.14/14-docs-drift.md:53"
   "docs/jira/v26.10.14/14-docs-drift.md:81"
   "docs/jira/v26.10.14/_LANES.md:25"
+  # KD-94 row re-pinned 269 -> 279 (same KD-register-quotes-own-evidence class).
+  "docs/jira/v26.10.14/KNOWN_DIVERGENCES.md:279"
   # KD register rows quoting their own evidence environment (lane 11
   # docs-dod, 2026-10-16): KD-90-era B-leg note + KD-94 row (athena B-leg
   # receipt text). Same evidence-record class as the 12-gate-closure pins.
-  "docs/jira/v26.10.14/KNOWN_DIVERGENCES.md:157"
     # AZB23-PREFLIGHT subject line quotes the ring/verify SHAs (evidence-record
   # class, same as KD-register pins).
   "docs/jira/v26.10.18/azsim-burn/AZB23-PREFLIGHT.md:4"
@@ -119,15 +102,12 @@ ALLOWLIST=(
   "docs/jira/v26.10.18/burn/cgroup-20261019T061643Z.jsonl:6"
 # KD-94 row moved 252 -> 262 -> 269 (i29 window edits + KD-98 registration
   # 2026-10-18); same KD-register-quotes-own-evidence class as the 157 pin.
-  "docs/jira/v26.10.14/KNOWN_DIVERGENCES.md:269"
     # v26.10.17 window affidavit quotes its run environment (absolute paths)
   # in its evidence-record tables (2026-10-17 relocation into docs/jira/).
   "docs/jira/v26.10.17/AFFIDAVIT-CHANGES-UPGRADES.md:3"
   "docs/jira/v26.10.17/AFFIDAVIT-CHANGES-UPGRADES.md:24"
   "docs/jira/v26.10.17/AFFIDAVIT-CHANGES-UPGRADES.md:25"
   "docs/jira/v26.10.17/AFFIDAVIT-CHANGES-UPGRADES.md:26"
-  # stress-script legacy paths (stress-scripts owner)
-  "scripts/stress/telemetry_overhead.py:28"
   # k8s/kind hostPath mounts (kind CRD requires literal absolute host paths;
   # k8s does not expand $HOME/env in hostPath. Scoped exemption, i29 naming
   # fix 2026-10-18: the 6 hostPath literals are the only k8s hits.

@@ -15,10 +15,26 @@ defmodule Smalt.Secrets do
   """
   @spec fetch!(String.t(), atom()) :: String.t()
   def fetch!(env_var, config_key) when is_binary(env_var) and is_atom(config_key) do
+    case fetch(env_var, config_key) do
+      {:ok, v} ->
+        v
+
+      {:error, {:secret_unset, _, _}} ->
+        raise ArgumentError, "credential unset: set #{env_var} or config :smalt, #{inspect(config_key)}"
+    end
+  end
+
+  @doc """
+  Typed variant of `fetch!/2`: `{:ok, value}` or
+  `{:error, {:secret_unset, env_var, config_key}}`. The refusal names the
+  sources only; no value is ever included or logged.
+  """
+  @spec fetch(String.t(), atom()) :: {:ok, String.t()} | {:error, {:secret_unset, String.t(), atom()}}
+  def fetch(env_var, config_key) when is_binary(env_var) and is_atom(config_key) do
     case {System.get_env(env_var), Application.get_env(:smalt, config_key)} do
-      {v, _} when is_binary(v) and v != "" -> v
-      {_, v} when is_binary(v) and v != "" -> v
-      _ -> raise ArgumentError, "credential unset: set #{env_var} or config :smalt, #{inspect(config_key)}"
+      {v, _} when is_binary(v) and v != "" -> {:ok, v}
+      {_, v} when is_binary(v) and v != "" -> {:ok, v}
+      _ -> {:error, {:secret_unset, env_var, config_key}}
     end
   end
 end

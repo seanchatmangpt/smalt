@@ -1,0 +1,11 @@
+# Derived from MOVE_MANIFEST.md MOVE class (re-read from disk before executing)
+k8s/courtroom-api.yaml
+k8s/courtroom-smalt.yaml
+k8s/courtroom-web.yaml
+k8s/r30-*.yaml
+k8s/r30-driver-image/
+scripts/courtroom_*_court.sh
+scripts/r30-court.sh
+scripts/r30-mint_leaf.sh
+justfile.d/56-courtroom.just
+scripts/r18-deploy/*

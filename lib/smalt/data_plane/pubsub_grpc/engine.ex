@@ -247,7 +247,8 @@ defmodule Smalt.PubSubGrpc.Engine do
           end)
 
         # head claims = deliveries (lease bookkeeping)
-        Enum.each(1..length(received), fn _ -> Cursor.claim_head(sub.cursor) end)
+        # (an empty pull claims nothing; `1..0` would wrongly iterate twice)
+        if received != [], do: Cursor.claim_head(sub.cursor, length(received))
 
         {:reply, {:ok, received}, st}
 
@@ -295,7 +296,7 @@ defmodule Smalt.PubSubGrpc.Engine do
     actual = count_contiguous_prefix(sorted_offsets, Cursor.tail(sub.cursor))
 
     if actual > 0 do
-      Enum.each(1..actual, fn _ -> Cursor.release_tail(sub.cursor) end)
+      Cursor.release_tail(sub.cursor, actual)
       CursorPersist.note_release(sub.persist, actual)
       # sync flush: ack is the durability point for this face
       _ = CursorPersist.flush(sub.persist)

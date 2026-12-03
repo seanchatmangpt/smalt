@@ -3,7 +3,7 @@ defmodule Smalt.ServengineSim.AiElements.ErrorSanitizationSim do
   ServEngine AI Elements (Chatbot, Workflow, IDE) + Vertex AI error sanitization
   and safe non-string parameter handling simulator.
 
-  Mirrors the contract of `XaasWeb.AiElementsController` in `/Users/sac/srve`:
+  Mirrors the contract of `XaasWeb.AiElementsController` in the reference backend:
 
     * **Clean JSON error responses**: Every Vertex AI or request validation
       failure is mapped to a stable HTTP status and JSON object (`error`, `code`,

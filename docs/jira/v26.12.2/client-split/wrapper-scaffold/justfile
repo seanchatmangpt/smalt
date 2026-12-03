@@ -1,0 +1,2 @@
+# Wrapper repo root justfile. Modules moved from smalt live in justfile.d/.
+import 'justfile.d/56-courtroom.just'
