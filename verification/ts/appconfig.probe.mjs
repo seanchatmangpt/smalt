@@ -126,7 +126,8 @@ const row = {
   cells,
   ts: new Date().toISOString(),
 };
-const out = process.env.WIRE_PARITY_JSONL ?? "/Users/sac/smalt/tmp/bench/wire-parity.jsonl";
+const out = process.env.WIRE_PARITY_JSONL ??
+  path.join(process.env.SMALT_ROOT ?? path.resolve(import.meta.dirname, "..", ".."), "tmp", "bench", "wire-parity.jsonl");
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.appendFileSync(out, JSON.stringify(row) + "\n");
 process.exit(fail === 0 ? 0 : 1);

@@ -3,6 +3,18 @@ defmodule Smalt.Integration.HealthzCorsTest do
 
   @origin "https://popcorn.local"
 
+  setup do
+    prev = Application.fetch_env(:smalt, :egress_cors_origins)
+    Application.put_env(:smalt, :egress_cors_origins, [@origin])
+
+    on_exit(fn ->
+      case prev do
+        {:ok, v} -> Application.put_env(:smalt, :egress_cors_origins, v)
+        :error -> Application.delete_env(:smalt, :egress_cors_origins)
+      end
+    end)
+  end
+
   defp call(method, path, headers) do
     method
     |> Plug.Test.conn(path)

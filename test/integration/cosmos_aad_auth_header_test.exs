@@ -27,6 +27,24 @@ defmodule Smalt.Test.Integration.CosmosAadAuthHeaderTest do
   @token_key_aad :v21_tok_aad
   @token_key_home :v21_tok_home
 
+  # WO-32 cordon removed the BEAM-bound twin listener (posh owns the wire), so
+  # nothing listens on :arm_tls_port under test (curl exit 7). Mount the real
+  # TlsTwinDispatch plug on a real Bandit https listener at the test boot's
+  # ephemeral :arm_tls_port (same pattern as tls_blob_dispatch_test).
+  setup_all do
+    port = Application.fetch_env!(:smalt, :arm_tls_port)
+
+    start_supervised!(
+      {Bandit,
+       Smalt.TLS.bandit_opts(Smalt.Application.TlsTwinDispatch, port) ++ [ip: {127, 0, 0, 1}]}
+    )
+
+    # Drop tokens cached by earlier runs/listeners.
+    :persistent_term.erase(@token_key_aad)
+    :persistent_term.erase(@token_key_home)
+    :ok
+  end
+
   test "foreign-tenant caller: one namespace across Bearer and aad-form auth" do
     {base, cert} = twin()
     ts = System.system_time(:millisecond)

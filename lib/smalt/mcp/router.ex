@@ -149,12 +149,12 @@ defmodule Smalt.Mcp.Router do
       [] ->
         # No Origin → no CORS headers, but under an allowlist the response is
         # still origin-keyed (Vary: Origin) so caches cannot cross-serve.
-        origins = Application.get_env(:smalt, :egress_cors_origins, ["*"])
+        origins = Smalt.HTTP.CORS.configured_origins(:egress_cors_origins)
         if match?(["*" | _], origins), do: conn, else: Smalt.HTTP.CORS.add_vary(conn, "origin")
 
       [origin | _] ->
         if Smalt.EgressRouter.loopback_origin?(origin) do
-          origins = Application.get_env(:smalt, :egress_cors_origins, ["*"])
+          origins = Smalt.HTTP.CORS.configured_origins(:egress_cors_origins)
           headers = Application.get_env(:smalt, :egress_cors_headers, ["*"])
           # Vendor-inline CORS face (cors_plug dep removed at 9a3d0a79).
           Smalt.HTTP.CORS.call(conn, Smalt.HTTP.CORS.init(origin: origins, headers: headers))

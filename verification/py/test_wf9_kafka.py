@@ -14,7 +14,7 @@ Fail-closed rc contract:
 
 Every wait is a deadline-bounded poll on a real observable (no-sleep law).
 Run with the scratch venv python (confluent-kafka resident there):
-  /Users/sac/.claude/jobs/462babfd/tmp/hc-venv/venv/bin/python \\
+  $WF9_VENV_PY \\
     verification/py/test_wf9_kafka.py
 """
 import os
@@ -91,7 +91,7 @@ def _kill(proc):
     except ProcessLookupError:
         pass
 
-VENV_PY = "/Users/sac/.claude/jobs/462babfd/tmp/hc-venv/venv/bin/python"
+VENV_PY = os.environ.get("WF9_VENV_PY", "<WF9_VENV_PY unset: python with confluent-kafka>")
 
 # [amqp, eh, arm, egress, tls, mcp, kafka] - kafka at +6
 PORTS_PLAIN = (39790, 39791, 39792, 39793, 39794, 39795, 39796)

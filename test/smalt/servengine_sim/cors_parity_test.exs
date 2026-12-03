@@ -355,7 +355,17 @@ defmodule Smalt.ServengineSim.CorsParityTest do
       assert Plug.Conn.get_resp_header(conn, "access-control-allow-origin") == []
     end
 
-    test "Smalt.EgressRouter preflight admits all six servengine-frontend headers under default egress CORS" do
+    test "Smalt.EgressRouter preflight admits all six servengine-frontend headers for an allowlisted origin" do
+      prev = Application.fetch_env(:smalt, :egress_cors_origins)
+      Application.put_env(:smalt, :egress_cors_origins, ["https://servengine.fnox.io"])
+
+      on_exit(fn ->
+        case prev do
+          {:ok, v} -> Application.put_env(:smalt, :egress_cors_origins, v)
+          :error -> Application.delete_env(:smalt, :egress_cors_origins)
+        end
+      end)
+
       assert {:ok, report} =
                CorsParity.verify_preflight(Smalt.EgressRouter,
                  path: "/keys/test-key",

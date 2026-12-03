@@ -23,7 +23,36 @@ defmodule Smalt.Integration.CorsHeadersKnobTest do
     Smalt.ArmGateway.Router.call(conn, [])
   end
 
-  test "arm router preflight echoes requested headers (default [\"*\"]) via real CORSPlug" do
+  # "*" is explicit opt-in only; the default is the loopback allowlist.
+  defp with_wildcard_origins do
+    keys = [:cors_allowed_origins, :arm_cors_origins, :egress_cors_origins]
+    saved = for k <- keys, do: {k, Application.get_env(:smalt, k)}
+    for k <- keys, do: Application.delete_env(:smalt, k)
+    Application.put_env(:smalt, :cors_allowed_origins, ["*"])
+
+    on_exit(fn ->
+      for {k, v} <- saved do
+        if v == nil, do: Application.delete_env(:smalt, k), else: Application.put_env(:smalt, k, v)
+      end
+    end)
+  end
+
+  test "default (no config) refuses a non-loopback origin on arm and egress" do
+    keys = [:cors_allowed_origins, :arm_cors_origins, :egress_cors_origins]
+    saved = for k <- keys, do: {k, Application.get_env(:smalt, k)}
+    for k <- keys, do: Application.delete_env(:smalt, k)
+
+    on_exit(fn ->
+      for {k, v} <- saved, v != nil, do: Application.put_env(:smalt, k, v)
+    end)
+
+    for conn <- [arm_preflight(), egress_preflight("/keys/test-key")] do
+      refute Enum.any?(conn.resp_headers, fn {k, _} -> k == "access-control-allow-origin" end)
+    end
+  end
+
+  test "arm router preflight echoes requested headers (explicit [\"*\"]) via real CORSPlug" do
+    with_wildcard_origins()
     conn = arm_preflight()
 
     assert conn.status == 204
@@ -41,6 +70,7 @@ defmodule Smalt.Integration.CorsHeadersKnobTest do
   end
 
   test "arm router honors an explicit :arm_cors_headers allowlist" do
+    with_wildcard_origins()
     original = Application.get_env(:smalt, :arm_cors_headers)
     Application.put_env(:smalt, :arm_cors_headers, ["authorization", "x-ms-version"])
 
@@ -80,7 +110,8 @@ defmodule Smalt.Integration.CorsHeadersKnobTest do
     Smalt.EgressRouter.call(conn, [])
   end
 
-  test "egress router preflight echoes requested headers (default [\"*\"]) on a non-blob path" do
+  test "egress router preflight echoes requested headers (explicit [\"*\"]) on a non-blob path" do
+    with_wildcard_origins()
     conn = egress_preflight("/keys/test-key")
 
     assert conn.status == 204
@@ -97,6 +128,7 @@ defmodule Smalt.Integration.CorsHeadersKnobTest do
   end
 
   test "egress router honors an explicit :egress_cors_headers allowlist" do
+    with_wildcard_origins()
     original = Application.get_env(:smalt, :egress_cors_headers)
     Application.put_env(:smalt, :egress_cors_headers, ["authorization", "x-ms-keyvault-networkinfo"])
 

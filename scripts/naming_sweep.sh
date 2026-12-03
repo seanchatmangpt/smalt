@@ -130,10 +130,17 @@ ALLOWLIST=(
   # repo-relative via HERE, absolute literal removed.
 )
 
+# Gate-meaning edits (2026-12-02, naming-sweep lane):
+#  - grep -I: binary tracked files (workspace/public/wasm/*.wasm, images) match
+#    the pattern by byte coincidence, not by text leakage; text-only scan.
+#  - docs/jira/v26.10.*/: CLOSED milestone windows (immutable evidence/planning
+#    records quoting their run environment; same class as the v26.11.* and
+#    v26.10.15/16 exclusions above). The active window (newest docs/jira dir,
+#    v26.12.*) and all non-jira source stay swept.
 # 1. Sweep tracked files only, excluding machine/self-quote surfaces.
 hits="$(git ls-files -z \
-  | grep -zvE '^(deps/|_build/|\.git/|tmp/|\.elixir_ls/|[Jj]ustfile$|docs/archive/|docs/NAMING_SWEEP\.md$|\.ggen_igniter/|cli/\.ggen-v2/|\.ggen-v2/|docs/jira/v26\.11\.[0-9]+/|docs/jira/[^/]+/receipts/|docs/jira/[^/]+/sdk-results/|docs/jira/[^/]+/bench/|docs/jira/[^/]+/verify-ledger/|docs/jira/v26\.10\.15/|docs/jira/v26\.10\.16/|scripts/naming_sweep\.sh$|popcorn_demo/receipts/|popcorn_demo/bench/|scripts/publish_dry\.sh$)' \
-  | xargs -0 grep -niE "$PATTERN" 2>/dev/null || true)"
+  | grep -zvE '^(deps/|_build/|\.git/|tmp/|\.elixir_ls/|[Jj]ustfile$|docs/archive/|docs/NAMING_SWEEP\.md$|\.ggen_igniter/|cli/\.ggen-v2/|\.ggen-v2/|docs/jira/v26\.11\.[0-9]+/|docs/jira/v26\.10\.[0-9]+/|docs/jira/[^/]+/receipts/|docs/jira/[^/]+/sdk-results/|docs/jira/[^/]+/bench/|docs/jira/[^/]+/verify-ledger/|docs/jira/v26\.10\.15/|docs/jira/v26\.10\.16/|scripts/naming_sweep\.sh$|popcorn_demo/receipts/|popcorn_demo/bench/|scripts/publish_dry\.sh$)' \
+  | xargs -0 grep -IniE "$PATTERN" 2>/dev/null || true)"
 
 allowed=0
 violations=()

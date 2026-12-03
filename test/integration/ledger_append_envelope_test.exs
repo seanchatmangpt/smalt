@@ -106,17 +106,27 @@ defmodule Smalt.Test.Integration.LedgerAppendEnvelopeTest do
              case: :lower
            ) == r1["data_hash"]
 
-    assert Base.encode16(
-             :crypto.hash(:sha256, r1["prev_hash"] <> r1["data_hash"]),
-             case: :lower
-           ) == r1["merkle_root"]
+    # Chain generation 2 (Smalt.Security.LedgerWriter.link_digest/4): the link
+    # binds seq and sub-ledger id; the legacy sha256 hex-fold is gen-1 only.
+    for r <- [r1, r2] do
+      assert r["chain_gen"] == 2 or is_nil(r["chain_gen"])
+
+      expected =
+        if r["chain_gen"] == 2 do
+          Smalt.Security.LedgerWriter.link_digest(
+            r["prev_hash"],
+            tx_seq(r["transactionId"]),
+            r["data_hash"],
+            r["subLedgerId"]
+          )
+        else
+          Base.encode16(:crypto.hash(:sha256, r["prev_hash"] <> r["data_hash"]), case: :lower)
+        end
+
+      assert expected == r["merkle_root"]
+    end
 
     assert r2["prev_hash"] == r1["merkle_root"], "second append links to the first's merkle root"
-
-    assert Base.encode16(
-             :crypto.hash(:sha256, r2["prev_hash"] <> r2["data_hash"]),
-             case: :lower
-           ) == r2["merkle_root"]
 
     # list order is monotonic tx order (s17's own invariant) — not
     # "mine is last", which would race concurrent/shuffled tests

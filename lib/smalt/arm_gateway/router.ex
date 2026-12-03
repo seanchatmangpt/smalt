@@ -59,7 +59,7 @@ defmodule Smalt.ArmGateway.Router do
   # posture; an explicit allowlist echoes only allowed origins. Evaluated
   # per-request so a config flip does not need a recompile.
   defp arm_cors(conn, _opts) do
-    origins = Smalt.Config.arm_cors_origins()
+    origins = Smalt.HTTP.CORS.configured_origins(:arm_cors_origins)
     headers = Application.get_env(:smalt, :arm_cors_headers, ["*"])
 
     # Vendor-inline CORS face (cors_plug dep removed at 9a3d0a79).

@@ -26,5 +26,5 @@ kubectl -n default create secret generic smalt-release-cookie \
 
 `smalt-backend.yaml` carries only the placeholder `replace-me-before-apply`.
 `smalt-backend.gen.yaml` is generated (source `priv/smalt-k8s.ttl`, ggen
-smalt-k8s-pack template) and still emits a derived dev cookie; fix at the
-generator, not by hand.
+smalt-k8s-pack template) and emits no cookie Secret; the Secret is created
+host-side with the command above.

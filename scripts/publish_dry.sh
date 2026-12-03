@@ -27,6 +27,7 @@ mkdir -p "$(dirname "$OUT")"
 
 INNER_KEY_PAT='signing.key|verifying.key|\.ggen|keys/'
 LEAK_PAT="athena|$HOME"
+CLIENT_PAT='courtroom|athena|/Users/[A-Za-z0-9_.-]+/'
 
 FAIL=0
 
@@ -83,6 +84,24 @@ else
   FAIL=1
 fi
 
+# Gate 3b: client-name + absolute-home-path leak grep (typed FAIL).
+echo
+echo "-- gate 3b: client-name/home-path leak grep (pattern: $CLIENT_PAT)"
+G3B="PASS"
+if [ -d "$OUT.unpacked" ]; then
+  CLIENT_HITS="$(grep -rniE "$CLIENT_PAT" "$OUT.unpacked" 2>/dev/null)"
+  if [ -z "$CLIENT_HITS" ]; then
+    echo "   PASS (0 hits)"
+  else
+    echo "   FAIL[CLIENT_LEAK] — client names or home paths in tarball:"
+    printf '%s\n' "$CLIENT_HITS" | sed 's/^/     /'
+    FAIL=1; G3B="FAIL"
+  fi
+else
+  echo "   FAIL[CLIENT_LEAK_NO_TARBALL] — no unpacked tarball to inspect"
+  FAIL=1; G3B="FAIL"
+fi
+
 # Gate 4: ERROR_CODES.md regen identity
 echo
 echo "-- gate 4: python3 scripts/gen_error_codes.py --check"
@@ -98,7 +117,7 @@ echo
 echo "== summary =="
 G1="[gate1 hex.build]"; G2="[gate2 inner-tar keys]"; G3="[gate3 leak grep]"; G4="[gate4 error-codes]"
 if [ "$FAIL" -eq 0 ]; then
-  echo "PASS $G1  PASS $G2  PASS $G3  PASS $G4"
+  echo "PASS $G1  PASS $G2  PASS $G3  PASS [gate3b client leak]  PASS $G4"
 else
   # Re-derive per-gate status is embedded above; summary marks the run FAIL.
   echo "FAIL (see per-gate lines above)"

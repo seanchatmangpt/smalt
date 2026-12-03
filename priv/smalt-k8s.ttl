@@ -115,22 +115,13 @@ smalt:svcPortNArmTls a k8s:ServicePort ; k8s:svcPortOf smalt:svcNodePort ; k8s:s
 smalt:svcPortNData a k8s:ServicePort ; k8s:svcPortOf smalt:svcNodePort ; k8s:svcPortName "data-egress" ; k8s:svcPortNumber 8443 ; k8s:svcTargetPortName "data-egress" ; k8s:svcNodePort 30843 .
 smalt:svcPortNAmqp a k8s:ServicePort ; k8s:svcPortOf smalt:svcNodePort ; k8s:svcPortName "amqp-sb" ; k8s:svcPortNumber 5672 ; k8s:svcTargetPortName "amqp-sb" ; k8s:svcNodePort 30572 .
 
-# W2 (IA-5(1), lane BK-NISTW2): the placeholder is gone. The dev value is
-# DERIVED, not random: hex(sha256("smalt-release-cookie"))[0..32] -- same
-# shape as scripts/dev_env.sh's per-host SAS derivation
-# (base64(sha256(host + "smalt-dev-sb"))). Deterministic, reproducible,
-# dev-only (the swarm runs on loopback; production overwrites host-side:
+# W2 (IA-5(1)): no cookie literal is committed. RELEASE_COOKIE is sourced via
+# secretKeyRef (smalt:envCookie) from Secret smalt-release-cookie, which the
+# operator creates host-side (see k8s/README-secrets.md):
 #   kubectl create secret generic smalt-release-cookie \
-#     --from-literal=cookie="$(openssl rand -hex 16)" --save-config
-# ). Gate 070_cookie_secret.rq refuses any "replace-me" placeholder and any
+#     --from-literal=cookie="$(openssl rand -hex 16)"
+# Gate 070_cookie_secret.rq refuses any "replace-me" placeholder and any
 # RELEASE_COOKIE env var not sourced from a Secret.
-smalt:releaseCookie a k8s:Secret ;
-  k8s:secretName "smalt-release-cookie" ;
-  k8s:secretStringDataBlock """# Dev value derived: hex(sha256("smalt-release-cookie"))[0..32].
-# Production overwrites host-side before apply:
-#   kubectl create secret generic smalt-release-cookie \\
-#     --from-literal=cookie="$(openssl rand -hex 16)" --save-config
-cookie: 371ec51a45c65415ff0dafcd39e1d5ce""" .
 
 smalt:backendEnv a k8s:ConfigMap ;
   k8s:configMapName "smalt-backend-env" ;

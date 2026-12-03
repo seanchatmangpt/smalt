@@ -47,7 +47,7 @@ defmodule Smalt.Integration.GraphlawCanonicalShapesCourtTest do
 
   alias Smalt.GraphlawEx.ShaclAdmission
 
-  @manifest_path "/Users/sac/ash_graphlaw/priv/graphlaw/MANIFEST.json"
+  @manifest_path Path.join(System.get_env("ASH_GRAPHLAW_PATH") || Path.expand("../ash_graphlaw", File.cwd!()), "priv/graphlaw/MANIFEST.json")
 
   @closed_component "http://www.w3.org/ns/shacl#ClosedConstraintComponent"
   @pattern_component "http://www.w3.org/ns/shacl#PatternConstraintComponent"

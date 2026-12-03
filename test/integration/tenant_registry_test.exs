@@ -14,80 +14,51 @@ defmodule Smalt.Test.Integration.TenantRegistryTest do
 
   use ExUnit.Case, async: false
 
-  import SmaltTest.AssertEventually, only: [assert_eventually: 2]
+  import Plug.Test
+  import Plug.Conn
 
   @home "00000000-0000-0000-0000-000000000000"
   @mint_tenant "tenant-a"
 
+  # v26.10.31 WO-32 cordon: the BEAM no longer binds the ARM wire (posh owns
+  # 9443; Smalt.Plane.ControlSupervisor starts no listener). The court
+  # therefore drives the REAL Smalt.ArmGateway.Router in-process through
+  # Plug.Conn (real STS mint feeding the real SignIns ring, real /tenants
+  # handler) instead of waiting on a listener that can never accept.
   setup_all do
     {:ok, _} = Application.ensure_all_started(:smalt)
-    # Ephemeral port chosen by config/test.exs (SMALT_TEST_ARM_PORT overrides).
-    arm_port = Smalt.Config.arm_port()
-
-    up? =
-      try do
-        assert_eventually(
-          fn ->
-            case :gen_tcp.connect(~c"127.0.0.1", arm_port, [:binary, active: false], 500) do
-              {:ok, s} ->
-                :gen_tcp.close(s)
-                true
-
-              _ ->
-                false
-            end
-          end,
-          timeout: 10_000
-        )
-
-        true
-      rescue
-        _ -> false
-      end
-
-    {:ok, arm_up: up?, arm_port: arm_port}
-  end
-
-  setup %{arm_up: up?, arm_port: port} do
-    # Loud, typed refusal instead of a setup_all timeout; never a fake pass.
-    unless up? do
-      flunk(
-        "ARM listener on 127.0.0.1:#{port} never accepted within 10s " <>
-          "(self-booted ephemeral port); tenant registry court cannot witness /tenants"
-      )
-    end
-
     :ok
   end
 
-  defp arm_base do
-    "http://127.0.0.1:" <> Integer.to_string(Application.fetch_env!(:smalt, :arm_port))
+  defp call(conn) do
+    Smalt.ArmGateway.Router.call(
+      Plug.Conn.fetch_query_params(conn),
+      Smalt.ArmGateway.Router.init([])
+    )
   end
 
   defp mint(tenant) do
-    {:ok, {{_, 200, _}, _, body}} =
-      :httpc.request(:post,
-        {String.to_charlist("#{arm_base()}/#{tenant}/oauth2/v2.0/token"), [],
-         ~c"application/x-www-form-urlencoded",
-         "grant_type=client_credentials&client_id=tenant-registry-court&client_secret=x&scope=s"},
-        [],
-        []
+    conn =
+      conn(
+        :post,
+        "/#{tenant}/oauth2/v2.0/token",
+        "grant_type=client_credentials&client_id=tenant-registry-court&client_secret=x&scope=s"
       )
+      |> put_req_header("content-type", "application/x-www-form-urlencoded")
+      |> call()
 
-    %{"access_token" => token} = Jason.decode!(body)
+    assert conn.status == 200
+    %{"access_token" => token} = Jason.decode!(conn.resp_body)
     token
   end
 
   defp fetch_tenants(token) do
-    {:ok, {{_, status, _}, _, body}} =
-      :httpc.request(:get,
-        {String.to_charlist("#{arm_base()}/tenants"),
-         [{~c"authorization", ~c"Bearer " ++ String.to_charlist(token)}]},
-        [],
-        []
-      )
+    conn =
+      conn(:get, "/tenants")
+      |> put_req_header("authorization", "Bearer " <> token)
+      |> call()
 
-    {status, body}
+    {conn.status, conn.resp_body}
   end
 
   test "mint under a second tenant -> /tenants lists it with a distinct id; home always present" do

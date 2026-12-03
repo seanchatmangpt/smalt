@@ -3,20 +3,6 @@
 # ContainerPort/Service/ServicePort/Secret/ConfigMap facts). Regenerate: ggen sync run.
 ---
 apiVersion: v1
-kind: Secret
-metadata:
-  name: smalt-release-cookie
-  namespace: default
-type: Opaque
-stringData:
-  # Dev value derived: hex(sha256("smalt-release-cookie"))[0..32].
-  # Production overwrites host-side before apply:
-  #   kubectl create secret generic smalt-release-cookie \
-  #     --from-literal=cookie="$(openssl rand -hex 16)" --save-config
-  cookie: 371ec51a45c65415ff0dafcd39e1d5ce
-
----
-apiVersion: v1
 kind: ConfigMap
 metadata:
   name: smalt-backend-env

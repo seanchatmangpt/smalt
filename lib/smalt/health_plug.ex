@@ -77,7 +77,7 @@ defmodule Smalt.HealthPlug do
         conn
 
       [origin | _] ->
-        origins = Application.get_env(:smalt, :egress_cors_origins, ["*"])
+        origins = Smalt.HTTP.CORS.configured_origins(:egress_cors_origins)
 
         if origin_allowed?(origins, origin) do
           Plug.Conn.put_resp_header(conn, "access-control-allow-origin", origin)
@@ -86,6 +86,8 @@ defmodule Smalt.HealthPlug do
         end
     end
   end
+
+  defp origin_allowed?(:loopback, origin), do: Smalt.HTTP.CORS.loopback_origin?(origin)
 
   defp origin_allowed?(origins, origin) do
     Enum.any?(origins, fn allowed -> allowed == "*" or allowed == origin end)

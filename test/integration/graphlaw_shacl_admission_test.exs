@@ -19,7 +19,7 @@ defmodule Smalt.Integration.GraphlawShaclAdmissionTest do
   alias Smalt.GraphlawEx.AdmissionGate
   alias Smalt.GraphlawEx.ShaclAdmission
 
-  @manifest_path "/Users/sac/ash_graphlaw/priv/graphlaw/MANIFEST.json"
+  @manifest_path Path.join(System.get_env("ASH_GRAPHLAW_PATH") || Path.expand("../ash_graphlaw", File.cwd!()), "priv/graphlaw/MANIFEST.json")
 
   # WO-09 BLOCKED-adjacent note (loud, not a skip): the in-flight canonical
   # ontology currently carries a bnode with TWO sh:pattern values

@@ -112,7 +112,7 @@ defmodule Smalt.EgressRouter do
     # while cors_headers_knob_test retained it — historical shape 8261a435).
     # The undock's queue/blob rule-CORS variants (queue_mcp_cors,
     # w6ay_blob_cors) are NOT restored here — next-wave scope.
-    origins = Application.get_env(:smalt, :egress_cors_origins, ["*"])
+    origins = Smalt.HTTP.CORS.configured_origins(:egress_cors_origins)
     headers = Application.get_env(:smalt, :egress_cors_headers, ["*"])
     # Vendor-inline CORS face (cors_plug dep removed at 9a3d0a79 — the hex
     # module's pinned wire law now lives in Smalt.HTTP.CORS).
@@ -2592,7 +2592,7 @@ defmodule Smalt.EgressRouter do
   defp raw_blob_put?(%Plug.Conn{method: "POST", path_info: [_account, _queue, "messages"]}),
     do: true
 
-  # D9 lane (athena differential, 2026-10-25): the marketplace SaaS face
+  # D9 lane (consumer differential, 2026-10-25): the marketplace SaaS face
   # (/saas/* — Smalt.Egress.MarketplaceRoutes) reads its JSON bodies with its
   # own Plug.Conn.read_body inside the sub-router. Plug.Parsers consumes any
   # application/json body BEFORE the sub-router chain runs, so every real-wire

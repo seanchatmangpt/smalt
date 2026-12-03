@@ -59,6 +59,17 @@ defmodule Smalt.HTTP.CORS do
   def resolve_origins(list) when is_list(list), do: list
 
   @doc """
+  Request-path origin resolution. Precedence: the surface-specific key
+  (`legacy_key`, e.g. `:egress_cors_origins`) when explicitly set, then
+  `config :smalt, :cors_allowed_origins`, else `:loopback`. `["*"]` is only
+  produced by explicit config.
+  """
+  def configured_origins(legacy_key \\ nil) do
+    specific = if legacy_key, do: Application.get_env(:smalt, legacy_key)
+    resolve_origins(specific || Application.get_env(:smalt, :cors_allowed_origins))
+  end
+
+  @doc """
   Host allowlist check. `hosts` defaults to `:smalt, :allowed_hosts`, falling
   back to loopback hosts. An entry `"*"` admits any host (explicit opt-in).
 
