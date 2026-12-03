@@ -9,7 +9,7 @@ defmodule Smalt.Aoq.AdmissionTest do
   alias Smalt.Aoq.Admission
   alias Smalt.GraphlawEx.ShaclAdmission
 
-  @manifest_path "/Users/sac/ash_graphlaw/priv/graphlaw/MANIFEST.json"
+  @manifest_path Path.join(System.get_env("ASH_GRAPHLAW_DIR") || Path.join(System.user_home!(), "ash_graphlaw"), "priv/graphlaw/MANIFEST.json")
   @corpus Path.join(File.cwd!(), "test/fixtures/aoq_admission")
 
   @conforming File.read!(Path.join(@corpus, "conforming_frame.ttl"))

@@ -91,7 +91,7 @@ const require = createRequire(import.meta.url);
 const pkgCandidates = [
   process.env.SMALT_MSGRAPH_PKG,
   path.resolve(process.cwd(), "verification/ts/node_modules/@microsoft/microsoft-graph-client"),
-  "/Users/sac/Library/pnpm/global/5/.pnpm/@microsoft+microsoft-graph-client/node_modules/@microsoft/microsoft-graph-client",
+  path.join(process.env.HOME || "", "Library/pnpm/global/5/.pnpm/@microsoft+microsoft-graph-client/node_modules/@microsoft/microsoft-graph-client"),
 ].filter(Boolean);
 
 let msgraphPkgPath = null;

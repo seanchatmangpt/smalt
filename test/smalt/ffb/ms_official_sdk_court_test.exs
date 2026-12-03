@@ -3,7 +3,7 @@ defmodule Smalt.FFB.MsOfficialSdkCourtTest do
 
   alias Smalt.FFB.MsHttpServer
 
-  @python "/Users/sac/smalt/smalt-cli/.venv-cli/bin/python"
+  @python Path.expand("../../../smalt-cli/.venv-cli/bin/python", __DIR__)
   @node_blob_court Path.expand("ms_azure_blob_sdk_court.mjs", __DIR__)
   @node_graph_court Path.expand("ms_graph_sdk_court.mjs", __DIR__)
 

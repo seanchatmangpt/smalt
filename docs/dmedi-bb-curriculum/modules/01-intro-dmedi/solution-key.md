@@ -76,7 +76,7 @@ z_usl 2.16 z_lsl 4.59
 ## Receipt
 
 - Command: `python3 - <<'EOF' ... EOF` with the script above, run from
-  `/Users/sac/smalt/docs/dmedi-bb-curriculum` — exit 0; the output block above
+  `$SMALT_ROOT/docs/dmedi-bb-curriculum` — exit 0; the output block above
   is the captured run (2026-11-04 session).
 - Court: `python3 modules/01-intro-dmedi/courts/court.py` (exit 0) re-derives
   the same numbers fail-closed; see `court.md`.

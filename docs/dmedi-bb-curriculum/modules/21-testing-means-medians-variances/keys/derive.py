@@ -2,7 +2,7 @@ import csv, math
 import numpy as np
 from scipy import stats
 
-BASE = "/Users/sac/smalt/docs/dmedi-bb-curriculum/modules/21-testing-means-medians-variances/data"
+BASE = __import__("os").environ.get("SMALT_ROOT", ".") + "/docs/dmedi-bb-curriculum/modules/21-testing-means-medians-variances/data"
 
 # --- coating A/B (seed 42191)
 rows = list(csv.DictReader(open(f"{BASE}/coating-ab-bore.csv")))

@@ -4,7 +4,7 @@ Standing: **ALIVE** — all five courts executed this session, exit 0, real outp
 
 ## Subject
 
-`/Users/sac/smalt/docs/dmedi-bb-curriculum/` — Lane 15 owned surfaces only:
+`$SMALT_ROOT/docs/dmedi-bb-curriculum/` — Lane 15 owned surfaces only:
 `modules/37-doe-curvature/`, `modules/38-conjoint/`, `modules/39-mixture-designs/`,
 `modules/40-robust-design/`, `modules/41-helicopter-rsm-lab/`, MANIFEST rows
 (6 dataset rows, appended at MANIFEST.md line 42).

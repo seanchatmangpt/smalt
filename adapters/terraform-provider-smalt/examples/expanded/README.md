@@ -28,7 +28,7 @@ The local provider binary is used via dev_overrides, so the registry is never
 contacted:
 
 ```sh
-export TF_CLI_CONFIG_FILE=/Users/sac/smalt/adapters/terraform-provider-smalt/dev.tfrc
+export TF_CLI_CONFIG_FILE=$SMALT_ROOT/adapters/terraform-provider-smalt/dev.tfrc
 cd examples/expanded
 
 terraform init -input=false   # dev_overrides: no providers downloaded

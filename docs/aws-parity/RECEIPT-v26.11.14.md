@@ -3,7 +3,7 @@
 Standing: UNVERIFIED
 
 Subject SHA (HEAD at authoring): d22a1c80f625d970509162a257af0227d58b0fe4
-Command: `cd /Users/sac/smalt && mix test test/aws`
+Command: `mix test test/aws`
 Exit code: PENDING (not executed by the authoring lane; coordinator fills from real run)
 
 ## Per-service test counts (static `test "` count in file; runtime count PENDING)

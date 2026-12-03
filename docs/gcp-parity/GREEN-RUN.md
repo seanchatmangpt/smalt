@@ -8,7 +8,7 @@ coordinator records a real run). Do not cite or commit as evidence.
 ## Header
 
 - SHA: UNRECORDED
-- Command: `cd /Users/sac/smalt && mix test test/gcp`
+- Command: `mix test test/gcp`
 
 ## Output
 

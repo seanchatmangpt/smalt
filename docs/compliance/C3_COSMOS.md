@@ -122,7 +122,7 @@ Dual anchors per the C1-C7 re-anchoring plan
 (`docs/jira/v26.11.7/01-c1-c7-re-anchoring-plan.md`): the smalt halves above
 are byte-identical and unchanged; the arcus halves are appended here as a
 COUNTERPART (KD-212 language), never a substitution. Line numbers pinned from
-the landed arcus tree at `/Users/sac/arcus/internal/dialect/azure/`
+the landed arcus tree at `$ARCUS_ROOT/internal/dialect/azure/`
 (cosmos_auth.go 58 lines, cosmos_query.go 323 lines), 2026-11-05.
 Per-anchor receipt: `docs/jira/v26.11.7/receipts/p3-l3-c3-reanchor.md`.
 

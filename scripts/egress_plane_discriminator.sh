@@ -1,6 +1,6 @@
 #!/bin/sh
 # egress_plane_discriminator.sh — G35-1/G35-2 discriminating court
-# (per /Users/sac/smalt/docs/jira/posh/v26.10.30/gaps/35-egress-mapping-decision.md)
+# (per $HOME/smalt/docs/jira/posh/v26.10.30/gaps/35-egress-mapping-decision.md)
 #
 # Answers ONE question: which plane/port answers from the host, and is the
 # GAP11 (8443 egress NodePort) deferral still valid?

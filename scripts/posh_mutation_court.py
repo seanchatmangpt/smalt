@@ -83,7 +83,7 @@ def run_mutation_ocel_pm4pytest_anti_vacuity():
     print("[MUTATION-COURT] Stage 7: Proving anti-vacuity mutations on OCEL 2.0 & pm4pytest...")
     # Inject Mutant 1: Temporal SLA violation (delay elapsed time from 25ms to 1200ms)
     # The court must detect and reject this mutant.
-    pm4py_root = Path("/Users/sac/ggen-marketplace/packages/pm4pytest/src")
+    pm4py_root = Path(os.environ.get("PM4PYTEST_ROOT", "pm4pytest/src"))
     python313 = "/opt/homebrew/opt/python@3.13/bin/python3.13"
     env = os.environ.copy()
     env["PYTHONPATH"] = str(pm4py_root)

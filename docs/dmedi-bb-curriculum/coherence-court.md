@@ -103,7 +103,7 @@ BB-04r/BB-07r).
 
 ## Receipt
 
-- Root: `/Users/sac/smalt/docs/dmedi-course/` — correction: `/Users/sac/smalt/docs/dmedi-bb-curriculum/`
+- Root: `$SMALT_ROOT/docs/dmedi-course/` — correction: `$SMALT_ROOT/docs/dmedi-bb-curriculum/`
 - Poll: 7 × ~100 s polls over ~35 min; course tree grew 18 → 253+ files during audit; audited the landed state, fail-closed on D2/D3.
 - Courts executed in-session: `python3 modules/05-qfd/data/court.py` → exit 0 (ALL CHECKS PASS); `python3 modules/12-process-capability/keys/capability_key.py` → exit 0 (ALL COURTS PASS, incl. the spine Cpk 0.72 court).
 - Bottom line: Audit 1 verifies the landed numbers chain — the adjudicated spine pair (Cpk 0.72, σ 7.407 µm) re-derives at every hop, courts exit 0. ~~Audits 2–4 FAIL on specific, owner-assignable rows D1–D9.~~ **RECONCILED verdict: PASS** — Audits 2–4 closed by the GAP-3/4/5/6/7 + BB-04r/BB-07r closure sweep; all 11 D-rows CLOSED. Residual N1 (root MANIFEST registry gap — 22 unregistered modules) is CLOSED by restructure: the root MANIFEST registry was superseded by the GAP-5-sealed `datasets/MANIFEST.md` (root MANIFEST.md now delegates: "Registry: datasets/MANIFEST.md (sealed by manifest_verify.py)"; verifier re-run 2026-11-04 → 61 PASS, 0 SKIP, 0 FAIL, exit 0). Remaining open items are owned and tracked in `course-completion-receipt.md` §6 (not coherence drift).

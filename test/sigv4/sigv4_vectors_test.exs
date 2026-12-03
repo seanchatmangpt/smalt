@@ -27,7 +27,7 @@ defmodule Smalt.Test.SigV4.SigV4VectorsTest do
 
   import Plug.Test
 
-  @vectors_path "/Users/sac/smalt/verification/sigv4_vectors.json"
+  @vectors_path Path.expand("../../verification/sigv4_vectors.json", __DIR__)
   @akid "AKIDVECTOR"
   @secret "vectorSecret123"
   @region "us-east-1"

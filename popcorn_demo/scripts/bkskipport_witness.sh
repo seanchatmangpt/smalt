@@ -10,7 +10,7 @@
 #
 # Usage: bash scripts/bkskipport_witness.sh   (writes /tmp/bkskipport-smoke.txt)
 set -uo pipefail
-REPO="${REPO:-/Users/sac/smalt}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 DEMO="$REPO/popcorn_demo"
 cd "$REPO"
 

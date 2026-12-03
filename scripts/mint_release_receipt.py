@@ -23,7 +23,7 @@ Usage:
     --refusals <path to refusals json, [] or list of refusal records> \
     --court-log <path to court x2 log> \
     --base-sha <base git sha> \
-    [--release v26.10.31] [--repo /Users/sac/smalt] [--ref main] \
+    [--release v26.10.31] [--repo "$SMALT_ROOT"] [--ref main] \
     [--supersedes-sha <sha>] [--supersedes-standing BLOCKED] \
     [--supersedes-note <text>] [--draft] \
     [-o <output path>]   # default: stdout
@@ -32,6 +32,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -181,7 +182,7 @@ def main() -> None:
     ap.add_argument("--refusals", required=True)
     ap.add_argument("--court-log", required=True)
     ap.add_argument("--release", default="v26.10.31")
-    ap.add_argument("--repo", default="/Users/sac/smalt")
+    ap.add_argument("--repo", default=os.environ.get("SMALT_ROOT", "."))
     ap.add_argument("--ref", default="main")
     ap.add_argument("--name", default="release-receipt")
     ap.add_argument("--actor", default="release-court")

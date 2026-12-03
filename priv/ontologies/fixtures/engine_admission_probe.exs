@@ -2,7 +2,7 @@
 # as the shapes graph through the REAL graphlaw engine (lane-9 host API),
 # proving the sh:pattern meta-validation refusal is gone.
 #
-# Run: cd /Users/sac/smalt && MIX_BUILD_ROOT=_build-lane8 mix run \
+# Run: cd $SMALT_ROOT && MIX_BUILD_ROOT=_build-lane8 mix run \
 #        priv/ontologies/fixtures/engine_admission_probe.exs
 # Exit 0 = engine accepts the whole shapes graph + admits a conforming
 # instance and refuses a mutated one; 1 = any leg fails.
@@ -10,7 +10,7 @@
 shacl = Smalt.GraphlawEx.ShaclAdmission
 
 Application.put_env(:smalt, :graphlaw_shacl,
-  manifest_path: "/Users/sac/ash_graphlaw/priv/graphlaw/MANIFEST.json")
+  manifest_path: Path.join(System.get_env("ASH_GRAPHLAW_PATH") || "../ash_graphlaw", "priv/graphlaw/MANIFEST.json"))
 
 shapes = File.read!("priv/ontologies/public-cloud-core.ttl")
 ttl = """

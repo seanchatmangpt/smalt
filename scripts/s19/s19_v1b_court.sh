@@ -23,7 +23,7 @@
 # inputs).
 
 set -u
-ROOT="${SMALT_ROOT:-/Users/sac/smalt}"
+ROOT="${SMALT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 DUCKDB_BIN="${DUCKDB_BIN:-/tmp/s19v1/native-duckdb/build/duckdb}"
 PROBE_DIR="${S19V1_PROBE_DIR:-/tmp/s19v1/v1b-probe}"
 WORK="${S19V1_WORK:-/tmp/s19v1/v1b-court-$(date +%s)}"

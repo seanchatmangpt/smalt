@@ -21,7 +21,7 @@
 # Exit codes: 0 flip-done | 1 error (refused) | 3 not-eligible-loud
 set -euo pipefail
 
-REPO="${REPO:-/Users/sac/smalt}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 REGISTER="docs/jira/v26.10.14/KNOWN_DIVERGENCES.md"
 RECEIPT_GLOB="docs/jira/v26.10.20/receipts"
 

@@ -27,7 +27,7 @@ MODE="${1:-run}"
 BUILD_ROOT="${MIX_BUILD_ROOT:-_build-laneKG}"
 BC_EBIN="_bc-laneBC/ebin"
 
-export PATH="/Users/sac/.asdf/shims:$PATH"
+export PATH="$HOME/.asdf/shims:$PATH"
 export MIX_BUILD_ROOT="$BUILD_ROOT"
 
 # 1. Pure-Erlang bench modules into the BC lease dir.

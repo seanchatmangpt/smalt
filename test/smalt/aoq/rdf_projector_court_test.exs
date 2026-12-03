@@ -35,7 +35,7 @@ defmodule Smalt.Aoq.RdfProjectorCourtTest do
   alias Smalt.Aoq.SchemaBindings
   alias Smalt.GraphlawEx.ShaclAdmission
 
-  @manifest_path "/Users/sac/ash_graphlaw/priv/graphlaw/MANIFEST.json"
+  @manifest_path Path.join(System.get_env("ASH_GRAPHLAW_DIR") || Path.join(System.user_home!(), "ash_graphlaw"), "priv/graphlaw/MANIFEST.json")
 
   @guid "eh-schema-42"
   @guid2 "eh-schema-43"

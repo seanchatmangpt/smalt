@@ -7,7 +7,7 @@ dataset was REGENERATED this session — see receipt below).
 ## Commands and exits
 
 ```
-cd /Users/sac/smalt/docs/dmedi-bb-curriculum/modules/16-concept-selection-pugh-ahp
+cd $SMALT_ROOT/docs/dmedi-bb-curriculum/modules/16-concept-selection-pugh-ahp
 python3 scripts/gen_trials.py         # exit 0, wrote data/concept_trials.csv
 python3 scripts/gen_trials.py && shasum -a 256 data/concept_trials.csv
 # -> 8888e52f... (rerun byte-identical)

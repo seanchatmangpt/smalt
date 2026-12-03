@@ -2,7 +2,7 @@
 
 Every number below re-derives from the module's own CSVs. Receipts: commands
 were run from the curriculum root
-(`/Users/sac/smalt/docs/dmedi-bb-curriculum`) with `python3 - <<EOF` heredocs;
+(`$SMALT_ROOT/docs/dmedi-bb-curriculum`) with `python3 - <<EOF` heredocs;
 all exited 0. The script is reproduced verbatim so every figure is replayable.
 
 ## Re-derivation script (verbatim)
@@ -87,7 +87,7 @@ P90 24.1 over 7d: 40 (100.0%)
 ## Receipts
 
 - Command: `python3 - <<'EOF' ... EOF` with the script above, run from
-  `/Users/sac/smalt/docs/dmedi-bb-curriculum` — exit 0; output block above is
+  `$SMALT_ROOT/docs/dmedi-bb-curriculum` — exit 0; output block above is
   the captured result of that run (2026-11-04 session).
 - Pinned constants consumed: RUNNING-CASE.md CTQ-2 (18.4 d baseline, <= 7 d
   target), CTQ-3 ($41.80 baseline); Module 06 README (allowable = $30.00 x 0.95

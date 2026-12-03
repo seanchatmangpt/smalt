@@ -2,7 +2,7 @@
 
 **Standing: ALIVE** — every count below re-measured live on disk 2026-11-04 by the
 IMPLEMENT lane (single session, single tree). Subject:
-`/Users/sac/smalt/docs/dmedi-bb-curriculum/`. Supersedes v2 (which was written
+`$SMALT_ROOT/docs/dmedi-bb-curriculum/`. Supersedes v2 (which was written
 from the authoring waves' own claims and carried their mid-wave counts: 22
 courts, strict bundle 9/45, registry 61 rows).
 

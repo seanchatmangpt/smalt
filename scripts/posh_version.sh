@@ -40,7 +40,7 @@ printf '%-30s| %-20s| %-42s| %s\n' "smalt"            "$MIXV"  "mix.exs @version
 printf '%-30s| %-20s| %-42s| %s\n' "posh"             "$POSHV" "posh/Makefile VERSION (git describe stamp)"    "${SSHA:0:12}"
 printf '%-30s| %-20s| %-42s| %s\n' "tf-provider-smalt" "$PROVV" "adapters/terraform-provider-smalt/main.go:28"  "${SSHA:0:12}"
 printf '%-30s| %-20s| %-42s| %s\n' "posh-charter"     "$CHV"   "docs/jira/posh/v26.10.30/00-charter.md:1"      "${SSHA:0:12}"
-printf '%-30s| %-20s| %-42s| %s\n' "courtroom-az"     "(none)" "(consumer tree; no version declared)"          "${ASHA:0:12}"
+printf '%-30s| %-20s| %-42s| %s\n' "consumer-az"     "(none)" "(consumer tree; no version declared)"          "${ASHA:0:12}"
 
 echo ""
 echo "SUBJECT-SHA (smalt HEAD): $SSHA"

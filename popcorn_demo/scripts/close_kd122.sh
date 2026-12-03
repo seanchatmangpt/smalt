@@ -18,7 +18,7 @@
 # Exit codes: 0 flip-done | 1 error | 3 not-eligible-loud
 set -euo pipefail
 
-REPO="${REPO:-/Users/sac/smalt}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 SHIM="lib/smalt/egress_router.ex"
 RECEIPT_DIR="popcorn_demo/receipts"
 KD_ID="KD-122"

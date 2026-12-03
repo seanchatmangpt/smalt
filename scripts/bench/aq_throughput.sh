@@ -240,7 +240,7 @@ lines = [
   "encode_p99_ms #{Float.round(alloc.p99, 4)}"
 ]
 
-File.write!("/Users/sac/smalt/tmp/l46-metrics.txt", Enum.join(lines, "\n") <> "\n")
+File.write!("tmp/l46-metrics.txt", Enum.join(lines, "\n") <> "\n")
 :ok = :gen_udp.close(sock)
 IO.puts(:stderr, "[l46] done: min #{Float.round(min_fps, 1)} fps, alloc iol #{Float.round(alloc.iol_bpf, 2)} B/frame")
 System.halt(0)

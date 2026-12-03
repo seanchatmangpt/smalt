@@ -1,4 +1,4 @@
-serving /Users/sac/smalt/popcorn_demo/duckdb-spike/ on 127.0.0.1:57408
+serving <SMALT_ROOT>/popcorn_demo/duckdb-spike/ on 127.0.0.1:57408
 [req] /index.html
 [req] /spike.mjs
 [req] /node_modules/@duckdb/duckdb-wasm/dist/duckdb-browser.mjs

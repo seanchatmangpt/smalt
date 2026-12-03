@@ -13,7 +13,7 @@ defmodule Smalt.Test.Security.LedgerWriterBlake3Test do
   alias Smalt.Security.LedgerWriter
   alias Smalt.Store
 
-  @vectors File.read!("/Users/sac/smalt/verification/chain_link_vectors.json")
+  @vectors File.read!(Path.expand("../../../verification/chain_link_vectors.json", __DIR__))
            |> Jason.decode!()
   @gen2 @vectors["link_vectors"]
   @gen1 @vectors["legacy_vectors"]

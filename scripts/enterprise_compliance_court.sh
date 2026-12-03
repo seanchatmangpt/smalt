@@ -15,7 +15,7 @@ set -eo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 PYTHON_313="/opt/homebrew/opt/python@3.13/bin/python3.13"
-PM4PYTEST_ROOT="/Users/sac/ggen-marketplace/packages/pm4pytest/src"
+PM4PYTEST_ROOT="$HOME/ggen-marketplace/packages/pm4pytest/src"
 OCEL_LOG="/tmp/enterprise_compliance_audit.ocel.json"
 
 echo "========================================================================"

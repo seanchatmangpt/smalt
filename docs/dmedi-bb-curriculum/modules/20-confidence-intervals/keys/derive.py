@@ -2,8 +2,7 @@ import csv, math
 import numpy as np
 from scipy import stats
 
-BASE = "/Users/sac/smalt/docs/dmedi-bb-confused"  # placeholder, fixed below
-BASE = "/Users/sac/smalt/docs/dmedi-bb-curriculum/modules"
+BASE = __import__("os").environ.get("SMALT_ROOT", ".") + "/docs/dmedi-bb-curriculum/modules"
 x = np.array([float(r["bore_mm"]) for r in csv.DictReader(open(f"{BASE}/19-hypothesis-testing/data/bore-30.csv"))])
 n = len(x); xb = x.mean(); s = x.std(ddof=1); se = s/math.sqrt(n)
 print(f"bore-30: n={n} xbar={xb:.4f} s={s:.4f} se={se:.6f} tcrit={stats.t.ppf(0.975,29):.3f}")

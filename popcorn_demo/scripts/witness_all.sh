@@ -32,7 +32,7 @@
 # Exit: 0 all green | 1 one or more FAIL ledger entries.
 set -euo pipefail
 
-REPO="${REPO:-/Users/sac/smalt}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 DEMO="$REPO/popcorn_demo"
 ARM="http://127.0.0.1:9443"
 EGRESS="http://127.0.0.1:8443"

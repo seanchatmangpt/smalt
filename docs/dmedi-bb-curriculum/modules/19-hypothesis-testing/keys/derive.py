@@ -2,7 +2,7 @@ import csv, math
 import numpy as np
 from scipy import stats
 
-BASE = "/Users/sac/smalt/docs/dmedi-bb-curriculum/modules"
+BASE = __import__("os").environ.get("SMALT_ROOT", ".") + "/docs/dmedi-bb-curriculum/modules"
 x = np.array([float(r["bore_mm"]) for r in csv.DictReader(open(f"{BASE}/19-hypothesis-testing/data/bore-30.csv"))])
 n = len(x); xb = x.mean(); s = x.std(ddof=1); se = s/math.sqrt(n)
 t = (xb - 12.000)/se; df = n-1

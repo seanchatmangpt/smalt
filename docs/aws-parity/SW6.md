@@ -47,8 +47,8 @@ warnings-as-errors, then the test/aws suite; replace this Standing with observed
 
 Block-status: UNVERIFIED
 
-- Command: `mix test /Users/sac/smalt/test/gcp /Users/sac/smalt/test/aws` (cwd /Users/sac/smalt)
+- Command: `mix test test/gcp test/aws` (cwd repo root)
 - Exit: NOT OBSERVED by this lane (session testimony only: 76 gcp+aws combined, unverified)
-- AWS-only `mix test /Users/sac/smalt/test/aws` exit/count: not separately recorded. Coordinator
+- AWS-only `mix test test/aws` exit/count: not separately recorded. Coordinator
   runs it and replaces this line with observed exit and count; PASS only on exit 0.
 - KD-AWS-01..03 and KD-SQ2 remain OPEN in docs/jira/v26.10.14/KNOWN_DIVERGENCES.md.

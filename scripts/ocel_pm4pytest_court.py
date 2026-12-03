@@ -134,7 +134,7 @@ def run_checks(ocel_path: Path):
 
     # 2. Run pm4pytest conformance check
     print("[OCEL-COURT] Stage 2: Running pm4pytest Petri Net FSM conformance...")
-    pm4py_root = Path("/Users/sac/ggen-marketplace/packages/pm4pytest/src")
+    pm4py_root = Path(os.environ.get("PM4PYTEST_ROOT", "pm4pytest/src"))
     python313 = "/opt/homebrew/opt/python@3.13/bin/python3.13"
     
     cmd_conf = [

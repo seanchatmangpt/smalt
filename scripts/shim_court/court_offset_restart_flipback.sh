@@ -20,12 +20,13 @@
 # 3 = loud skip (compile window unavailable — fleet churn).
 set -euo pipefail
 
-REPO=/Users/sac/smalt
-ONT=/Users/sac/ggen-marketplace/packs/smalt-substrate-pack/ontology.ttl
+REPO=${SMALT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
+PACK_ROOT=${GGEN_MARKETPLACE_ROOT:?set GGEN_MARKETPLACE_ROOT}/packs
+ONT=$PACK_ROOT/smalt-substrate-pack/ontology.ttl
 ART=$REPO/lib/smalt/store_tables.ex
 ROOT=${MIX_BUILD_ROOT:-_build-lane2}
 
-export PATH=/Users/sac/.asdf/installs/elixir/1.20.4-otp-29/bin:/Users/sac/.asdf/installs/erlang/29.1.2/bin:$PATH
+export PATH=$HOME/.asdf/installs/elixir/1.20.4-otp-29/bin:$HOME/.asdf/installs/erlang/29.1.2/bin:$PATH
 command -v elixir >/dev/null 2>&1 || { echo "[SKIP] elixir toolchain missing"; exit 3; }
 
 BASE_ART=$(sha256sum "$ART" | cut -d' ' -f1)
@@ -47,7 +48,7 @@ compile_quiet() {
 render_artifact() {
   cat > /tmp/flipback_render.exs <<'RENDER'
 alias GgenIgniter.{Render, Engine.Graphlaw}
-pack = "/Users/sac/ggen-marketplace/packs/smalt-substrate-pack"
+pack = Path.join(System.fetch_env!("GGEN_MARKETPLACE_ROOT"), "packs/smalt-substrate-pack")
 tpl = File.read!(pack <> "/templates/store_tables.ex.eex")
 graph = GgenIgniter.Ontology.load!(pack <> "/ontology.ttl")
 ctx = Graphlaw.prepare!(graph, [])
@@ -58,7 +59,7 @@ File.write!(System.fetch_env!("OUT"), out)
 IO.puts("RENDER_OK")
 RENDER
   local ARGS=() e
-  while IFS= read -r e; do ARGS+=(-pa "$e"); done < <(ls -d /Users/sac/smalt/_build-lane2/dev/lib/*/ebin 2>/dev/null)
+  while IFS= read -r e; do ARGS+=(-pa "$e"); done < <(ls -d $REPO/_build-lane2/dev/lib/*/ebin 2>/dev/null)
   OUT=/tmp/flipback_regen.ex elixir "${ARGS[@]}" /tmp/flipback_render.exs
   cp /tmp/flipback_regen.ex "$ART"
   (cd "$REPO" && mix format lib/smalt/store_tables.ex)

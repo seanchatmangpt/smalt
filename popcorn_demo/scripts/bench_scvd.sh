@@ -35,7 +35,7 @@ export PATH="$HOME/.asdf/installs/elixir/1.20.3-otp-28/bin:$PATH"
 export MIX_BUILD_ROOT=_build-s2
 
 # lib.sh: bench_machine_spec only (schema note above).
-# shellcheck source=/Users/sac/smalt/scripts/bench/lib.sh
+# shellcheck source=../../scripts/bench/lib.sh
 source "${REPO_ROOT}/scripts/bench/lib.sh"
 
 mkdir -p "$(dirname "${RESULT}")"

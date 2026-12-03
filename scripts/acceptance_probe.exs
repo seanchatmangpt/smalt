@@ -2,7 +2,7 @@
 #
 # The substrate's own self-check: five real-wire checks against the LIVE
 # substrate (ARM control plane :9443, data plane :8443), emitting one signed
-# verdict file the athena probe can chain. Chicago discipline: real HTTP
+# verdict file the downstream consumer probe can chain. Chicago discipline: real HTTP
 # (curl subprocess transport), real STS mint, real stores — no mocks, no
 # sleeps (each curl has a hard --max-time; the only wait is the transport's
 # own timeout, not a sleep), signature over canonical JSON.

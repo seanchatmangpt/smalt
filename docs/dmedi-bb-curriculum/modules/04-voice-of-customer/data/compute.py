@@ -9,7 +9,7 @@ weights, and gap math from the CSV, never from remembered answers.
 import csv, sys, math
 from collections import Counter
 
-BASE = "/Users/sac/smalt/docs/dmedi-bb-curriculum"
+BASE = __import__("os").environ.get("SMALT_ROOT", ".") + "/docs/dmedi-bb-curriculum"
 
 fail = []
 def check(label, got, want):

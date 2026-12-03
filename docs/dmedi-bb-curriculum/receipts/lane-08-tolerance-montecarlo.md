@@ -4,7 +4,7 @@ Standing: **ALIVE** — all keys executed this session, exit 0, real output capt
 
 ## Subject
 
-`/Users/sac/smalt/docs/dmedi-bb-curriculum/` — Lane 08 owned surfaces only:
+`$SMALT_ROOT/docs/dmedi-bb-curriculum/` — Lane 08 owned surfaces only:
 `modules/17-statistical-tolerance/`, `modules/18-monte-carlo/`, MANIFEST rows,
 and the two Lane 08 datasets in `datasets/`.
 

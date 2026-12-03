@@ -7,7 +7,7 @@ Consumes module 04's kano-responses.csv ONLY through the weights contract
 """
 import csv, os
 
-BASE = "/Users/sac/smalt/docs/dmedi-bb-curriculum"
+BASE = __import__("os").environ.get("SMALT_ROOT", ".") + "/docs/dmedi-bb-curriculum"
 D = f"{BASE}/modules/05-qfd/data"
 
 # ---- CR table (ties to module 04: Kano id + class + paired rank) ----

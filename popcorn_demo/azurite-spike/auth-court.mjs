@@ -21,7 +21,7 @@
 //
 // Chicago discipline: real HTTP over the real wire to real emulators; no mocks.
 //
-// Run: NODE_EXTRA_CA_CERTS=/Users/sac/smalt/.smalt/tls/ca-cert.pem node \
+// Run: NODE_EXTRA_CA_CERTS=<SMALT_ROOT>/.smalt/tls/ca-cert.pem node \
 //   popcorn_demo/azurite-spike/auth-court.mjs
 "use strict";
 
@@ -32,7 +32,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 
-const REPO = "/Users/sac/smalt";
+const REPO = process.env.SMALT_ROOT ?? process.cwd();
 const OUT = join(REPO, "popcorn_demo/azurite-spike/auth-court.jsonl");
 
 const SMALT_BLOB = "https://127.0.0.1:9444";

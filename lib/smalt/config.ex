@@ -73,7 +73,7 @@ defmodule Smalt.Config do
       %{
         name: :arm_cors_origins,
         type: "list",
-        default: ["*"],
+        default: nil,
         secret: false,
         surface: "control_plane",
         env_var: nil,
@@ -199,7 +199,7 @@ defmodule Smalt.Config do
       %{
         name: :egress_cors_origins,
         type: "list",
-        default: ["*"],
+        default: nil,
         secret: false,
         surface: "data_plane",
         env_var: nil,
@@ -603,7 +603,7 @@ defmodule Smalt.Config do
   @doc "AMQP sweeper tick period in milliseconds."
   def amqp_sweeper_tick_ms, do: Application.get_env(:smalt, :amqp_sweeper_tick_ms, 250)
   @doc "CORS allow-list for the ARM control-plane (9443/9444) responses."
-  def arm_cors_origins, do: Application.get_env(:smalt, :arm_cors_origins, ["*"])
+  def arm_cors_origins, do: Application.get_env(:smalt, :arm_cors_origins)
 
   @doc "Control-plane profile keyword list (e.g. strict_version_validation:). NO port key: the port is the flat key :arm_port."
   def arm_gateway, do: Application.get_env(:smalt, :arm_gateway, [])
@@ -647,7 +647,7 @@ defmodule Smalt.Config do
   @doc "Supervisor module the MCP doctor surface boots into."
   def doctor_supervisor, do: Application.get_env(:smalt, :doctor_supervisor, Smalt.Supervisor)
   @doc "CORS allow-list for egress router responses."
-  def egress_cors_origins, do: Application.get_env(:smalt, :egress_cors_origins, ["*"])
+  def egress_cors_origins, do: Application.get_env(:smalt, :egress_cors_origins)
   @doc "Data plane router port."
   def egress_port, do: Application.get_env(:smalt, :egress_port, 8443)
   @doc "Integration-plane Event Grid profile keyword list (delivery_mode:)."

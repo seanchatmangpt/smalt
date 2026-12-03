@@ -118,7 +118,7 @@ signing, real `Plug.Parsers` form decoding), per
 
 The C6 behavior surface is re-anchored dual-repo: smalt loci (rows above cite
 `router.ex`/`bearer.ex`) map line-for-line onto the arcus Go membrane
-(`/Users/sac/arcus/internal/dialect/azure/`). NOTE on router.ex rows: the STS
+(`$ARCUS_ROOT/internal/dialect/azure/`). NOTE on router.ex rows: the STS
 route family was extracted from `router.ex` into the route-family plug
 `lib/smalt/arm_gateway/plug/oidc_sts.ex` (T06, v26.10.29); every `router.ex:NNN`
 citerow above now resolves to the plug. Real verified lines (grep -n on

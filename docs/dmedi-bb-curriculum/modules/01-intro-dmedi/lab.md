@@ -5,7 +5,7 @@ own derivation of the CPPC baseline Cpk from the raw CSV.
 
 ## Setup
 
-From the curriculum root `/Users/sac/smalt/docs/dmedi-bb-curriculum`. Dataset:
+From the curriculum root `$SMALT_ROOT/docs/dmedi-bb-curriculum`. Dataset:
 `modules/01-intro-dmedi/data/baseline-bore-diameter.csv`
 (50 rows: run, date, operator, bore_diameter_mm).
 

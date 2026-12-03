@@ -1,6 +1,6 @@
 # Court Receipt — Lane 17, module 45-capstone-brief
 
-Standing: ALIVE (authored + court-checked this session, 2026-11-04, repo /Users/sac/smalt)
+Standing: ALIVE (authored + court-checked this session, 2026-11-04, repo $SMALT_ROOT)
 
 ## Delivered
 - `capstone-brief.md` — full capstone project brief: CPPC case, five-phase scope, pinned
@@ -35,7 +35,7 @@ workbook phase headers 1–5 asserted present. Exit 0.
 
 ## Replay
 ```
-cd /Users/sac/smalt/docs/dmedi-bb-curriculum/modules/45-capstone-brief && python3 - <<'EOF'
+cd $SMALT_ROOT/docs/dmedi-bb-curriculum/modules/45-capstone-brief && python3 - <<'EOF'
 import re
 weights = {"measure":20,"explore":25,"develop":30,"implement":15,"documentation":10}
 assert sum(weights.values()) == 100

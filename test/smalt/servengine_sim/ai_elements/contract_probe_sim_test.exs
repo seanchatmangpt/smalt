@@ -3,7 +3,7 @@ defmodule Smalt.ServengineSim.AiElements.ContractProbeSimTest do
 
   alias Smalt.ServengineSim.AiElements.ContractProbeSim
 
-  describe "live /Users/sac/srve FE<->BE contract parity" do
+  describe "live srve FE<->BE contract parity" do
     test "verifies 100% route, model, router guard, envelope, and payload parity" do
       assert {:ok, report} = ContractProbeSim.probe_files()
       assert report.status == :ok

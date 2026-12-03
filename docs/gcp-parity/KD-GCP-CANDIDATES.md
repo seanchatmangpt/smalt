@@ -18,8 +18,8 @@ All rows stay OPEN in KNOWN_DIVERGENCES.md lines 380-384 (file outside this lane
 
 | ID | Witness file | Status |
 | :--- | :--- | :--- |
-| KD-GCP-01 | /Users/sac/smalt/test/gcp/storage_test.exs | OPEN: needs pack-ontology GCS table |
-| KD-GCP-02 | /Users/sac/smalt/test/gcp/secrets_kms_secret_manager_test.exs, secrets_kms_kms_test.exs | OPEN: bridge-or-accept pending |
-| KD-GCP-03 | /Users/sac/smalt/test/gcp/run_logging_router_test.exs | OPEN: sync LRO, template URIs remain |
-| KD-GCP-04 | /Users/sac/smalt/test/gcp/run_logging_test.exs (filter grammar pin) | OPEN: AND-of-four only |
+| KD-GCP-01 | test/gcp/storage_test.exs | OPEN: needs pack-ontology GCS table |
+| KD-GCP-02 | test/gcp/secrets_kms_secret_manager_test.exs, secrets_kms_kms_test.exs | OPEN: bridge-or-accept pending |
+| KD-GCP-03 | test/gcp/run_logging_router_test.exs | OPEN: sync LRO, template URIs remain |
+| KD-GCP-04 | test/gcp/run_logging_test.exs (filter grammar pin) | OPEN: AND-of-four only |
 | KD-GCP-05 | Run log in GCP_WIRE_PARITY.md | OPEN: no PASS until a green run is recorded |

@@ -2,7 +2,7 @@ import csv, math
 import numpy as np
 from scipy import stats
 
-BASE = "/Users/sac/smalt/docs/dmedi-bb-curriculum/modules/22-proportion-chi-square/data"
+BASE = __import__("os").environ.get("SMALT_ROOT", ".") + "/docs/dmedi-bb-curriculum/modules/22-proportion-chi-square/data"
 
 # --- 1-prop z (scrap-shifts, seed 42194)
 rows = list(csv.DictReader(open(f"{BASE}/scrap-shifts.csv")))

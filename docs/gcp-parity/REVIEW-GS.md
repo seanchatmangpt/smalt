@@ -2,7 +2,7 @@
 
 Standing: PARTIAL
 
-Lane SW5. Subject: working tree of /Users/sac/smalt (uncommitted; SHA not pinned). Method: read
+Lane SW5. Subject: working tree of the repo root (uncommitted; SHA not pinned). Method: read
 every file under `lib/smalt/gcp/` (15 files) and `test/gcp/` (9 files) against real signatures in
 `lib/smalt/store.ex`, `store/partition.ex`, `data_plane/queue_storage.ex`, `application.ex`,
 `egress_router.ex`. Nothing was compiled or run (`deps/` is absent): every row below is a static

@@ -45,5 +45,5 @@ treat these as UNSTABLE-EVIDENCE until a re-run (N>=3) stabilizes them.
   a server-side unhandled invalid-header case, distinct from the shared
   client-side transport refusal seen in run 1.
 
-Evidence: `/Users/sac/smalt/popcorn_demo/azurite-spike/error-census.jsonl`
+Evidence: `<SMALT_ROOT>/popcorn_demo/azurite-spike/error-census.jsonl`
 (census harness: `error-census.mjs`, W30-D receipt: `RECEIPT.md`).

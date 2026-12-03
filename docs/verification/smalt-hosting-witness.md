@@ -37,4 +37,4 @@ Falsifier: `H=nonexistent-smalt-zz.fnox.io` yields empty dig, prints BLOCKED, ex
 
 ## See Also
 
-`/Users/sac/fnox/docs/setup/fnox-io-domain.md`, `docs/DEV_ENV.md`
+`$FNOX_ROOT/docs/setup/fnox-io-domain.md`, `docs/DEV_ENV.md`

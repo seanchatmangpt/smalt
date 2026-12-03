@@ -40,7 +40,7 @@ for cid, (name, cls, maj) in KANO_ATTRS.items():
         rows.append({"kano_id": cid, "kano_name": name, "resp_id": f"R{i:02d}",
                      "func": f, "dys": d})
 
-with open("/Users/sac/smalt/docs/dmedi-bb-curriculum/modules/04-voice-of-customer/data/kano-responses.csv", "w", newline="") as fh:
+with open(__import__("os").environ.get("SMALT_ROOT", ".") + "/docs/dmedi-bb-curriculum/modules/04-voice-of-customer/data/kano-responses.csv", "w", newline="") as fh:
     w = csv.DictWriter(fh, fieldnames=["kano_id", "kano_name", "resp_id", "func", "dys"])
     w.writeheader()
     w.writerows(rows)

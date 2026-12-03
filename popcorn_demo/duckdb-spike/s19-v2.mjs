@@ -296,7 +296,7 @@ const med = (xs) => {
   return s[s.length >> 1];
 };
 const { appendFile } = await import("node:fs/promises");
-const benchFile = process.env.BENCH_S19_FILE ?? "/Users/sac/smalt/popcorn_demo/bench/bench-s19-v2.jsonl";
+const benchFile = process.env.BENCH_S19_FILE ?? "popcorn_demo/bench/bench-s19-v2.jsonl";
 const ts = new Date().toISOString();
 const rowsOut = [];
 let allPass = true;

@@ -68,7 +68,7 @@ const require = createRequire(import.meta.url);
 const candidates = [
   process.env.SMALT_AZURE_BLOB_PKG,
   path.resolve(process.cwd(), "verification/ts/node_modules/@azure/storage-blob"),
-  "/Users/sac/Library/pnpm/global/5/.pnpm/@azure+storage-blob@12.28.0/node_modules/@azure/storage-blob",
+  path.join(process.env.HOME || "", "Library/pnpm/global/5/.pnpm/@azure+storage-blob@12.28.0/node_modules/@azure/storage-blob"),
 ].filter(Boolean);
 
 let sdkPath = null;

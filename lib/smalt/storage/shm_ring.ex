@@ -3,7 +3,7 @@ defmodule Smalt.Storage.ShmRing do
   Portable `MAP_SHARED` shared-memory ring buffer (`ShmRing`) over an isolated
   C11 POSIX Port (`native/shm_ring/smalt_shm_port.c`).
 
-  Wire layout matches `/Users/sac/arcus/internal/ringbuf/shm_ring.go` byte-for-byte:
+  Wire layout matches `arcus/internal/ringbuf/shm_ring.go` byte-for-byte:
   - `1024`-byte header (`Head` at 0, `Tail` at 128, counters at 256..296)
   - `slots * frame_bytes` (`frame_bytes >= 64`, multiple of `64`) starting at offset `1024`.
 

@@ -70,7 +70,7 @@ make install   # builds terraform-provider-azurerm into this dir + writes dev.tf
 
 ```bash
 cd adapters/terraform-provider-smalt/examples/basic
-export TF_CLI_CONFIG_FILE=/Users/sac/smalt/adapters/terraform-provider-smalt/dev.tfrc
+export TF_CLI_CONFIG_FILE=$SMALT_ROOT/adapters/terraform-provider-smalt/dev.tfrc
 terraform init    # succeeds; expect the "Provider development overrides are in effect" warning
 terraform plan    # expect: Plan: 1 to add
 terraform apply   # creates azurerm_resource_group.rg on the smalt plane

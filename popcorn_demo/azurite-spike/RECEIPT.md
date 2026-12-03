@@ -1,6 +1,6 @@
 # RECEIPT — W30-A smalt/Azurite blob-face interop spike
 
-- Repo: /Users/sac/smalt (canonical checkout, no git ops)
+- Repo: <SMALT_ROOT> (canonical checkout, no git ops)
 - Date: 2026-10-21
 - Subject: `popcorn_demo/azurite-spike/` (probe.mjs, package.json, this receipt)
 - Backends: smalt TLS twin `https://127.0.0.1:9444` (account `popcorn`,
@@ -14,8 +14,8 @@
 ## Command
 
 ```
-cd /Users/sac/smalt/popcorn_demo/azurite-spike && \
-NODE_EXTRA_CA_CERTS=/Users/sac/smalt/.smalt/tls/ca-cert.pem node probe.mjs
+cd <SMALT_ROOT>/popcorn_demo/azurite-spike && \
+NODE_EXTRA_CA_CERTS=<SMALT_ROOT>/.smalt/tls/ca-cert.pem node probe.mjs
 ```
 
 ## Interop table (operation | smalt | azurite | match?)

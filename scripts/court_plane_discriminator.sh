@@ -28,7 +28,7 @@ PORT="${1:-9443}"
 CTX="${KCTX:-kind-smalt}"
 NS="${NS:-default}"
 LABEL_SVC="${LABEL_SVC:-smalt-backend-headless}"
-REPO="${REPO:-/Users/sac/smalt}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
 host_owner() { # pid command cwd for the most specific listener on 127.0.0.1:$PORT
   lsof -nP -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | awk -v p=":$PORT" '$9 ~ /127\.0\.0\.1/ || $9 ~ /\*/'

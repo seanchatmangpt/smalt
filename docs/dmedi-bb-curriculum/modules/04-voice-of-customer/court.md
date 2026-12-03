@@ -11,7 +11,7 @@ The executable court re-derives the same pins independently (its own embedded
 Kano table, weight table, gap math) from `data/kano-responses.csv`; the
 deriving script below remains the key-side derivation.
 
-from the repo root `/Users/sac/smalt/docs/dmedi-bb-curriculum`. The court is the
+from the repo root `$SMALT_ROOT/docs/dmedi-bb-curriculum`. The court is the
 same script that derives the solution key, so the key cannot drift from the data.
 
 ## What the court checks (fail-closed)

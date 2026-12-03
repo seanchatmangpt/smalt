@@ -43,17 +43,17 @@ the 4-leg and 20-leg panel states, timer not degraded by the leg growth
 
 ```text
 === RUN 1 ===
-serving /Users/sac/smalt/popcorn_demo/public on 127.0.0.1:51292
+serving <SMALT_ROOT>/popcorn_demo/public on 127.0.0.1:51292
 [console] BROWSER_LEG_ROW {"lane":"browser-legs","boot_ms":402.57,"legs_rendered":4,"ts":"2026-10-21T01:21:45.670Z","poll_deltas_ms":[202.58,199.89]}
 SMOKE_RECEIPT: cosmos_sql=OK(where+order+limit correct); sb_rule=OK(sql filter matched); registry=OK(admitted-type + api-version checks pass); live=OK(endpoints,tenants,sts,subscriptions=1)
 exit=0
 === RUN 2 ===
-serving /Users/sac/smalt/popcorn_demo/public on 127.0.0.1:51323
+serving <SMALT_ROOT>/popcorn_demo/public on 127.0.0.1:51323
 [console] BROWSER_LEG_ROW {"lane":"browser-legs","boot_ms":403.34,"legs_rendered":4,"ts":"2026-10-21T01:21:46.571Z","poll_deltas_ms":[200.98,202.26]}
 SMOKE_RECEIPT: cosmos_sql=OK(where+order+limit correct); sb_rule=OK(sql filter matched); registry=OK(admitted-type + api-version checks pass); live=OK(endpoints,tenants,sts,subscriptions=1)
 exit=0
 === RUN 3 ===
-serving /Users/sac/smalt/popcorn_demo/public on 127.0.0.1:51342
+serving <SMALT_ROOT>/popcorn_demo/public on 127.0.0.1:51342
 [console] BROWSER_LEG_ROW {"lane":"browser-legs","boot_ms":402.57,"legs_rendered":4,"ts":"2026-10-21T01:21:47.469Z","poll_deltas_ms":[202.88,199.6]}
 SMOKE_RECEIPT: cosmos_sql=OK(where+order+limit correct); sb_rule=OK(sql filter matched); registry=OK(admitted-type + api-version checks pass); live=OK(endpoints,tenants,sts,subscriptions=1)
 exit=0

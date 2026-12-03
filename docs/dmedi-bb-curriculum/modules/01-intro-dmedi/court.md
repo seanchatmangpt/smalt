@@ -1,7 +1,7 @@
 # Module 01 Court
 
 **Verdict command** (exit 0 = PASS, exit 1 = FAIL), from the curriculum root
-`/Users/sac/smalt/docs/dmedi-bb-curriculum`:
+`$SMALT_ROOT/docs/dmedi-bb-curriculum`:
 
 ```bash
 python3 modules/01-intro-dmedi/courts/court.py

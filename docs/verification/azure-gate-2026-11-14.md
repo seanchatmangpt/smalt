@@ -9,7 +9,7 @@ PENDING; coordinator runs the command and replaces PENDING with PASS/FAIL.
 ## Command
 
 ```
-cd /Users/sac/smalt
+cd $SMALT_ROOT
 grep -o 'test/[A-Za-z0-9_/.-]*\.exs\?' docs/WIRE_PARITY.md | sort -u > /tmp/wp.txt
 for f in $(cat /tmp/wp.txt); do [ -e "$f" ] || echo "MISSING $f"; done
 for f in $(cat /tmp/wp.txt); do mix test "$f" >/tmp/o.txt 2>&1 && echo "PASS $f" || echo "FAIL $f"; done

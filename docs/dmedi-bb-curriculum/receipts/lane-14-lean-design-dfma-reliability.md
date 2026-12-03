@@ -4,7 +4,7 @@ Standing: **ALIVE** — all four courts executed this session, exit 0, real outp
 
 ## Subject
 
-`/Users/sac/smalt/docs/dmedi-bb-curriculum/` — Lane 14 owned surfaces only:
+`$SMALT_ROOT/docs/dmedi-bb-curriculum/` — Lane 14 owned surfaces only:
 `modules/33-key-lean-concepts/`, `modules/34-lean-design/`, `modules/35-dfma/`,
 `modules/36-intro-reliability/`, MANIFEST rows (4 module rows + 4 dataset rows).
 

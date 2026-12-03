@@ -1,6 +1,6 @@
 # Keys Cross-Check Receipt — Lane 18 (Dataset Registry + Keys Court)
 
-Date: 2026-11-04. Root: `/Users/sac/smalt/docs/dmedi-bb-curriculum/`.
+Date: 2026-11-04. Root: `$SMALT_ROOT/docs/dmedi-bb-curriculum/`.
 Method: waited for tree stabilization (60 s polls on file-inventory hash; STABLE at
 poll 28, 12:02:10, after lanes 01–17 had been appending for ~28 min), then ran the
 court pass on the final tree. Every number below is this session's real output.

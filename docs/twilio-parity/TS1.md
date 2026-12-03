@@ -12,4 +12,4 @@ Assumption: non-lead otype role allowance (ent all; qa principal/revops/vendor/c
 stl principal/revops/client/credit; inv principal/revops/vendor/client); lead otypes only
 their own role.
 
-Rerun (coordinator): ExUnit file test/twilio/core_test.exs from /Users/sac/smalt.
+Rerun (coordinator): ExUnit file test/twilio/core_test.exs from the repo root.

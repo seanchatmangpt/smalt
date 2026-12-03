@@ -2,7 +2,7 @@
 
 Standing: UNVERIFIED
 
-Method: read-only inspection of /Users/sac/smalt (no mix/just/git run; no test executed this lane).
+Method: read-only inspection of the repo root (no mix/just/git run; no test executed this lane).
 HAVE-TESTED = module and live test file exist on disk; pass state is recorded only from the Run result section below (UNVERIFIED until filled).
 Machine-readable: AZ2-matrix.json. Matrix: storage, queue_pubsub, document_db, secrets_kms,
 identity, serverless, logging all HAVE-TESTED by file presence. 0 GAP cells.
@@ -26,7 +26,7 @@ docs/verification/azure-gate-2026-11-14.md.
 
 ## Run result
 
-Command: `mix test test/data_plane test/internal` (cwd /Users/sac/smalt)
+Command: `mix test test/data_plane test/internal` (cwd repo root)
 Exit: PENDING (coordinator fills)  Count: PENDING (N tests, F failures)
 Cells in AZ2-matrix.json move UNVERIFIED -> PASS/FAIL only from this recorded output.
 

@@ -11,4 +11,4 @@ Written offline; not compiled or run (coordinator gates).
 - Assumed policy: role -> lead otype + ent; principal also qa/stl/inv.
 - Refusal order: bad_shape, bad_role, bad_surface, bad_otype, bad_typeid, cross_role.
 
-Rerun (coordinator): cd /Users/sac/smalt && mix test test/routelaw_test.exs
+Rerun (coordinator): mix test test/routelaw_test.exs

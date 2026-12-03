@@ -10,7 +10,7 @@ import csv, sys
 from fractions import Fraction
 from collections import defaultdict
 
-BASE = "/Users/sac/smalt/docs/dmedi-bb-curriculum"
+BASE = __import__("os").environ.get("SMALT_ROOT", ".") + "/docs/dmedi-bb-curriculum"
 D = f"{BASE}/modules/05-qfd/data"
 fail = []
 

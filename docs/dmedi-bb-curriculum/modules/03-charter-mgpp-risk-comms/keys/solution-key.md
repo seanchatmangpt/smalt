@@ -83,7 +83,7 @@ mean 16.07 median 15.8 sd 4.88 max 26.6
 ## Receipts
 
 - Command: `python3 - <<'EOF' ... EOF` with the script above, run from
-  `/Users/sac/smalt/docs/dmedi-bb-curriculum` — exit 0; the output block above
+  `$SMALT_ROOT/docs/dmedi-bb-curriculum` — exit 0; the output block above
   is the captured result (2026-11-04 session).
 - Pinned constants consumed (files cited, not re-derived):
   - $28.50 = $30.00 x (1 - 5% ROS), gap $13.30 — `modules/06-target-costing/

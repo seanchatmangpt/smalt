@@ -1,7 +1,7 @@
 # Module 02 Lab — Re-derive the Define Baselines
 
 30 min (inside the 90-min session). From the curriculum root
-`/Users/sac/smalt/docs/dmedi-bb-curriculum`.
+`$SMALT_ROOT/docs/dmedi-bb-curriculum`.
 
 ## Part 1 — DPMO ladder (12 min)
 

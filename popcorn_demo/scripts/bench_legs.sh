@@ -24,7 +24,7 @@ RUNS="${RUNS:-5}"
 SUBSTRATE_URL="http://127.0.0.1:9443/metadata/endpoints"
 
 # lib.sh: bench_machine_spec only (see schema note above).
-# shellcheck source=/Users/sac/smalt/scripts/bench/lib.sh
+# shellcheck source=../../scripts/bench/lib.sh
 source "${REPO_ROOT}/scripts/bench/lib.sh"
 
 # popcorn_demo pins elixir ~> 1.20 (mix.exs); host PATH may carry an older one.

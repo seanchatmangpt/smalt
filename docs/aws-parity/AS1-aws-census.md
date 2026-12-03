@@ -2,7 +2,7 @@
 
 Standing: UNVERIFIED
 
-Census of AWS surfaces in `/Users/sac/smalt/lib` (grep-derived, not executed this lane).
+Census of AWS surfaces in `lib` (grep-derived, not executed this lane).
 
 | Service | State | Locus |
 |---|---|---|
