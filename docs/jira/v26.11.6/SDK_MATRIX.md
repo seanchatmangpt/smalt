@@ -42,17 +42,17 @@ Surfaces whose wire fence is witnessed by a capability receipt (standing line, z
 | surface | grounded | receipt | standing | status |
 |---|---|---|---|---|
 | appconfig-kv | ok | docs/jira/v26.10.16/receipts/cap-appconfig-kv.md | PARTIAL_ALIVE | **PASS-PARTIAL** |
-| monitor-metrics | FAIL | docs/jira/v26.10.16/receipts/cap-monitor-metrics.md | PARTIAL_ALIVE | **MISSING** |
-| eh-consumergroups | FAIL | docs/jira/v26.10.16/receipts/cap-eh-consumergroups.md | PASS | **MISSING** |
-| eventgrid-topics-arm | FAIL | docs/jira/v26.10.16/receipts/cap-eventgrid-topics.md | PARTIAL_ALIVE | **MISSING** |
-| blob-snapshot-metadata | FAIL | docs/jira/v26.10.16/receipts/cap-blob-snapshot-metadata.md | PASS | **MISSING** |
+| monitor-metrics | ok | docs/jira/v26.10.16/receipts/cap-monitor-metrics.md | PARTIAL_ALIVE | **PASS-PARTIAL** |
+| eh-consumergroups | ok | docs/jira/v26.10.16/receipts/cap-eh-consumergroups.md | PASS | **PASS** |
+| eventgrid-topics-arm | ok | docs/jira/v26.10.16/receipts/cap-eventgrid-topics.md | PARTIAL_ALIVE | **PASS-PARTIAL** |
+| blob-snapshot-metadata | ok | docs/jira/v26.10.16/receipts/cap-blob-snapshot-metadata.md | PASS | **PASS** |
 | cosmos-throughput | ok | docs/jira/v26.10.16/receipts/r118-cosmos-put-replace.md | PASS | **PASS** |
 | sb-eh-2024-children | ok | docs/jira/v26.10.16/receipts/cap-sb-eh-apiversion-2024.md | PASS | **PASS** |
 | kv-deletedkeys-lifecycle | ok | docs/jira/v26.10.19/receipts/kd117-kv-deletedkeys-plane-tbd.md | UNKNOWN | **REGISTERED-DIVERGENCE** |
 | sb-schedule | ok | docs/jira/v26.10.19/receipts/kd118-sb-schedulemessage-501-tbd.md | ALIVE | **REGISTERED-DIVERGENCE** |
 | blob-snapshot-list | ok | docs/jira/v26.10.19/receipts/kd107-blob-snapshots-tbd.md | ALIVE | **PASS** |
 | policy-exemption-armcase | ok | docs/jira/v26.10.19/receipts/kd112-policy-exemptions-initiatives.md | PASS | **PASS** |
-| tags-at-scope | FAIL | docs/jira/v26.10.19/receipts/c13-router-kd111-lro-kd113-tags-leg.md | ALIVE | **MISSING** |
+| tags-at-scope | ok | docs/jira/v26.10.19/receipts/c13-router-kd111-lro-kd113-tags-leg.md | ALIVE | **PASS** |
 | lro-namespace-put | ok | docs/jira/v26.10.19/receipts/kd111-arm-lro-narrow-tbd.md | UNVERIFIED | **PASS** |
 | appconfig-snapshots | ok | docs/jira/v26.10.19/receipts/v261019-capability-wave3.md | UNVERIFIED | **REGISTERED-DIVERGENCE** |
 
@@ -86,8 +86,3 @@ registered=11 registered_total=14(+3 from verification/ts/sb-extra.probe.cjs) re
 - sentinel/py: MISSING receipt py-resourcegraph-monitor.md
 - resource-graph/py: MISSING receipt py-resourcegraph-monitor.md
 - servicebus/census: CRC FAIL registered=11 registered_total=14 claimed=None extra[verification/ts/sb-extra.probe.cjs]=3
-- monitor-metrics/cap: ground keywords absent from lib/ (surface not implemented)
-- eh-consumergroups/cap: ground keywords absent from lib/ (surface not implemented)
-- eventgrid-topics-arm/cap: ground keywords absent from lib/ (surface not implemented)
-- blob-snapshot-metadata/cap: ground keywords absent from lib/ (surface not implemented)
-- tags-at-scope/cap: ground keywords absent from lib/ (surface not implemented)
