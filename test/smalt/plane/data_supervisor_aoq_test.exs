@@ -51,8 +51,14 @@ defmodule Smalt.Plane.DataSupervisorAoqTest do
   end
 
   setup do
+    prev_aoq = Application.get_env(:smalt, :aoq)
+
     on_exit(fn ->
-      Application.delete_env(:smalt, :aoq)
+      if is_nil(prev_aoq) do
+        Application.delete_env(:smalt, :aoq)
+      else
+        Application.put_env(:smalt, :aoq, prev_aoq)
+      end
 
       # Clean any dynamically-started subtree: stop it under the plane
       # supervisor so the named singletons never leak into sibling tests.

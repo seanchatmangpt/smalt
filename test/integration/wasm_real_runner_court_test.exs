@@ -82,6 +82,23 @@ defmodule Smalt.Integration.WasmRealRunnerCourtTest do
       # Config-only swap (WASM-1 contract): point :wasm_runner_path at the
       # real runner as a program+args list; :wasm_binary_path stays unset so
       # the worker keeps the stub-mode wire shape.
+      prev_runner = Application.get_env(:smalt, :wasm_runner_path)
+      prev_binary = Application.get_env(:smalt, :wasm_binary_path)
+
+      on_exit(fn ->
+        if is_nil(prev_runner) do
+          Application.delete_env(:smalt, :wasm_runner_path)
+        else
+          Application.put_env(:smalt, :wasm_runner_path, prev_runner)
+        end
+
+        if is_nil(prev_binary) do
+          Application.delete_env(:smalt, :wasm_binary_path)
+        else
+          Application.put_env(:smalt, :wasm_binary_path, prev_binary)
+        end
+      end)
+
       Application.put_env(:smalt, :wasm_runner_path, [
         @runner_bin,
         "--wasm",
@@ -90,8 +107,6 @@ defmodule Smalt.Integration.WasmRealRunnerCourtTest do
         observed_digest
       ])
       Application.delete_env(:smalt, :wasm_binary_path)
-
-      on_exit(fn -> Application.delete_env(:smalt, :wasm_runner_path) end)
 
       start_supervised!({Pool, size: 2, timeout_ms: 10_000})
       {:ok, digest: observed_digest, snapshot: snapshot}

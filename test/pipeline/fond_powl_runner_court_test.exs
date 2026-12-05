@@ -479,7 +479,20 @@ defmodule Smalt.FondPowl.RunnerCourtTest do
       assert {:crash, {fond_receive_timeout, info}} = result
       assert info.timeout_ms == 100
       assert info.plan == tasks()
-      assert elapsed_ms < 5_000
+
+      # Ratio fence: the 100ms timeout plus a multiple of a sleep-free
+      # baseline (min-of-3 normal runs of the same plan).
+      baseline_ms =
+        1..3
+        |> Enum.map(fn _ ->
+          {us, {:ok, _}} = :timer.tc(fn -> :smalt_fond_powl_runner.run(opts()) end)
+          div(us, 1000)
+        end)
+        |> Enum.min()
+        |> max(1)
+
+      assert elapsed_ms <= 100 + 100 * baseline_ms,
+             "hang run #{elapsed_ms}ms vs 100ms timeout + 100x baseline #{baseline_ms}ms"
 
       # Legitimacy: default (no :timeout opt) stays unbounded — but the
       # leg is still witnessed through Task with an outer bound so the

@@ -16,6 +16,16 @@ defmodule Smalt.Identity.OidcIdpTest do
   @redirect "http://localhost:3000/callback"
 
   setup_all do
+    prev_port = Application.get_env(:smalt, :oidc_port)
+
+    on_exit(fn ->
+      if prev_port == nil do
+        Application.delete_env(:smalt, :oidc_port)
+      else
+        Application.put_env(:smalt, :oidc_port, prev_port)
+      end
+    end)
+
     port = start_server()
     {:ok, %{port: port}}
   end

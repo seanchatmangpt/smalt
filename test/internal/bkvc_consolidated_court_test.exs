@@ -24,6 +24,20 @@ defmodule Smalt.Test.Internal.BkvcConsolidatedCourtTest do
 
   @cert_cfg :smalt |> Application.get_env(:x_arr_cert, [])
 
+  setup do
+    prev_cert = Application.get_env(:smalt, :x_arr_cert)
+
+    on_exit(fn ->
+      if prev_cert == nil do
+        Application.delete_env(:smalt, :x_arr_cert)
+      else
+        Application.put_env(:smalt, :x_arr_cert, prev_cert)
+      end
+    end)
+
+    :ok
+  end
+
   # ------------------------------------------------------------------
   # COURT-ATOM-CLAMP (JA-R3 D1)
   # ------------------------------------------------------------------

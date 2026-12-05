@@ -17,6 +17,18 @@ defmodule Smalt.Integration.KvEcCreateTest do
   @api_version "7.4"
   @token_key :kd126_sts_token
 
+  setup_all do
+    prev_tok = :persistent_term.get(:kd126_sts_token, nil)
+
+    on_exit(fn ->
+      if prev_tok == nil,
+        do: :persistent_term.erase(:kd126_sts_token),
+        else: :persistent_term.put(:kd126_sts_token, prev_tok)
+    end)
+
+    :ok
+  end
+
   test "EC create -> ES256 sign -> verify true -> tampered verify false" do
     {base, cert} = twin()
     name = "kd126-#{System.system_time(:millisecond)}"
@@ -147,7 +159,7 @@ defmodule Smalt.Integration.KvEcCreateTest do
   defp authed(method, base, cert, path, body) do
     case request(method, base, cert, path, body) do
       {401, _} ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:kd126_sts_token, fetch_sts_token(base, cert))
         request(method, base, cert, path, body)
 
       other ->

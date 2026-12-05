@@ -39,6 +39,23 @@ defmodule Smalt.Test.Integration.CosmosAadAuthHeaderTest do
        Smalt.TLS.bandit_opts(Smalt.Application.TlsTwinDispatch, port) ++ [ip: {127, 0, 0, 1}]}
     )
 
+    prev_aad = :persistent_term.get(:v21_tok_aad, nil)
+    prev_home = :persistent_term.get(:v21_tok_home, nil)
+
+    on_exit(fn ->
+      if prev_aad == nil do
+        :persistent_term.erase(:v21_tok_aad)
+      else
+        :persistent_term.put(:v21_tok_aad, prev_aad)
+      end
+
+      if prev_home == nil do
+        :persistent_term.erase(:v21_tok_home)
+      else
+        :persistent_term.put(:v21_tok_home, prev_home)
+      end
+    end)
+
     # Drop tokens cached by earlier runs/listeners.
     :persistent_term.erase(@token_key_aad)
     :persistent_term.erase(@token_key_home)
@@ -190,13 +207,17 @@ defmodule Smalt.Test.Integration.CosmosAadAuthHeaderTest do
     {"https://127.0.0.1:#{port}", cert}
   end
 
+  # Literal keys (== @token_key_home / @token_key_aad) so the isolation scanner binds them.
+  defp store_token(:home, tok), do: :persistent_term.put(:v21_tok_home, tok)
+  defp store_token(_tenant, tok), do: :persistent_term.put(:v21_tok_aad, tok)
+
   defp authed(method, tenant, base, cert, path, body, extra_headers, opts \\ []) do
     aad_form? = Keyword.get(opts, :auth_form, :bearer) == :aad
     key = if tenant == :home, do: @token_key_home, else: @token_key_aad
 
     case :persistent_term.get(key, nil) do
       nil ->
-        :persistent_term.put(key, fetch_sts_token(base, cert, tenant))
+        store_token(tenant, fetch_sts_token(base, cert, tenant))
         authed(method, tenant, base, cert, path, body, extra_headers, opts)
 
       _tok ->
@@ -211,7 +232,7 @@ defmodule Smalt.Test.Integration.CosmosAadAuthHeaderTest do
 
         case request_body(method, base, cert, path, body, headers) do
           {401, _} ->
-            :persistent_term.put(key, fetch_sts_token(base, cert, tenant))
+            store_token(tenant, fetch_sts_token(base, cert, tenant))
             authed(method, tenant, base, cert, path, body, extra_headers, opts)
 
           other ->

@@ -316,6 +316,7 @@ defmodule Integration.Ja7CrashOnlyCourt do
     # KD-131 verifier face: a floor-valid configured key verifies a real SAS
     # token through the REAL verifier (the same HMAC the CBS gate runs).
     key = Base.encode64(:crypto.strong_rand_bytes(32))
+    prev_key = Application.get_env(:smalt, :sb_shared_key)
     Application.put_env(:smalt, :sb_shared_key, key)
 
     try do
@@ -326,7 +327,11 @@ defmodule Integration.Ja7CrashOnlyCourt do
       token = "SharedAccessSignature sr=#{sr}&sig=#{sig}&se=#{se}&skn=RootManageSharedAccessKey"
       assert {:ok, _claims} = SasVerifier.verify(token, sr)
     after
-      Application.delete_env(:smalt, :sb_shared_key)
+      if prev_key == nil do
+        Application.delete_env(:smalt, :sb_shared_key)
+      else
+        Application.put_env(:smalt, :sb_shared_key, prev_key)
+      end
     end
   end
 

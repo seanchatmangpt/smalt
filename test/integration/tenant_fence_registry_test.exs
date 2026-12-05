@@ -24,6 +24,32 @@ defmodule Smalt.Test.Integration.TenantFenceRegistryTest do
   @token_key_b :tenant_registry_tok_b
   @token_key_home :tenant_registry_tok_home
 
+  setup_all do
+    prev_a = :persistent_term.get(:tenant_registry_tok_a, nil)
+    prev_b = :persistent_term.get(:tenant_registry_tok_b, nil)
+    prev_home = :persistent_term.get(:tenant_registry_tok_home, nil)
+
+    on_exit(fn ->
+      if prev_a == nil,
+        do: :persistent_term.erase(:tenant_registry_tok_a),
+        else: :persistent_term.put(:tenant_registry_tok_a, prev_a)
+
+      if prev_b == nil,
+        do: :persistent_term.erase(:tenant_registry_tok_b),
+        else: :persistent_term.put(:tenant_registry_tok_b, prev_b)
+
+      if prev_home == nil,
+        do: :persistent_term.erase(:tenant_registry_tok_home),
+        else: :persistent_term.put(:tenant_registry_tok_home, prev_home)
+    end)
+
+    :ok
+  end
+
+  defp put_token(:a, tok), do: :persistent_term.put(:tenant_registry_tok_a, tok)
+  defp put_token(:b, tok), do: :persistent_term.put(:tenant_registry_tok_b, tok)
+  defp put_token(:home, tok), do: :persistent_term.put(:tenant_registry_tok_home, tok)
+
   test "tenant B lists zero of tenant A's dbs and colls, and sees its own" do
     {base, cert} = twin()
     ts = System.system_time(:millisecond)
@@ -150,13 +176,13 @@ defmodule Smalt.Test.Integration.TenantFenceRegistryTest do
 
     case :persistent_term.get(key, nil) do
       nil ->
-        :persistent_term.put(key, fetch_sts_token(base, cert, tenant))
+        put_token(tenant, fetch_sts_token(base, cert, tenant))
         authed(method, tenant, base, cert, path, body, extra_headers)
 
       _tok ->
         case request_body(method, base, cert, path, body, extra_headers ++ auth_header(key)) do
           {401, _} ->
-            :persistent_term.put(key, fetch_sts_token(base, cert, tenant))
+            put_token(tenant, fetch_sts_token(base, cert, tenant))
             request_body(method, base, cert, path, body, extra_headers ++ auth_header(key))
 
           other ->

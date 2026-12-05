@@ -8,19 +8,19 @@ defmodule Smalt.WebPubSub.AccessKeyFallbackTest do
 
   setup do
     env = System.get_env(@env)
-    cfg = Application.fetch_env(:smalt, @cfg)
+    cfg = Application.fetch_env(:smalt, :web_pubsub_access_key)
 
     on_exit(fn ->
       if env, do: System.put_env(@env, env), else: System.delete_env(@env)
 
       case cfg do
-        {:ok, v} -> Application.put_env(:smalt, @cfg, v)
-        :error -> Application.delete_env(:smalt, @cfg)
+        {:ok, v} -> Application.put_env(:smalt, :web_pubsub_access_key, v)
+        :error -> Application.delete_env(:smalt, :web_pubsub_access_key)
       end
     end)
 
     System.delete_env(@env)
-    Application.delete_env(:smalt, @cfg)
+    Application.delete_env(:smalt, :web_pubsub_access_key)
     :ok
   end
 
@@ -31,12 +31,12 @@ defmodule Smalt.WebPubSub.AccessKeyFallbackTest do
   end
 
   test "configured access key is returned" do
-    Application.put_env(:smalt, @cfg, "explicit-test-key")
+    Application.put_env(:smalt, :web_pubsub_access_key, "explicit-test-key")
     assert Smalt.Secrets.fetch!(@env, @cfg) == "explicit-test-key"
   end
 
   test "env access key overrides config" do
-    Application.put_env(:smalt, @cfg, "config-key")
+    Application.put_env(:smalt, :web_pubsub_access_key, "config-key")
     System.put_env(@env, "env-key")
     assert Smalt.Secrets.fetch!(@env, @cfg) == "env-key"
   end

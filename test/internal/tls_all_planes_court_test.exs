@@ -33,6 +33,22 @@ defmodule Smalt.Test.Internal.TlsAllPlanesCourtTest do
     # The default egress https port is the documented 8445 adjacency (pinned
     # with the key absent; config/test.exs installs a probed-free port).
     prior_port = Application.get_env(:smalt, :egress_tls_port)
+    prior_tls_all = Application.get_env(:smalt, :tls_all_planes)
+
+    on_exit(fn ->
+      if is_nil(prior_port) do
+        Application.delete_env(:smalt, :egress_tls_port)
+      else
+        Application.put_env(:smalt, :egress_tls_port, prior_port)
+      end
+
+      if is_nil(prior_tls_all) do
+        Application.delete_env(:smalt, :tls_all_planes)
+      else
+        Application.put_env(:smalt, :tls_all_planes, prior_tls_all)
+      end
+    end)
+
     Application.delete_env(:smalt, :egress_tls_port)
     assert Smalt.TLS.egress_tls_port() == 8445
     Application.put_env(:smalt, :egress_tls_port, prior_port)
@@ -43,9 +59,16 @@ defmodule Smalt.Test.Internal.TlsAllPlanesCourtTest do
 
   test "on-state: gate true and bandit_opts yields a real :https listener spec" do
     prior_env = System.get_env("SMALT_TLS_ALL_PLANES")
+    prior_tls_all = Application.get_env(:smalt, :tls_all_planes)
 
     on_exit(fn ->
       if prior_env, do: System.put_env("SMALT_TLS_ALL_PLANES", prior_env)
+
+      if is_nil(prior_tls_all) do
+        Application.delete_env(:smalt, :tls_all_planes)
+      else
+        Application.put_env(:smalt, :tls_all_planes, prior_tls_all)
+      end
     end)
 
     System.delete_env("SMALT_TLS_ALL_PLANES")

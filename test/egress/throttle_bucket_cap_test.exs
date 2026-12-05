@@ -5,9 +5,15 @@ defmodule Smalt.Egress.ThrottleBucketCapTest do
 
   setup do
     ThrottlePlug.reset!()
+    prev = Application.get_env(:smalt, :throttle_bucket_cap)
 
     on_exit(fn ->
-      Application.delete_env(:smalt, :throttle_bucket_cap)
+      if prev == nil do
+        Application.delete_env(:smalt, :throttle_bucket_cap)
+      else
+        Application.put_env(:smalt, :throttle_bucket_cap, prev)
+      end
+
       ThrottlePlug.reset!()
     end)
 

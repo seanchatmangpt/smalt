@@ -133,6 +133,16 @@ defmodule Integration.AmqpKd131TriageTest do
   test "KD-131: a floor-valid configured shared key verifies a real SAS token" do
     key = Base.encode64(:crypto.strong_rand_bytes(32))
 
+    prev_key = Application.get_env(:smalt, :sb_shared_key)
+
+    on_exit(fn ->
+      if is_nil(prev_key) do
+        Application.delete_env(:smalt, :sb_shared_key)
+      else
+        Application.put_env(:smalt, :sb_shared_key, prev_key)
+      end
+    end)
+
     Application.put_env(:smalt, :sb_shared_key, key)
 
     try do

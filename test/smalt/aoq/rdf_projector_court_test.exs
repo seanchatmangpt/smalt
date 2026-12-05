@@ -110,6 +110,16 @@ defmodule Smalt.Aoq.RdfProjectorCourtTest do
       digest -> assert is_binary(digest) and byte_size(digest) == 64
     end
 
+    shacl_prev = Application.get_env(:smalt, :graphlaw_shacl)
+
+    on_exit(fn ->
+      if shacl_prev == nil do
+        Application.delete_env(:smalt, :graphlaw_shacl)
+      else
+        Application.put_env(:smalt, :graphlaw_shacl, shacl_prev)
+      end
+    end)
+
     Application.put_env(:smalt, :graphlaw_shacl, manifest_path: @manifest_path)
 
     name =

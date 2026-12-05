@@ -56,7 +56,14 @@ defmodule Smalt.Integration.ChaosInjectorsTest do
       {:error, {:already_started, _}} -> :ok
     end
 
-    prev = Map.new(@flags, &{&1, Application.get_env(:smalt, &1)})
+    prev = [
+      sb_chaos_detach_after: Application.get_env(:smalt, :sb_chaos_detach_after),
+      sb_chaos_starve_credits: Application.get_env(:smalt, :sb_chaos_starve_credits),
+      sb_chaos_session_timeout_ms: Application.get_env(:smalt, :sb_chaos_session_timeout_ms),
+      eh_chaos_detach_after: Application.get_env(:smalt, :eh_chaos_detach_after),
+      eh_chaos_starve_credits: Application.get_env(:smalt, :eh_chaos_starve_credits),
+      eh_chaos_session_timeout_ms: Application.get_env(:smalt, :eh_chaos_session_timeout_ms)
+    ]
 
     # Boot-eval discipline: every court boots from a flags-OFF substrate.
     for f <- @flags, do: Application.put_env(:smalt, f, nil)

@@ -52,7 +52,13 @@ defmodule InternalTier.ProcessIteratorCourtTest do
     on_exit(fn -> Enum.each(pids, &Process.exit(&1, :kill)) end)
 
     heap_before = Smalt.ProcessIter.caller_heap_words()
-    :ets.new(@table, [:set, :named_table, :public])
+    on_exit(fn ->
+      if :ets.whereis(:process_iterator_court_census) != :undefined do
+        :ets.delete(:process_iterator_court_census)
+      end
+    end)
+
+    :ets.new(:process_iterator_court_census, [:set, :named_table, :public])
     census_visit(Smalt.ProcessIter.iterator())
     heap_after = Smalt.ProcessIter.caller_heap_words()
     delta_iter = heap_after - heap_before

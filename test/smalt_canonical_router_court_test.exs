@@ -11,6 +11,20 @@ defmodule Smalt.CanonicalRouterCourtTest do
   @collection "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Network/dnsResolverPolicies/drp1/dnssecurityrules?api-version=2025-05-01"
   @existing_face "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks/vnet1?api-version=2021-04-01"
 
+  setup do
+    prev_gateway = Application.get_env(:smalt, :ash_gateway)
+
+    on_exit(fn ->
+      if prev_gateway == nil do
+        Application.delete_env(:smalt, :ash_gateway)
+      else
+        Application.put_env(:smalt, :ash_gateway, prev_gateway)
+      end
+    end)
+
+    :ok
+  end
+
   defp dispatch(method, path, body \\ nil) do
     body_binary = body && Jason.encode!(body)
 

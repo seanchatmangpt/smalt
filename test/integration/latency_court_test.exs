@@ -26,7 +26,16 @@ defmodule Smalt.Egress.LatencyCourtTest do
 
   setup do
     # Lane default restored after every cell; no leakage across tests.
-    on_exit(fn -> Application.put_env(:smalt, :latency, :off) end)
+    prev_latency = Application.get_env(:smalt, :latency)
+
+    on_exit(fn ->
+      if is_nil(prev_latency) do
+        Application.delete_env(:smalt, :latency)
+      else
+        Application.put_env(:smalt, :latency, prev_latency)
+      end
+    end)
+
     :ok
   end
 

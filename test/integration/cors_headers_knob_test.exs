@@ -24,27 +24,39 @@ defmodule Smalt.Integration.CorsHeadersKnobTest do
   end
 
   # "*" is explicit opt-in only; the default is the loopback allowlist.
-  defp with_wildcard_origins do
-    keys = [:cors_allowed_origins, :arm_cors_origins, :egress_cors_origins]
-    saved = for k <- keys, do: {k, Application.get_env(:smalt, k)}
-    for k <- keys, do: Application.delete_env(:smalt, k)
-    Application.put_env(:smalt, :cors_allowed_origins, ["*"])
+  # Saves the three origin knobs (literal keys), clears them, and registers a
+  # nil-preserving on_exit restore of each.
+  defp stash_origin_knobs do
+    prev_allowed = Application.get_env(:smalt, :cors_allowed_origins)
+    prev_arm = Application.get_env(:smalt, :arm_cors_origins)
+    prev_egress = Application.get_env(:smalt, :egress_cors_origins)
+
+    Application.delete_env(:smalt, :cors_allowed_origins)
+    Application.delete_env(:smalt, :arm_cors_origins)
+    Application.delete_env(:smalt, :egress_cors_origins)
 
     on_exit(fn ->
-      for {k, v} <- saved do
-        if v == nil, do: Application.delete_env(:smalt, k), else: Application.put_env(:smalt, k, v)
-      end
+      if prev_allowed == nil,
+        do: Application.delete_env(:smalt, :cors_allowed_origins),
+        else: Application.put_env(:smalt, :cors_allowed_origins, prev_allowed)
+
+      if prev_arm == nil,
+        do: Application.delete_env(:smalt, :arm_cors_origins),
+        else: Application.put_env(:smalt, :arm_cors_origins, prev_arm)
+
+      if prev_egress == nil,
+        do: Application.delete_env(:smalt, :egress_cors_origins),
+        else: Application.put_env(:smalt, :egress_cors_origins, prev_egress)
     end)
   end
 
-  test "default (no config) refuses a non-loopback origin on arm and egress" do
-    keys = [:cors_allowed_origins, :arm_cors_origins, :egress_cors_origins]
-    saved = for k <- keys, do: {k, Application.get_env(:smalt, k)}
-    for k <- keys, do: Application.delete_env(:smalt, k)
+  defp with_wildcard_origins do
+    stash_origin_knobs()
+    Application.put_env(:smalt, :cors_allowed_origins, ["*"])
+  end
 
-    on_exit(fn ->
-      for {k, v} <- saved, v != nil, do: Application.put_env(:smalt, k, v)
-    end)
+  test "default (no config) refuses a non-loopback origin on arm and egress" do
+    stash_origin_knobs()
 
     for conn <- [arm_preflight(), egress_preflight("/keys/test-key")] do
       refute Enum.any?(conn.resp_headers, fn {k, _} -> k == "access-control-allow-origin" end)

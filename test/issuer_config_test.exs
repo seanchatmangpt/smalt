@@ -23,9 +23,17 @@ defmodule Smalt.IssuerConfigTest do
   # Deterministic env: each test starts from the config-off default, and the
   # env is removed after the suite so later suites see the default.
   setup do
-    Application.delete_env(:smalt, :issuer_host)
+    prev_issuer = Application.get_env(:smalt, :issuer_host)
 
-    on_exit(fn -> Application.delete_env(:smalt, :issuer_host) end)
+    on_exit(fn ->
+      if prev_issuer == nil do
+        Application.delete_env(:smalt, :issuer_host)
+      else
+        Application.put_env(:smalt, :issuer_host, prev_issuer)
+      end
+    end)
+
+    Application.delete_env(:smalt, :issuer_host)
 
     :ok
   end

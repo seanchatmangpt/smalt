@@ -266,8 +266,17 @@ defmodule Smalt.Integration.SwarmCourtTest do
         {name, %{pid: pid, node: node}}
       end)
 
+    prev_swarm = :persistent_term.get(:swarm_court_swarm, nil)
     :persistent_term.put(:swarm_court_swarm, swarm)
-    on_exit(fn -> :persistent_term.erase(:swarm_court_swarm) end)
+
+    on_exit(fn ->
+      if prev_swarm == nil do
+        :persistent_term.erase(:swarm_court_swarm)
+      else
+        :persistent_term.put(:swarm_court_swarm, prev_swarm)
+      end
+    end)
+
     on_exit(fn -> Enum.each(swarm, fn {_n, s} -> stop_peer(s.pid) end) end)
 
     # All-pairs mesh: each peer pings every other peer (full names).

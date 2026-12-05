@@ -15,9 +15,16 @@ defmodule Smalt.Internal.EhThrottleWiringTest do
   setup do
     hub = "t30-throttle-#{System.unique_integer([:positive])}"
 
+    prev = Application.get_env(:smalt, :eh_ingress_quota)
+
     on_exit(fn ->
       EhThrottle.clear(hub)
-      Application.put_env(:smalt, :eh_ingress_quota, nil)
+
+      if prev == nil do
+        Application.delete_env(:smalt, :eh_ingress_quota)
+      else
+        Application.put_env(:smalt, :eh_ingress_quota, prev)
+      end
     end)
 
     Application.put_env(:smalt, :eh_ingress_quota, nil)

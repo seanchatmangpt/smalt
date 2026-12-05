@@ -447,6 +447,12 @@ defmodule SmaltTest.KafkaGroupCourtTest do
 
     # Readiness: Log + GroupManager live and the produce path armed (no test
     # guard left over), observed on real state, bounded.
+    prev_guard = Application.get_env(:smalt, :kafka_guard)
+
+    on_exit(fn ->
+      if prev_guard != nil, do: Application.put_env(:smalt, :kafka_guard, prev_guard)
+    end)
+
     Application.delete_env(:smalt, :kafka_guard)
 
     wait_until(fn ->

@@ -12,7 +12,19 @@
 defmodule Smalt.Test.Internal.Kv404TypedErrorTest do
   use ExUnit.Case, async: false
 
-  @token_key :kv404_sts_token
+  setup do
+    prev_token = :persistent_term.get(:kv404_sts_token, nil)
+
+    on_exit(fn ->
+      if prev_token == nil do
+        :persistent_term.erase(:kv404_sts_token)
+      else
+        :persistent_term.put(:kv404_sts_token, prev_token)
+      end
+    end)
+
+    :ok
+  end
 
   test "GET/DELETE on a missing kv answers 404 KvNotFound JSON, not 500" do
     {base, cert} = twin()
@@ -58,7 +70,7 @@ defmodule Smalt.Test.Internal.Kv404TypedErrorTest do
   defp authed(method, base, cert, path, body) do
     case request(method, base, cert, path, body) do
       401 ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:kv404_sts_token,fetch_sts_token(base, cert))
         request(method, base, cert, path, body)
 
       status ->
@@ -69,7 +81,7 @@ defmodule Smalt.Test.Internal.Kv404TypedErrorTest do
   defp authed_body(method, base, cert, path, extra_headers) do
     case request_body(method, base, cert, path, nil, extra_headers) do
       {401, _} ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:kv404_sts_token,fetch_sts_token(base, cert))
         request_body(method, base, cert, path, nil, extra_headers)
 
       other ->
@@ -144,7 +156,7 @@ defmodule Smalt.Test.Internal.Kv404TypedErrorTest do
   defp header_args(headers), do: Enum.flat_map(headers, &["-H", &1])
 
   defp auth_header do
-    case :persistent_term.get(@token_key, nil) do
+    case :persistent_term.get(:kv404_sts_token, nil) do
       nil -> ["-H", "Authorization: Bearer anonymous-probe"]
       tok -> ["-H", "Authorization: Bearer #{tok}"]
     end

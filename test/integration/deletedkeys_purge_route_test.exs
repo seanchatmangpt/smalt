@@ -21,7 +21,19 @@ defmodule Smalt.Test.Internal.DeletedkeysPurgeRouteTest do
   use ExUnit.Case, async: false
 
   @api_version "7.4"
-  @token_key :w3e_purge_sts_token
+  setup do
+    prev_token = :persistent_term.get(:w3e_purge_sts_token, nil)
+
+    on_exit(fn ->
+      if prev_token == nil do
+        :persistent_term.erase(:w3e_purge_sts_token)
+      else
+        :persistent_term.put(:w3e_purge_sts_token, prev_token)
+      end
+    end)
+
+    :ok
+  end
 
   test "purge rides bare DELETE /deletedkeys/:name over the TLS twin (204), post-purge 404" do
     port = Application.fetch_env!(:smalt, :arm_tls_port)
@@ -55,7 +67,7 @@ defmodule Smalt.Test.Internal.DeletedkeysPurgeRouteTest do
   defp authed(method, base, cert, path) do
     case request(method, base, cert, path) do
       401 ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:w3e_purge_sts_token,fetch_sts_token(base, cert))
         request(method, base, cert, path)
 
       status ->
@@ -95,7 +107,7 @@ defmodule Smalt.Test.Internal.DeletedkeysPurgeRouteTest do
   end
 
   defp bearer_or_anonymous do
-    case :persistent_term.get(@token_key, nil) do
+    case :persistent_term.get(:w3e_purge_sts_token, nil) do
       nil -> "Bearer anonymous-probe"
       tok -> "Bearer #{tok}"
     end

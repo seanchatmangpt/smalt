@@ -156,6 +156,16 @@ defmodule Smalt.Integration.GraphlawCanonicalShapesCourtTest do
       digest -> assert is_binary(digest) and byte_size(digest) == 64
     end
 
+    prev_shacl = Application.get_env(:smalt, :graphlaw_shacl)
+
+    on_exit(fn ->
+      if prev_shacl == nil do
+        Application.delete_env(:smalt, :graphlaw_shacl)
+      else
+        Application.put_env(:smalt, :graphlaw_shacl, prev_shacl)
+      end
+    end)
+
     Application.put_env(:smalt, :graphlaw_shacl, manifest_path: @manifest_path)
 
     name =

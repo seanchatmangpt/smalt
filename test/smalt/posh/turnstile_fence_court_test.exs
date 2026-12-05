@@ -35,6 +35,8 @@ defmodule Smalt.Posh.TurnstileFenceCourtTest do
 
     log = :"fence_log_#{:erlang.unique_integer([:positive])}"
 
+    prev_fence = Application.get_env(:smalt, :turnstile_fence)
+
     Application.put_env(:smalt, :turnstile_fence,
       enabled: true,
       log_name: log,
@@ -42,7 +44,12 @@ defmodule Smalt.Posh.TurnstileFenceCourtTest do
     )
 
     on_exit(fn ->
-      Application.delete_env(:smalt, :turnstile_fence)
+      if prev_fence == nil do
+        Application.delete_env(:smalt, :turnstile_fence)
+      else
+        Application.put_env(:smalt, :turnstile_fence, prev_fence)
+      end
+
       File.rm_rf!(dir)
     end)
 

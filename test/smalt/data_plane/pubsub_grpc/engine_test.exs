@@ -6,6 +6,16 @@ defmodule Smalt.PubSubGrpc.EngineTest do
 
   setup do
     dir = Path.join("tmp/pubsub_test", Integer.to_string(System.unique_integer([:positive])))
+    prev_dir = Application.get_env(:smalt, :pubsub_registry_dir)
+
+    on_exit(fn ->
+      if is_nil(prev_dir) do
+        Application.delete_env(:smalt, :pubsub_registry_dir)
+      else
+        Application.put_env(:smalt, :pubsub_registry_dir, prev_dir)
+      end
+    end)
+
     Application.put_env(:smalt, :pubsub_registry_dir, dir)
 
     case Process.whereis(Engine) do

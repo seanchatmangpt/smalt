@@ -20,6 +20,30 @@ defmodule Smalt.Test.Integration.TenantFenceCosmosTest do
   @token_key_a :tenant_fence_tok_a
   @token_key_b :tenant_fence_tok_b
 
+  setup do
+    prev_a = :persistent_term.get(:tenant_fence_tok_a, nil)
+    prev_b = :persistent_term.get(:tenant_fence_tok_b, nil)
+
+    on_exit(fn ->
+      if prev_a == nil do
+        :persistent_term.erase(:tenant_fence_tok_a)
+      else
+        :persistent_term.put(:tenant_fence_tok_a, prev_a)
+      end
+
+      if prev_b == nil do
+        :persistent_term.erase(:tenant_fence_tok_b)
+      else
+        :persistent_term.put(:tenant_fence_tok_b, prev_b)
+      end
+    end)
+
+    :ok
+  end
+
+  defp put_token(:a, tok), do: :persistent_term.put(:tenant_fence_tok_a, tok)
+  defp put_token(_, tok), do: :persistent_term.put(:tenant_fence_tok_b, tok)
+
   test "tenant B cannot read, delete, or see tenant A's cosmos docs" do
     {base, cert} = twin()
     ts = System.system_time(:millisecond)
@@ -179,13 +203,13 @@ defmodule Smalt.Test.Integration.TenantFenceCosmosTest do
     # off the bearer regardless of mode (dev face, disclosed in the law).
     case :persistent_term.get(key, nil) do
       nil ->
-        :persistent_term.put(key, fetch_sts_token(base, cert, tenant))
+        put_token(tenant, fetch_sts_token(base, cert, tenant))
         authed(method, tenant, base, cert, path, body, extra_headers)
 
       _tok ->
         case request_body(method, base, cert, path, body, extra_headers ++ auth_header(key)) do
           {401, _} ->
-            :persistent_term.put(key, fetch_sts_token(base, cert, tenant))
+            put_token(tenant, fetch_sts_token(base, cert, tenant))
             request_body(method, base, cert, path, body, extra_headers ++ auth_header(key))
 
           other ->

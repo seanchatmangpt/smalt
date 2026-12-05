@@ -51,13 +51,21 @@ defmodule Smalt.Integration.MarketplacePersistenceTest do
       :ets.delete_all_objects(:smalt_marketplace_saas)
     end
 
+    prev_saas = Application.get_env(:smalt, :marketplace_saas)
+
+    on_exit(fn ->
+      if prev_saas == nil do
+        Application.delete_env(:smalt, :marketplace_saas)
+      else
+        Application.put_env(:smalt, :marketplace_saas, prev_saas)
+      end
+    end)
+
     Application.put_env(:smalt, :marketplace_saas,
       enabled: true,
       publisher_token: @publisher_token,
       tokens: %{@purchase_token => @purchase}
     )
-
-    on_exit(fn -> Application.delete_env(:smalt, :marketplace_saas) end)
 
     %{port: context.port}
   end

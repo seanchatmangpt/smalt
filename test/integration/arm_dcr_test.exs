@@ -25,8 +25,14 @@ defmodule Smalt.Internal.ArmDcrTest do
   setup do
     # The strict fence is flipped INSIDE the witness tests; guarantee the
     # default (implicit-create) posture is restored even on failure.
+    prev_strict = Application.get_env(:smalt, :sentinel_dcr_strict)
+
     on_exit(fn ->
-      Application.put_env(:smalt, :sentinel_dcr_strict, false)
+      if prev_strict == nil do
+        Application.delete_env(:smalt, :sentinel_dcr_strict)
+      else
+        Application.put_env(:smalt, :sentinel_dcr_strict, prev_strict)
+      end
     end)
 
     :ok

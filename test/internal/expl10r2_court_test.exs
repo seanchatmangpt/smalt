@@ -34,13 +34,20 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
   """
 
   setup do
+    prev_push = Application.get_env(:smalt, :eventgrid_push)
+
     Application.put_env(:smalt, :eventgrid_push,
       wal_dir: Path.join(System.tmp_dir!(), "expl10r2-wal-#{System.unique_integer([:positive])}")
     )
 
     PushRouter.reset()
     on_exit(fn ->
-      Application.delete_env(:smalt, :eventgrid_push)
+      if prev_push == nil do
+        Application.delete_env(:smalt, :eventgrid_push)
+      else
+        Application.put_env(:smalt, :eventgrid_push, prev_push)
+      end
+
       PushRouter.reset()
     end)
     :ok

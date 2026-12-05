@@ -341,8 +341,4 @@ defmodule Smalt.Identity.EntraIdentityTest do
       _ -> nil
     end
   end
-
-  defp restore_env(key, prev) do
-    if prev, do: Application.put_env(:smalt, key, prev), else: Application.delete_env(:smalt, key)
-  end
 end

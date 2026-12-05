@@ -136,10 +136,16 @@ defmodule InternalTier.Expl8rRepairCourtTest do
         strategy: :one_for_one
       )
 
+    prev_doctor = Application.get_env(:smalt, :doctor_supervisor)
     Application.put_env(:smalt, :doctor_supervisor, sup)
 
     on_exit(fn ->
-      Application.delete_env(:smalt, :doctor_supervisor)
+      if is_nil(prev_doctor) do
+        Application.delete_env(:smalt, :doctor_supervisor)
+      else
+        Application.put_env(:smalt, :doctor_supervisor, prev_doctor)
+      end
+
       if pid = Process.whereis(:expl8r_hostile_child_sup), do: Process.exit(pid, :kill)
     end)
 

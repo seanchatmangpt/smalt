@@ -195,6 +195,7 @@ defmodule Smalt.Test.Internal.Ath1BatchFrameReceiverCourtTest do
         {:andon, <<1::8, byte_size(reason)::16, reason::binary>>}
       end
 
+      prev_guard = Application.get_env(:smalt, :sync_guard)
       Application.put_env(:smalt, :sync_guard, {:fun, law})
 
       try do
@@ -206,7 +207,11 @@ defmodule Smalt.Test.Internal.Ath1BatchFrameReceiverCourtTest do
         assert Store.row_count() == before
         assert {:ok, 0, _} = Store.baseline(cid)
       after
-        Application.delete_env(:smalt, :sync_guard)
+        if prev_guard == nil do
+          Application.delete_env(:smalt, :sync_guard)
+        else
+          Application.put_env(:smalt, :sync_guard, prev_guard)
+        end
       end
     end
 

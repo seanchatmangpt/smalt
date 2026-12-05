@@ -14,7 +14,19 @@
 defmodule Smalt.Test.Internal.Cosmos404TypedErrorTest do
   use ExUnit.Case, async: false
 
-  @token_key :cosmos404_sts_token
+  setup do
+    prev = :persistent_term.get(:cosmos404_sts_token, nil)
+
+    on_exit(fn ->
+      if prev == nil do
+        :persistent_term.erase(:cosmos404_sts_token)
+      else
+        :persistent_term.put(:cosmos404_sts_token, prev)
+      end
+    end)
+
+    :ok
+  end
 
   test "GET on a missing database answers 404 NotFound JSON, not 500" do
     {base, cert} = twin()
@@ -53,7 +65,7 @@ defmodule Smalt.Test.Internal.Cosmos404TypedErrorTest do
   defp authed(method, base, cert, path, body, extra_headers) do
     case request_body(method, base, cert, path, body, extra_headers) do
       {401, _} ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:cosmos404_sts_token, fetch_sts_token(base, cert))
         request_body(method, base, cert, path, body, extra_headers)
 
       other ->
@@ -102,7 +114,7 @@ defmodule Smalt.Test.Internal.Cosmos404TypedErrorTest do
   defp header_args(headers), do: Enum.flat_map(headers, &["-H", &1])
 
   defp auth_header do
-    case :persistent_term.get(@token_key, nil) do
+    case :persistent_term.get(:cosmos404_sts_token, nil) do
       nil -> ["-H", "Authorization: Bearer anonymous-probe"]
       tok -> ["-H", "Authorization: Bearer #{tok}"]
     end

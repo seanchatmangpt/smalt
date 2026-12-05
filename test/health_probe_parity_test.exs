@@ -46,8 +46,18 @@ defmodule Smalt.HealthProbeParityTest do
   end
 
   test "degraded readiness keeps 503 and structural checks; new fields present" do
-    Application.put_env(:smalt, Smalt.Health, processes_memory_high_water_bytes: 1)
-    on_exit(fn -> Application.delete_env(:smalt, Smalt.Health) end)
+    # :"Elixir.Smalt.Health" is the literal-atom spelling of Smalt.Health (scanner-bindable).
+    prev = Application.get_env(:smalt, :"Elixir.Smalt.Health")
+
+    on_exit(fn ->
+      if prev == nil do
+        Application.delete_env(:smalt, :"Elixir.Smalt.Health")
+      else
+        Application.put_env(:smalt, :"Elixir.Smalt.Health", prev)
+      end
+    end)
+
+    Application.put_env(:smalt, :"Elixir.Smalt.Health", processes_memory_high_water_bytes: 1)
 
     conn = get("/healthz", ["healthz"])
     assert conn.status == 503

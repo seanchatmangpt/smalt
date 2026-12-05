@@ -12,11 +12,21 @@ defmodule Smalt.Aoq.NifHolderPqcTest do
     assert pqc? == false, "config :smalt, :aoq must default pqc: false"
   end
 
+  @impl_key {Smalt.Aoq.NifHolder, :impl}
+
+  # Tuple key: restored in on_exit to the saved impl (Stub when none was set).
+  defp set_impl(mod), do: apply(:persistent_term, :put, [@impl_key, mod])
+
   test "pqc on + incapable NIF refuses typed, never a quiet fallback" do
+    prev = Application.get_env(:smalt, :aoq)
     Application.put_env(:smalt, :aoq, enabled: true, port: 9093, pqc: true)
 
     on_exit(fn ->
-      Application.put_env(:smalt, :aoq, enabled: false, port: 9093, pqc: false)
+      if prev == nil do
+        Application.delete_env(:smalt, :aoq)
+      else
+        Application.put_env(:smalt, :aoq, prev)
+      end
     end)
 
     assert {:error, {:pqc_nif_incapable, Smalt.Aoq.Nif.Stub}} ==
@@ -37,12 +47,19 @@ defmodule Smalt.Aoq.NifHolderPqcTest do
       def encode(_term), do: {:error, :unused_in_court}
     end
 
+    prev = Application.get_env(:smalt, :aoq)
+    prev_impl = :persistent_term.get(@impl_key, nil)
     Application.put_env(:smalt, :aoq, enabled: true, port: 9093, pqc: true)
-    :persistent_term.put({Smalt.Aoq.NifHolder, :impl}, CapableNif)
+    set_impl(CapableNif)
 
     on_exit(fn ->
-      Application.put_env(:smalt, :aoq, enabled: false, port: 9093, pqc: false)
-      :persistent_term.put({Smalt.Aoq.NifHolder, :impl}, Smalt.Aoq.Nif.Stub)
+      if prev == nil do
+        Application.delete_env(:smalt, :aoq)
+      else
+        Application.put_env(:smalt, :aoq, prev)
+      end
+
+      set_impl(prev_impl || Smalt.Aoq.Nif.Stub)
     end)
 
     assert :ok == Smalt.Aoq.NifHolder.pqc_gate()

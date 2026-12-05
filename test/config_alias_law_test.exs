@@ -121,6 +121,16 @@ defmodule Smalt.ConfigAliasLawTest do
   end
 
   test "blob_account_key: app env still wins over neutral env (override order unchanged)" do
+    prev_blob_key = Application.get_env(:smalt, :blob_account_key)
+
+    on_exit(fn ->
+      if prev_blob_key == nil do
+        Application.delete_env(:smalt, :blob_account_key)
+      else
+        Application.put_env(:smalt, :blob_account_key, prev_blob_key)
+      end
+    end)
+
     Application.put_env(:smalt, :blob_account_key, "app-env-key")
     System.put_env(neutral("BLOB_ACCOUNT_KEY"), "neutral-key")
 

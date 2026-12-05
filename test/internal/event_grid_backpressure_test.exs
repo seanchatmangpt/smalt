@@ -47,15 +47,18 @@ defmodule Smalt.EventGridBackpressureTest do
     on_exit(fn ->
       :telemetry.detach(handler_id)
       :telemetry.detach(dedup_handler_id)
-      restore_env(prev)
+
+      if is_nil(prev) do
+        Application.delete_env(:smalt, :event_grid)
+      else
+        Application.put_env(:smalt, :event_grid, prev)
+      end
+
       if :ets.whereis(counter) != :undefined, do: :ets.delete(counter)
     end)
 
     {:ok, counter: counter}
   end
-
-  defp restore_env(nil), do: Application.delete_env(:smalt, :event_grid)
-  defp restore_env(prev), do: Application.put_env(:smalt, :event_grid, prev)
 
   defp count(tbl, key), do: :ets.lookup_element(tbl, key, 2)
 

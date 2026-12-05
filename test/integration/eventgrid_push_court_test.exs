@@ -46,6 +46,16 @@ defmodule Smalt.Integration.EventGridPushCourt do
     wal_dir =
       Path.expand("tmp/w1-court-wal-#{System.unique_integer([:positive])}")
 
+    prev_push = Application.get_env(:smalt, :eventgrid_push)
+
+    on_exit(fn ->
+      if is_nil(prev_push) do
+        Application.delete_env(:smalt, :eventgrid_push)
+      else
+        Application.put_env(:smalt, :eventgrid_push, prev_push)
+      end
+    end)
+
     Application.put_env(:smalt, :eventgrid_push, wal_dir: wal_dir)
 
     # Reserve an OS-assigned port, then bind Bandit to it (ja5/sj4 pattern).

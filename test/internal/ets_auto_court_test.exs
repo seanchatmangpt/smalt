@@ -47,8 +47,13 @@ defmodule Smalt.Internal.EtsAutoCourtTest do
   ]
 
   setup do
+    prev = Application.fetch_env(:smalt, :ets_write_concurrency_auto)
+
     on_exit(fn ->
-      Application.put_env(:smalt, :ets_write_concurrency_auto, nil)
+      case prev do
+        {:ok, old} -> Application.put_env(:smalt, :ets_write_concurrency_auto, old)
+        :error -> Application.delete_env(:smalt, :ets_write_concurrency_auto)
+      end
     end)
 
     :ok

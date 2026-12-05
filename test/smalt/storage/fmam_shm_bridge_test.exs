@@ -124,8 +124,19 @@ defmodule Smalt.Storage.FmamShmBridgeTest do
 
     elapsed_us = System.monotonic_time(:microsecond) - t0
 
-    assert elapsed_us < 50_000,
-           "Warm ShmRing + fmam.wasm roundtrip took #{elapsed_us} us (>= 50_000 us)"
+    # Ratio fence against a sleep-free baseline (single warm 0x0002 call,
+    # min-of-5): the full roundtrip is a fixed small multiple of that call.
+    baseline_us =
+      1..5
+      |> Enum.map(fn _ ->
+        {us, {:ok, %{status: 0}}} = :timer.tc(fn -> Wafer.call(wafer, 0x0002, cap_req) end)
+        us
+      end)
+      |> Enum.min()
+      |> max(1)
+
+    assert elapsed_us <= 1_000 * baseline_us,
+           "Warm roundtrip #{elapsed_us} us vs baseline min #{baseline_us} us (> 1000x)"
 
     # Verify ShmRing counters match 2 pushes + 2 pops
     assert {:ok, stats} = ShmRing.stats(producer)

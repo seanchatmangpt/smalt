@@ -183,7 +183,7 @@ defmodule Smalt.Powl2.AndonWireCourtTest do
     # fact (`signed`). Refusal -> 422 ANDON envelope on the wire; conforming
     # -> 200. The executor's caller message is drained in-process.
     post "/plans/:id/transition" do
-      {dets, model, store} = :persistent_term.get({:gl8_wire, id})
+      {dets, model, store} = :persistent_term.get(:gl8_wire_handle)
       ctx = %{risk_officer_signed: conn.body_params["signed"] == true}
 
       verdict = Smalt.POWL2.Executor.execute_admitted(id, {:ok, model}, ctx, dets, self())
@@ -233,8 +233,16 @@ defmodule Smalt.Powl2.AndonWireCourtTest do
       order: []
     }
 
-    :persistent_term.put({:gl8_wire, "wire_plan"}, {dets, model, store})
-    on_exit(fn -> :persistent_term.erase({:gl8_wire, "wire_plan"}); :ok end)
+    prev_handle = :persistent_term.get(:gl8_wire_handle, nil)
+    :persistent_term.put(:gl8_wire_handle, {dets, model, store})
+
+    on_exit(fn ->
+      if prev_handle == nil do
+        :persistent_term.erase(:gl8_wire_handle)
+      else
+        :persistent_term.put(:gl8_wire_handle, prev_handle)
+      end
+    end)
 
     server = start_supervised!({Bandit, plug: WireWitness, scheme: :http, port: 0})
     {:ok, {_addr, port}} = ThousandIsland.listener_info(server)

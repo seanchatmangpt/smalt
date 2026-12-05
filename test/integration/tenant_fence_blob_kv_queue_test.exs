@@ -37,6 +37,12 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
       )
     )
 
+    # Suite-private token cache (replaces a global :persistent_term cache).
+    start_supervised!(%{
+      id: @token_cache,
+      start: {Agent, :start_link, [fn -> %{} end, [name: @token_cache]]}
+    })
+
     :ok
   end
 
@@ -330,12 +336,10 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
   defp token_for(_base, _cert, nil), do: @home_probe
 
   defp token_for(base, cert, tid) do
-    key = {@token_cache, tid}
-
-    case :persistent_term.get(key, nil) do
+    case Agent.get(@token_cache, &Map.get(&1, tid)) do
       nil ->
         tok = fetch_sts_token(base, cert, tid)
-        :persistent_term.put(key, tok)
+        Agent.update(@token_cache, &Map.put(&1, tid, tok))
         tok
 
       tok ->

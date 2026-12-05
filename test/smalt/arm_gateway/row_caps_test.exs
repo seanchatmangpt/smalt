@@ -4,14 +4,26 @@ defmodule Smalt.ArmGateway.RowCapsTest do
 
   alias Smalt.ArmGateway.{CostManagement, DiagnosticSettings, ProviderState}
 
-  defp put_env(key, value) do
-    prev = Application.fetch_env(:smalt, key)
-    Application.put_env(:smalt, key, value)
+  defp put_env(:arm_cost_events_max, value) do
+    prev = Application.fetch_env(:smalt, :arm_cost_events_max)
+    Application.put_env(:smalt, :arm_cost_events_max, value)
 
     on_exit(fn ->
       case prev do
-        {:ok, v} -> Application.put_env(:smalt, key, v)
-        :error -> Application.delete_env(:smalt, key)
+        {:ok, v} -> Application.put_env(:smalt, :arm_cost_events_max, v)
+        :error -> Application.delete_env(:smalt, :arm_cost_events_max)
+      end
+    end)
+  end
+
+  defp put_env(:arm_rows_max, value) do
+    prev = Application.fetch_env(:smalt, :arm_rows_max)
+    Application.put_env(:smalt, :arm_rows_max, value)
+
+    on_exit(fn ->
+      case prev do
+        {:ok, v} -> Application.put_env(:smalt, :arm_rows_max, v)
+        :error -> Application.delete_env(:smalt, :arm_rows_max)
       end
     end)
   end

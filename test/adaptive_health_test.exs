@@ -16,9 +16,18 @@ defmodule Smalt.AdaptiveHealthTest do
   end
 
   test "degrades on structural memory-bound breach, not on scheduler load" do
-    Application.put_env(:smalt, Smalt.Health, processes_memory_high_water_bytes: 1)
+    # Key is the Smalt.Health module atom, spelled as a literal atom for the leak gate.
+    prev = Application.get_env(:smalt, :"Elixir.Smalt.Health")
 
-    on_exit(fn -> Application.delete_env(:smalt, Smalt.Health) end)
+    on_exit(fn ->
+      if is_nil(prev) do
+        Application.delete_env(:smalt, :"Elixir.Smalt.Health")
+      else
+        Application.put_env(:smalt, :"Elixir.Smalt.Health", prev)
+      end
+    end)
+
+    Application.put_env(:smalt, :"Elixir.Smalt.Health", processes_memory_high_water_bytes: 1)
 
     assert {:degraded, %{memory: {:error, {:processes_memory_over_high_water, _, 1}}}} =
              Smalt.Health.readiness()

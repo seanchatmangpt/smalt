@@ -9,6 +9,20 @@ defmodule Smalt.Integration.KvCryptoFaceTest do
   @api_version "7.4"
   @token_key :kvcrypto_face_sts_token
 
+  setup do
+    prev = :persistent_term.get(:kvcrypto_face_sts_token, nil)
+
+    on_exit(fn ->
+      if prev == nil do
+        :persistent_term.erase(:kvcrypto_face_sts_token)
+      else
+        :persistent_term.put(:kvcrypto_face_sts_token, prev)
+      end
+    end)
+
+    :ok
+  end
+
   test "bad alg on sign is a typed 400 InvalidAlgorithm" do
     {base, cert} = twin()
     name = create_key(base, cert, "kvc-badalg-#{System.system_time(:millisecond)}")
@@ -91,7 +105,7 @@ defmodule Smalt.Integration.KvCryptoFaceTest do
   defp authed(method, base, cert, path, body) do
     case request(method, base, cert, path, body) do
       {401, _} ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:kvcrypto_face_sts_token, fetch_sts_token(base, cert))
         request(method, base, cert, path, body)
 
       other ->

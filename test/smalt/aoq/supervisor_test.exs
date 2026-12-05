@@ -41,8 +41,22 @@ defmodule Smalt.Aoq.SupervisorTest do
   end
 
   setup do
+    prev_aoq = Application.get_env(:smalt, :aoq)
+    prev_aoq_port = Application.get_env(:smalt, :aoq_port)
+
     on_exit(fn ->
-      Application.delete_env(:smalt, :aoq)
+      if prev_aoq == nil do
+        Application.delete_env(:smalt, :aoq)
+      else
+        Application.put_env(:smalt, :aoq, prev_aoq)
+      end
+
+      if prev_aoq_port == nil do
+        Application.delete_env(:smalt, :aoq_port)
+      else
+        Application.put_env(:smalt, :aoq_port, prev_aoq_port)
+      end
+
       :persistent_term.erase({Listener, :local_port})
       :persistent_term.erase({Listener, :refusal})
       :persistent_term.erase({WorkerPool, :dispatch})

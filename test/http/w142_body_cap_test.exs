@@ -7,14 +7,26 @@ defmodule Smalt.HTTP.W142BodyCapTest do
   alias Smalt.Mcp.Router
   alias Smalt.ServengineSim.AiElements.ProposalVertexSim
 
-  defp with_env(key, value) do
-    prev = Application.fetch_env(:smalt, key)
-    Application.put_env(:smalt, key, value)
+  defp with_env(:mcp_max_body, value) do
+    prev = Application.fetch_env(:smalt, :mcp_max_body)
+    Application.put_env(:smalt, :mcp_max_body, value)
 
     on_exit(fn ->
       case prev do
-        {:ok, v} -> Application.put_env(:smalt, key, v)
-        :error -> Application.delete_env(:smalt, key)
+        {:ok, v} -> Application.put_env(:smalt, :mcp_max_body, v)
+        :error -> Application.delete_env(:smalt, :mcp_max_body)
+      end
+    end)
+  end
+
+  defp with_env(:body_cache_max, value) do
+    prev = Application.fetch_env(:smalt, :body_cache_max)
+    Application.put_env(:smalt, :body_cache_max, value)
+
+    on_exit(fn ->
+      case prev do
+        {:ok, v} -> Application.put_env(:smalt, :body_cache_max, v)
+        :error -> Application.delete_env(:smalt, :body_cache_max)
       end
     end)
   end

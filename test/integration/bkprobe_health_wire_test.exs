@@ -37,11 +37,19 @@ defmodule Smalt.Integration.BkprobeHealthWireTest do
   end
 
   test "degraded readiness: 503 degraded when a structural check fails (ets memory over bound)" do
-    prev = Application.get_env(:smalt, Smalt.Health)
+    prev = Application.get_env(:smalt, :"Elixir.Smalt.Health")
+
+    on_exit(fn ->
+      if is_nil(prev) do
+        Application.delete_env(:smalt, :"Elixir.Smalt.Health")
+      else
+        Application.put_env(:smalt, :"Elixir.Smalt.Health", prev)
+      end
+    end)
 
     # REAL degraded state via the module's documented bound seam: zero the
     # ets high-water so the actual :erlang.memory(:ets) reading is over bound.
-    Application.put_env(:smalt, Smalt.Health, ets_memory_high_water_bytes: 0)
+    Application.put_env(:smalt, :"Elixir.Smalt.Health", ets_memory_high_water_bytes: 0)
 
     conn =
       :get
@@ -52,8 +60,6 @@ defmodule Smalt.Integration.BkprobeHealthWireTest do
     body = Jason.decode!(conn.resp_body)
     assert body["status"] == "degraded"
     assert body["checks"]["memory"]["error"] =~ "ets_memory_over_high_water"
-
-    Application.put_env(:smalt, Smalt.Health, prev)
   end
 
   test "liveness face: 200 alive" do
@@ -68,6 +74,15 @@ defmodule Smalt.Integration.BkprobeHealthWireTest do
 
   test "probe faces are bearer-exempt: tokenless request in :enforce mode is NOT a 401" do
     prev = Application.get_env(:smalt, :auth_mode)
+
+    on_exit(fn ->
+      if is_nil(prev) do
+        Application.delete_env(:smalt, :auth_mode)
+      else
+        Application.put_env(:smalt, :auth_mode, prev)
+      end
+    end)
+
     Application.put_env(:smalt, :auth_mode, :enforce)
 
     ready =
@@ -79,8 +94,6 @@ defmodule Smalt.Integration.BkprobeHealthWireTest do
       :get
       |> conn("/.well-known/health/live")
       |> dispatch()
-
-    Application.put_env(:smalt, :auth_mode, prev)
 
     refute ready.status == 401
     refute live.status == 401

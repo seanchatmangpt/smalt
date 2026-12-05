@@ -80,12 +80,24 @@ defmodule Smalt.Integration.EventHubsRestPublishTest do
 
     :ok = EventHubs.ensure_tables()
 
+    prev_hubs = Application.get_env(:smalt, :eh_hubs)
+    prev_sb_key = Application.get_env(:smalt, :sb_shared_key)
+
     Application.delete_env(:smalt, :eh_hubs)
     Application.delete_env(:smalt, :sb_shared_key)
 
     on_exit(fn ->
-      Application.delete_env(:smalt, :eh_hubs)
-      Application.delete_env(:smalt, :sb_shared_key)
+      if prev_hubs == nil do
+        Application.delete_env(:smalt, :eh_hubs)
+      else
+        Application.put_env(:smalt, :eh_hubs, prev_hubs)
+      end
+
+      if prev_sb_key == nil do
+        Application.delete_env(:smalt, :sb_shared_key)
+      else
+        Application.put_env(:smalt, :sb_shared_key, prev_sb_key)
+      end
     end)
 
     %{port: context.port, partition: pk_partition(@pk)}

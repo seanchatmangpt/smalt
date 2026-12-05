@@ -12,6 +12,27 @@ defmodule Smalt.Integration.SbkeyBootConfigTest do
 
   @queue "sbkey-floor-queue"
 
+  setup do
+    prev_key = Application.get_env(:smalt, :sb_shared_key)
+    prev_probe = Application.get_env(:smalt, :sb_dev_probe)
+
+    on_exit(fn ->
+      if prev_key == nil do
+        Application.delete_env(:smalt, :sb_shared_key)
+      else
+        Application.put_env(:smalt, :sb_shared_key, prev_key)
+      end
+
+      if prev_probe == nil do
+        Application.delete_env(:smalt, :sb_dev_probe)
+      else
+        Application.put_env(:smalt, :sb_dev_probe, prev_probe)
+      end
+    end)
+
+    :ok
+  end
+
   test "nil config -> derived dev key (44B), real sign+verify passes" do
     with_nil_key(fn ->
       :persistent_term.erase({SasVerifier, :dev_key})

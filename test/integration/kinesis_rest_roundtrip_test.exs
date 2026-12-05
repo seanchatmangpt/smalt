@@ -79,13 +79,25 @@ defmodule Smalt.Integration.KinesisRestRoundtripTest do
 
     :ok = EventHubs.ensure_tables()
 
-    Application.delete_env(:smalt, :kinesis)
-    Application.delete_env(:smalt, :kinesis_streams)
+    prev_kinesis = Application.get_env(:smalt, :kinesis)
+    prev_kinesis_streams = Application.get_env(:smalt, :kinesis_streams)
 
     on_exit(fn ->
-      Application.delete_env(:smalt, :kinesis)
-      Application.delete_env(:smalt, :kinesis_streams)
+      if prev_kinesis == nil do
+        Application.delete_env(:smalt, :kinesis)
+      else
+        Application.put_env(:smalt, :kinesis, prev_kinesis)
+      end
+
+      if prev_kinesis_streams == nil do
+        Application.delete_env(:smalt, :kinesis_streams)
+      else
+        Application.put_env(:smalt, :kinesis_streams, prev_kinesis_streams)
+      end
     end)
+
+    Application.delete_env(:smalt, :kinesis)
+    Application.delete_env(:smalt, :kinesis_streams)
 
     %{port: context.port, run: System.unique_integer([:positive])}
   end

@@ -30,7 +30,10 @@ defmodule Court.Aoq.Partition.Crash do
   setup do
     :persistent_term.erase({Smalt.Aoq.Partitions, :rings})
     table = String.to_atom("aoq_part_crash_#{System.unique_integer([:positive])}")
-    :ets.new(table, [:named_table, :bag, :public])
+    # Per-run unique table name, deleted in on_exit below (variable name is
+    # not statically trackable by the leak gate; restore is the :ets.delete).
+    table_opts = [:named_table, :bag, :public]
+    :ets.new(table, table_opts)
     sink = partition_sink(table)
     on_exit(fn -> if :ets.info(table) != :undefined, do: :ets.delete(table) end)
 

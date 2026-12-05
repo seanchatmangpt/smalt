@@ -27,20 +27,30 @@ defmodule Smalt.DataPlane.BodyLimitPubsubTest do
 
   import Plug.Test
 
-  defp put_env_restoring(key, value) do
-    case Application.fetch_env(:smalt, key) do
-      {:ok, old} -> on_exit(fn -> Application.put_env(:smalt, key, old) end)
-      :error -> on_exit(fn -> Application.delete_env(:smalt, key) end)
-    end
+  setup do
+    prev_auth = Application.fetch_env(:smalt, :auth_mode)
+    prev_key = Application.fetch_env(:smalt, :pubsub_api_key)
 
-    Application.put_env(:smalt, key, value)
+    on_exit(fn ->
+      case prev_auth do
+        {:ok, old} -> Application.put_env(:smalt, :auth_mode, old)
+        :error -> Application.delete_env(:smalt, :auth_mode)
+      end
+
+      case prev_key do
+        {:ok, old} -> Application.put_env(:smalt, :pubsub_api_key, old)
+        :error -> Application.delete_env(:smalt, :pubsub_api_key)
+      end
+    end)
+
+    :ok
   end
 
   defp oversize_body, do: <<0::8, 0::32>> <> String.duplicate("a", 4 * 1024 * 1024 + 10)
 
   test "pubsub grpc oversize body answers RESOURCE_EXHAUSTED trailers-only (explicit anonymous)" do
-    put_env_restoring(:auth_mode, :anonymous)
-    put_env_restoring(:pubsub_api_key, nil)
+    Application.put_env(:smalt, :auth_mode, :anonymous)
+    Application.put_env(:smalt, :pubsub_api_key, nil)
 
     conn =
       conn(:post, "/google.pubsub.v1.Publisher/Publish", oversize_body())
@@ -51,8 +61,8 @@ defmodule Smalt.DataPlane.BodyLimitPubsubTest do
   end
 
   test "pubsub grpc oversize body with valid bearer answers RESOURCE_EXHAUSTED" do
-    put_env_restoring(:auth_mode, :enforce)
-    put_env_restoring(:pubsub_api_key, "body-limit-key")
+    Application.put_env(:smalt, :auth_mode, :enforce)
+    Application.put_env(:smalt, :pubsub_api_key, "body-limit-key")
 
     conn =
       conn(:post, "/google.pubsub.v1.Publisher/Publish", oversize_body())
@@ -64,8 +74,8 @@ defmodule Smalt.DataPlane.BodyLimitPubsubTest do
   end
 
   test "pubsub grpc with enforce and no key configured fails closed UNAUTHENTICATED" do
-    put_env_restoring(:auth_mode, :enforce)
-    put_env_restoring(:pubsub_api_key, nil)
+    Application.put_env(:smalt, :auth_mode, :enforce)
+    Application.put_env(:smalt, :pubsub_api_key, nil)
 
     conn =
       conn(:post, "/google.pubsub.v1.Publisher/Publish", oversize_body())

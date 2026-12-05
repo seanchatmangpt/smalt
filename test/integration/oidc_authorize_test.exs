@@ -34,6 +34,7 @@ defmodule Smalt.Identity.OidcAuthorizeTest do
         start_server(attempt + 1)
 
       false ->
+        prev_port = Application.get_env(:smalt, :oidc_port)
         Application.put_env(:smalt, :oidc_port, port)
 
         case Supervisor.start_link([{Finch, name: L18Finch}, {Smalt.Identity.OidcIdp, port: port}],
@@ -44,6 +45,12 @@ defmodule Smalt.Identity.OidcAuthorizeTest do
             on_exit(fn ->
               Supervisor.stop(sup)
               Application.delete_env(:smalt, :oidc_idp)
+
+              if is_nil(prev_port) do
+                Application.delete_env(:smalt, :oidc_port)
+              else
+                Application.put_env(:smalt, :oidc_port, prev_port)
+              end
             end)
 
             port

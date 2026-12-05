@@ -17,6 +17,23 @@ defmodule Smalt.Aoq.AdmissionTest do
   @violating_oov File.read!(Path.join(@corpus, "violating_oov.ttl"))
 
   setup do
+    prev_aoq = Application.get_env(:smalt, :aoq_admission)
+    prev_shacl = Application.get_env(:smalt, :graphlaw_shacl)
+
+    on_exit(fn ->
+      if prev_aoq == nil do
+        Application.delete_env(:smalt, :aoq_admission)
+      else
+        Application.put_env(:smalt, :aoq_admission, prev_aoq)
+      end
+
+      if prev_shacl == nil do
+        Application.delete_env(:smalt, :graphlaw_shacl)
+      else
+        Application.put_env(:smalt, :graphlaw_shacl, prev_shacl)
+      end
+    end)
+
     Application.put_env(:smalt, :aoq_admission, enabled: true, ledger_ttl_ms: 500)
 
     case ShaclAdmission.pin() do

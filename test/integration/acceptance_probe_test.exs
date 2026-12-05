@@ -117,16 +117,17 @@ defmodule Smalt.Integration.AcceptanceProbeTest do
 
   test "short env probe key refuses fail-closed", %{path: path} do
     prev = System.get_env("SMALT_ACCEPTANCE_PROBE_KEY")
-    :persistent_term.put({__MODULE__, :prev_key_env}, prev)
+
+    on_exit(fn ->
+      case prev do
+        nil -> System.delete_env("SMALT_ACCEPTANCE_PROBE_KEY")
+        v -> System.put_env("SMALT_ACCEPTANCE_PROBE_KEY", v)
+      end
+    end)
 
     System.put_env("SMALT_ACCEPTANCE_PROBE_KEY", "too-short")
 
     assert {:error, :probe_key_too_short} = run(path)
-  after
-    case :persistent_term.get({__MODULE__, :prev_key_env}, nil) do
-      nil -> System.delete_env("SMALT_ACCEPTANCE_PROBE_KEY")
-      v -> System.put_env("SMALT_ACCEPTANCE_PROBE_KEY", v)
-    end
   end
 
   # -- gate 5: canonical JSON is byte-stable (the signature's substrate)

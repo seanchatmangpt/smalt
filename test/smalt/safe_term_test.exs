@@ -3,12 +3,17 @@ defmodule Smalt.SafeTermTest do
 
   setup do
     prev = Application.get_env(:smalt, :safe_binary_to_term)
-    on_exit(fn -> restore(prev) end)
+
+    on_exit(fn ->
+      if prev == nil do
+        Application.delete_env(:smalt, :safe_binary_to_term)
+      else
+        Application.put_env(:smalt, :safe_binary_to_term, prev)
+      end
+    end)
+
     :ok
   end
-
-  defp restore(nil), do: Application.delete_env(:smalt, :safe_binary_to_term)
-  defp restore(v), do: Application.put_env(:smalt, :safe_binary_to_term, v)
 
   # External term format: ATOM_UTF8_EXT (118) for a never-before-seen atom name.
   defp fresh_atom_payload do

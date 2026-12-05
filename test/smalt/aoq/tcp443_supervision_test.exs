@@ -38,8 +38,6 @@ defmodule Smalt.Aoq.Tcp443SupervisionTest do
   alias Smalt.Aoq.WireLaw
 
   @cert_dir "/tmp/lane4-certs"
-  @flag :enable_tcp443_aoq1
-  @opts_key :aoq_tcp_listener
   @frame_mtu WireLaw.frame_mtu()
   @guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -47,9 +45,22 @@ defmodule Smalt.Aoq.Tcp443SupervisionTest do
     assert File.exists?(Path.join(@cert_dir, "quic-cert.pem")),
            "certs missing: run SMALT_CERT_DIR=#{@cert_dir} scripts/gen_dev_cert.sh"
 
+    prev_flag = Application.get_env(:smalt, :enable_tcp443_aoq1)
+    prev_opts = Application.get_env(:smalt, :aoq_tcp_listener)
+
     on_exit(fn ->
-      Application.delete_env(:smalt, @flag)
-      Application.delete_env(:smalt, @opts_key)
+      if prev_flag == nil do
+        Application.delete_env(:smalt, :enable_tcp443_aoq1)
+      else
+        Application.put_env(:smalt, :enable_tcp443_aoq1, prev_flag)
+      end
+
+      if prev_opts == nil do
+        Application.delete_env(:smalt, :aoq_tcp_listener)
+      else
+        Application.put_env(:smalt, :aoq_tcp_listener, prev_opts)
+      end
+
       restart_app!()
     end)
 
@@ -59,8 +70,8 @@ defmodule Smalt.Aoq.Tcp443SupervisionTest do
   # ── (a) default-off: byte-identical boot ──────────────────────────────────
 
   test "default: flag absent boots the app with NO Smalt.Aoq.TcpListener child" do
-    Application.delete_env(:smalt, @flag)
-    Application.delete_env(:smalt, @opts_key)
+    Application.delete_env(:smalt, :enable_tcp443_aoq1)
+    Application.delete_env(:smalt, :aoq_tcp_listener)
     restart_app!()
 
     refute Smalt.Aoq.TcpListener in supervised_ids(Smalt.Supervisor)
@@ -71,8 +82,8 @@ defmodule Smalt.Aoq.Tcp443SupervisionTest do
   # ── (b) flag true + opts: supervised, ready, ephemeral port ──────────────
 
   test "flag true + opts: TcpListener is a one_for_one child of Smalt.Supervisor, ready on an ephemeral port" do
-    Application.put_env(:smalt, @flag, true)
-    Application.put_env(:smalt, @opts_key, listener_opts())
+    Application.put_env(:smalt, :enable_tcp443_aoq1, true)
+    Application.put_env(:smalt, :aoq_tcp_listener,listener_opts())
     restart_app!()
 
     assert Smalt.Aoq.TcpListener in supervised_ids(Smalt.Supervisor)
@@ -96,8 +107,8 @@ defmodule Smalt.Aoq.Tcp443SupervisionTest do
   # ── (c) restart law: supervisor restarts a killed listener ────────────────
 
   test "restart law: Process.exit(pid, :kill) is answered by a supervisor restart back to :ready" do
-    Application.put_env(:smalt, @flag, true)
-    Application.put_env(:smalt, @opts_key, listener_opts())
+    Application.put_env(:smalt, :enable_tcp443_aoq1, true)
+    Application.put_env(:smalt, :aoq_tcp_listener,listener_opts())
     restart_app!()
     await(fn -> TcpListener.status(Smalt.Aoq.TcpListener) == :ready end)
 
@@ -130,8 +141,8 @@ defmodule Smalt.Aoq.Tcp443SupervisionTest do
       {:ok, :submitted}
     end
 
-    Application.put_env(:smalt, @flag, true)
-    Application.put_env(:smalt, @opts_key, listener_opts(sink: sink))
+    Application.put_env(:smalt, :enable_tcp443_aoq1, true)
+    Application.put_env(:smalt, :aoq_tcp_listener,listener_opts(sink: sink))
     restart_app!()
     await(fn -> TcpListener.status(Smalt.Aoq.TcpListener) == :ready end)
     port = TcpListener.local_port(Smalt.Aoq.TcpListener)
@@ -166,8 +177,8 @@ defmodule Smalt.Aoq.Tcp443SupervisionTest do
   # ── (e) flag true but opts missing: boot survives, no child ──────────────
 
   test "flag true but opts missing: application boots and no listener child exists" do
-    Application.put_env(:smalt, @flag, true)
-    Application.delete_env(:smalt, @opts_key)
+    Application.put_env(:smalt, :enable_tcp443_aoq1, true)
+    Application.delete_env(:smalt, :aoq_tcp_listener)
 
     # The boot itself must not raise: tcp443_aoq1_child/0 answers [] for the
     # missing-opts case, so an unconfigured optional listener never takes the

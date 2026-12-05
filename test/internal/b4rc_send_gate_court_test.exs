@@ -56,6 +56,20 @@ defmodule InternalTier.B4rcSendGateCourtTest do
     <QueueDescription xmlns="http://schemas.microsoft.com/netservices/2010/01/servicebus"></QueueDescription></content></entry>
   """
 
+  setup do
+    prev = Application.get_env(:smalt, :sb_auto_ensure)
+
+    on_exit(fn ->
+      if prev == nil do
+        Application.delete_env(:smalt, :sb_auto_ensure)
+      else
+        Application.put_env(:smalt, :sb_auto_ensure, prev)
+      end
+    end)
+
+    :ok
+  end
+
   # Real store inventory of the two tables the gate touches. Chicago: assert
   # on final store state, never on call counts.
   defp sb_keys, do: MapSet.new(Store.keys(:smalt_sb_queues))
@@ -132,7 +146,5 @@ defmodule InternalTier.B4rcSendGateCourtTest do
     name = "b4rc-auto-#{System.system_time(:millisecond)}"
     assert {:ok, _} = QueueStore.enqueue(name, "x")
     assert {:ok, _info} = QueueStore.queue_info(name)
-  after
-    Application.put_env(:smalt, :sb_auto_ensure, false)
   end
 end

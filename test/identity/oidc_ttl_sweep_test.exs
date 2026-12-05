@@ -12,9 +12,21 @@ defmodule Smalt.Identity.OidcTtlSweepTest do
     _ = OidcAuthorize.refresh_count()
     :ets.delete_all_objects(:smalt_oidc_refresh_tokens)
 
+    prev_now_fun = Application.get_env(:smalt, :oidc_now_fun)
+    prev_refresh_max = Application.get_env(:smalt, :oidc_refresh_max)
+
     on_exit(fn ->
-      Application.delete_env(:smalt, :oidc_now_fun)
-      Application.delete_env(:smalt, :oidc_refresh_max)
+      if prev_now_fun == nil do
+        Application.delete_env(:smalt, :oidc_now_fun)
+      else
+        Application.put_env(:smalt, :oidc_now_fun, prev_now_fun)
+      end
+
+      if prev_refresh_max == nil do
+        Application.delete_env(:smalt, :oidc_refresh_max)
+      else
+        Application.put_env(:smalt, :oidc_refresh_max, prev_refresh_max)
+      end
     end)
 
     :ok

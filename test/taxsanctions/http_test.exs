@@ -61,8 +61,17 @@ defmodule Smalt.TaxSanctions.HttpTest do
   end
 
   test "vies lookup uses configured registry" do
+    prev = Application.get_env(:smalt, :vies_registry)
+
+    on_exit(fn ->
+      if prev == nil do
+        Application.delete_env(:smalt, :vies_registry)
+      else
+        Application.put_env(:smalt, :vies_registry, prev)
+      end
+    end)
+
     Application.put_env(:smalt, :vies_registry, ["DE123456789"])
-    on_exit(fn -> Application.delete_env(:smalt, :vies_registry) end)
     c = conn(:get, "/vies/DE/123456789") |> Http.call(Http.init([]))
     assert %{"valid" => true} = json(c)
     c2 = conn(:get, "/vies/DE/999999999") |> Http.call(Http.init([]))

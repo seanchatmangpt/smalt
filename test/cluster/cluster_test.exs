@@ -8,6 +8,20 @@ defmodule Smalt.ClusterTest do
 
   use ExUnit.Case, async: false
 
+  setup do
+    prev_cluster = Application.get_env(:smalt, :cluster)
+
+    on_exit(fn ->
+      if prev_cluster == nil do
+        Application.delete_env(:smalt, :cluster)
+      else
+        Application.put_env(:smalt, :cluster, prev_cluster)
+      end
+    end)
+
+    :ok
+  end
+
   describe "disabled by default" do
     test "start_link refuses when disabled (solo boot stays byte-identical)" do
       Application.put_env(:smalt, :cluster, enabled: false)

@@ -90,6 +90,16 @@ defmodule Smalt.Integration.GraphlawShaclAdmissionTest do
       digest -> assert is_binary(digest) and byte_size(digest) == 64
     end
 
+    prev_shacl = Application.get_env(:smalt, :graphlaw_shacl)
+
+    on_exit(fn ->
+      if is_nil(prev_shacl) do
+        Application.delete_env(:smalt, :graphlaw_shacl)
+      else
+        Application.put_env(:smalt, :graphlaw_shacl, prev_shacl)
+      end
+    end)
+
     Application.put_env(:smalt, :graphlaw_shacl, manifest_path: @manifest_path)
 
     name = Module.concat([to_string(__MODULE__), "Host", Integer.to_string(System.unique_integer([:positive]))])

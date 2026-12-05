@@ -17,6 +17,20 @@ defmodule InternalTier.Bk27Kd86AutoEnsureGateTest do
 
   alias Smalt.Amqp.QueueStore
 
+  setup do
+    prev = Application.get_env(:smalt, :sb_auto_ensure)
+
+    on_exit(fn ->
+      if prev == nil do
+        Application.delete_env(:smalt, :sb_auto_ensure)
+      else
+        Application.put_env(:smalt, :sb_auto_ensure, prev)
+      end
+    end)
+
+    :ok
+  end
+
   test "KD-86: flag off (default) refuses send to never-created queue, no silent creation" do
     Application.put_env(:smalt, :sb_auto_ensure, false)
 

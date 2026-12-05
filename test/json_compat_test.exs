@@ -81,14 +81,20 @@ defmodule Smalt.JsonCompatTest do
     end
 
     test "native engine decodes identically after normalization" do
+      prev_engine = Application.get_env(:smalt, :json_engine)
+
+      on_exit(fn ->
+        if is_nil(prev_engine) do
+          Application.delete_env(:smalt, :json_engine)
+        else
+          Application.put_env(:smalt, :json_engine, prev_engine)
+        end
+      end)
+
       Application.put_env(:smalt, :json_engine, :native)
 
-      try do
-        assert Smalt.JsonCompat.decode!(~s({"query":"SELECT * FROM c","z":null})) ==
-                 %{"query" => "SELECT * FROM c", "z" => nil}
-      after
-        Application.delete_env(:smalt, :json_engine)
-      end
+      assert Smalt.JsonCompat.decode!(~s({"query":"SELECT * FROM c","z":null})) ==
+               %{"query" => "SELECT * FROM c", "z" => nil}
     end
   end
 end

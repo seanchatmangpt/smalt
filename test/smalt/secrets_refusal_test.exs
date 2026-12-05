@@ -7,12 +7,18 @@ defmodule Smalt.SecretsRefusalTest do
   @key :secrets_refusal_test_key
 
   setup do
+    prev = Application.get_env(:smalt, :secrets_refusal_test_key)
     System.delete_env(@env)
-    Application.delete_env(:smalt, @key)
+    Application.delete_env(:smalt, :secrets_refusal_test_key)
 
     on_exit(fn ->
       System.delete_env(@env)
-      Application.delete_env(:smalt, @key)
+
+      if prev == nil do
+        Application.delete_env(:smalt, :secrets_refusal_test_key)
+      else
+        Application.put_env(:smalt, :secrets_refusal_test_key, prev)
+      end
     end)
   end
 
@@ -22,7 +28,7 @@ defmodule Smalt.SecretsRefusalTest do
 
   test "empty values are refused" do
     System.put_env(@env, "")
-    Application.put_env(:smalt, @key, "")
+    Application.put_env(:smalt, :secrets_refusal_test_key, "")
     assert {:error, {:secret_unset, _, _}} = Secrets.fetch(@env, @key)
   end
 
@@ -32,7 +38,7 @@ defmodule Smalt.SecretsRefusalTest do
   end
 
   test "env wins over config; config is the fallback" do
-    Application.put_env(:smalt, @key, "from-config")
+    Application.put_env(:smalt, :secrets_refusal_test_key, "from-config")
     assert {:ok, "from-config"} = Secrets.fetch(@env, @key)
     System.put_env(@env, "from-env")
     assert "from-env" == Secrets.fetch!(@env, @key)

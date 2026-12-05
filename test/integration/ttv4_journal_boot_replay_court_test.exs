@@ -29,7 +29,12 @@ defmodule SmaltTest.Integration.Ttv4JournalBootReplayCourt do
     File.mkdir_p!(dir)
 
     on_exit(fn ->
-      restore_env(prev)
+      if prev == nil do
+        Application.delete_env(:smalt, :journal_sink_dir)
+      else
+        Application.put_env(:smalt, :journal_sink_dir, prev)
+      end
+
       try_do(fn -> GenServer.stop(JournalSink, :normal, 5_000) end)
       File.rm_rf!(dir)
       File.rm_rf!(corrupt_dir(context))
@@ -39,9 +44,6 @@ defmodule SmaltTest.Integration.Ttv4JournalBootReplayCourt do
   end
 
   # -- helpers ----------------------------------------------------------------
-
-  defp restore_env(nil), do: Application.delete_env(:smalt, :journal_sink_dir)
-  defp restore_env(p), do: Application.put_env(:smalt, :journal_sink_dir, p)
 
   defp corrupt_dir(context), do: Path.join(System.tmp_dir!(), "ttv4-corrupt-#{context.test}")
 

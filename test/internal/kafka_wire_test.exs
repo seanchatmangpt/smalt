@@ -12,9 +12,16 @@ defmodule SmaltTest.KafkaWireTest do
   # unauthenticated face, so they opt out explicitly (documented dev mode).
   setup do
     orig = Application.fetch_env(:smalt, :kafka)
+    guard_prev = Application.get_env(:smalt, :kafka_guard)
     Application.put_env(:smalt, :kafka, sasl_required: false)
 
     on_exit(fn ->
+      if guard_prev == nil do
+        Application.delete_env(:smalt, :kafka_guard)
+      else
+        Application.put_env(:smalt, :kafka_guard, guard_prev)
+      end
+
       case orig do
         {:ok, v} -> Application.put_env(:smalt, :kafka, v)
         :error -> Application.delete_env(:smalt, :kafka)
@@ -138,8 +145,6 @@ defmodule SmaltTest.KafkaWireTest do
 
     assert code != 0, "expected client raise on POLICY_VIOLATION, got: #{out}"
     assert sum_hwm() == hwm0
-  after
-    Application.delete_env(:smalt, :kafka_guard)
   end
 
   test "crash-only: bad CRC + Produce v9 kill the connection" do

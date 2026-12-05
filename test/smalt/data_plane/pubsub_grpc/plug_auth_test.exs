@@ -15,15 +15,21 @@ defmodule Smalt.PubSubGrpc.PlugAuthTest do
     prev_key = Application.get_env(:smalt, :pubsub_api_key)
 
     on_exit(fn ->
-      restore(:auth_mode, prev_mode)
-      restore(:pubsub_api_key, prev_key)
+      if prev_mode == nil do
+        Application.delete_env(:smalt, :auth_mode)
+      else
+        Application.put_env(:smalt, :auth_mode, prev_mode)
+      end
+
+      if prev_key == nil do
+        Application.delete_env(:smalt, :pubsub_api_key)
+      else
+        Application.put_env(:smalt, :pubsub_api_key, prev_key)
+      end
     end)
 
     :ok
   end
-
-  defp restore(k, nil), do: Application.delete_env(:smalt, k)
-  defp restore(k, v), do: Application.put_env(:smalt, k, v)
 
   defp call(headers \\ []) do
     headers

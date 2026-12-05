@@ -20,8 +20,7 @@ defmodule Smalt.POWL2.LawGuardCourtTest do
     {:ok, ^table} = :dets.open_file(table, file: String.to_charlist(path))
 
     # Real data-plane stand-in: a named ETS table a guarded op would write.
-    store = String.to_atom("powl_gl1_store_#{System.unique_integer([:positive])}")
-    ^store = :ets.new(store, [:named_table, :set, :public])
+    store = :ets.new(:powl_gl1_store, [:set, :public])
 
     on_exit(fn ->
       File.rm(path)

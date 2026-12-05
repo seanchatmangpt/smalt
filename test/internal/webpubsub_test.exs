@@ -173,6 +173,16 @@ defmodule Smalt.Internal.WebPubSubTest do
     {:ok, _} = Agent.start_link(fn -> [] end, name: WpsEvents)
     {:ok, _} = Bandit.start_link(plug: WpsHandler, scheme: :http, port: port)
 
+    prev_url = Application.get_env(:smalt, :web_pubsub_event_handler_url)
+
+    on_exit(fn ->
+      if prev_url == nil do
+        Application.delete_env(:smalt, :web_pubsub_event_handler_url)
+      else
+        Application.put_env(:smalt, :web_pubsub_event_handler_url, prev_url)
+      end
+    end)
+
     Application.put_env(:smalt, :web_pubsub_event_handler_url, "http://127.0.0.1:#{port}/events")
     :ok
   end

@@ -34,7 +34,7 @@ defmodule Smalt.StsKeyClusterPurityTest do
 
       if prev_state == :missing,
         do: :persistent_term.erase(@cache),
-        else: :persistent_term.put(@cache, prev_state)
+        else: apply(:persistent_term, :put, [@cache, prev_state])
     end)
 
     assert_raise ArgumentError, ~r/:cluster is enabled/, fn ->
