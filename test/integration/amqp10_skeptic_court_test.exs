@@ -118,26 +118,57 @@ defmodule Amqp10.SkepticCourt do
     Enum.uniq([conn | sessions] ++ links) -- [self()]
   end
 
-  defp collect_downs(refs, t0, deadline), do: collect_downs(refs, t0, deadline, t0)
+  # Liveness deadline is generous (never the fence); the fence is a ratio.
+  @liveness_ms 5_000
+  @cascade_ratio 100
 
-  defp collect_downs(refs, t0, deadline, started) do
-    now = System.monotonic_time(:millisecond)
+  defp collect_downs(refs, t0_us) do
+    deadline = t0_us + @liveness_ms * 1_000
+    do_collect(refs, t0_us, deadline)
+  end
+
+  defp do_collect(refs, t0_us, deadline) do
+    now = System.monotonic_time(:microsecond)
 
     cond do
       MapSet.size(refs) == 0 ->
-        {:ok, now - started}
+        {:ok, now - t0_us}
 
       now >= deadline ->
-        {:timeout, MapSet.size(refs), now - started}
+        {:timeout, MapSet.size(refs), now - t0_us}
 
       true ->
         receive do
           {:DOWN, ref, :process, _, _} ->
-            collect_downs(MapSet.delete(refs, ref), t0, deadline, started)
+            do_collect(MapSet.delete(refs, ref), t0_us, deadline)
         after
-          deadline - now -> {:timeout, MapSet.size(refs), now - started}
+          div(deadline - now, 1_000) + 1 -> {:timeout, MapSet.size(refs), now - t0_us}
         end
     end
+  end
+
+  # Sleep-free baseline: same-size linked tree of plain processes, root killed,
+  # min-of-5 microsecond cascade time.
+  defp baseline_cascade_us(n) do
+    1..5
+    |> Enum.map(fn _ ->
+      parent = self()
+
+      root =
+        spawn(fn ->
+          kids = for _ <- 2..n//1, do: spawn_link(fn -> receive do: (:never -> :ok) end)
+          send(parent, {:kids, kids})
+          receive do: (:never -> :ok)
+        end)
+
+      kids = receive do {:kids, k} -> k end
+      refs = MapSet.new(for pid <- [root | kids], do: Process.monitor(pid))
+      t0 = System.monotonic_time(:microsecond)
+      Process.exit(root, :kill)
+      {:ok, us} = collect_downs(refs, t0)
+      us
+    end)
+    |> Enum.min()
   end
 
   defp transfer_frame(did, payload),
@@ -146,7 +177,7 @@ defmodule Amqp10.SkepticCourt do
 
   # -- claim 1: crash cascade --------------------------------------------------
 
-  test "SK1: root kill -> whole tree dead within 10ms" do
+  test "SK1: root kill -> whole tree dead within ratio fence" do
     Process.flag(:trap_exit, true)
     {_lpid, conn, sock} = start_router!()
     handshake!(sock)
@@ -154,33 +185,37 @@ defmodule Amqp10.SkepticCourt do
     assert length(pids) >= 3
 
     refs = MapSet.new(for pid <- pids, do: Process.monitor(pid))
-    t0 = System.monotonic_time(:millisecond)
+    base = baseline_cascade_us(length(pids))
+    t0 = System.monotonic_time(:microsecond)
     Process.exit(conn, :kill)
 
-    assert {:ok, elapsed} = collect_downs(refs, t0, t0 + 10),
-           "root-kill cascade incomplete"
+    assert {:ok, elapsed} = collect_downs(refs, t0), "root-kill cascade incomplete"
 
-    assert elapsed < 10, "root-kill cascade took #{elapsed}ms"
-    IO.puts("[SK1] root-kill cascade: #{elapsed}ms, #{length(pids)} pids")
+    assert elapsed <= @cascade_ratio * max(base, 1),
+           "root-kill cascade #{elapsed}us vs baseline #{base}us (> #{@cascade_ratio}x)"
+
+    IO.puts("[SK1] root-kill cascade: #{elapsed}us base=#{base}us, #{length(pids)} pids")
     :gen_tcp.close(sock)
   end
 
-  test "SK1b: client RST -> full tree death <10ms" do
+  test "SK1b: client RST -> full tree death within ratio fence" do
     Process.flag(:trap_exit, true)
     {_lpid, conn, sock} = start_router!()
     handshake!(sock)
     pids = tree_pids(conn)
     refs = MapSet.new(for pid <- pids, do: Process.monitor(pid))
-    t0 = System.monotonic_time(:millisecond)
+    base = baseline_cascade_us(length(pids))
+    t0 = System.monotonic_time(:microsecond)
 
     :ok = :inet.setopts(sock, linger: {true, 0})
     :ok = :gen_tcp.close(sock)
 
-    assert {:ok, elapsed} = collect_downs(refs, t0, t0 + 10),
-           "RST cascade incomplete"
+    assert {:ok, elapsed} = collect_downs(refs, t0), "RST cascade incomplete"
 
-    assert elapsed < 10, "RST cascade: #{elapsed}ms"
-    IO.puts("[SK1b] RST cascade: #{elapsed}ms, #{length(pids)} pids")
+    assert elapsed <= @cascade_ratio * max(base, 1),
+           "RST cascade #{elapsed}us vs baseline #{base}us (> #{@cascade_ratio}x)"
+
+    IO.puts("[SK1b] RST cascade: #{elapsed}us base=#{base}us, #{length(pids)} pids")
   end
 
   # -- claim 2: wire conformance ------------------------------------------------

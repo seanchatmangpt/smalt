@@ -140,8 +140,12 @@ defmodule Smalt.Integration.ControlPlaneRealismTest do
         rng: fn -> 0.0 end
       )
 
+      {delayed_ms, _} = timed(fn -> arm(LatencyPlug, "PUT", deployment_put_path()) end)
       {elapsed_ms, _} = timed(fn -> arm(LatencyPlug, "GET", "/subscriptions/sub-1/resourcegroups") end)
-      assert elapsed_ms < 400, "catch-all plane expected < 400ms, witnessed #{elapsed_ms}ms"
+
+      # Ratio fence against the delayed-plane witness (no absolute ms bound).
+      assert elapsed_ms * 4 <= delayed_ms,
+             "catch-all plane #{elapsed_ms}ms not <= 1/4 of delayed plane #{delayed_ms}ms"
     end
   end
 

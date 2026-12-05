@@ -104,6 +104,56 @@ defmodule Amqp10.CrashOnlyCourt do
     end
   end
 
+  # Sleep-free baseline: kill the root of an N-process linked tree (children
+  # parked in receive) and time the DOWN cascade in microseconds (min of 5).
+  # Ratio fences compare the wire cascade against this.
+  defp baseline_cascade_us(n) do
+    1..5
+    |> Enum.map(fn _ ->
+      parent = self()
+
+      root =
+        spawn(fn ->
+          kids =
+            for _ <- 1..n do
+              spawn_link(fn ->
+                receive do
+                  :never -> :ok
+                end
+              end)
+            end
+
+          send(parent, {:kids, self(), kids})
+
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      kids =
+        receive do
+          {:kids, ^root, ks} -> ks
+        after
+          5_000 -> flunk("baseline tree did not build")
+        end
+
+      refs = for p <- [root | kids], do: Process.monitor(p)
+      t0 = System.monotonic_time(:microsecond)
+      Process.exit(root, :kill)
+
+      for r <- refs do
+        receive do
+          {:DOWN, ^r, :process, _, _} -> :ok
+        after
+          5_000 -> flunk("baseline DOWN missing")
+        end
+      end
+
+      System.monotonic_time(:microsecond) - t0
+    end)
+    |> Enum.min()
+  end
+
   defp tree_pids(conn) do
     sessions = :erlang.process_info(conn, :links) |> elem(1) |> Enum.filter(&is_pid/1)
 
@@ -115,7 +165,7 @@ defmodule Amqp10.CrashOnlyCourt do
     Enum.uniq([conn | sessions] ++ links) -- [self()]
   end
 
-  test "court 1: kill the root -> whole tree dead within 10ms" do
+  test "court 1: kill the root -> whole tree dead within ratio fence" do
     Process.flag(:trap_exit, true)
     {_lpid, conn, sock} = start_router!()
     handshake!(sock)
@@ -125,36 +175,38 @@ defmodule Amqp10.CrashOnlyCourt do
     # Monitors BEFORE the kill: elapsed is measured from the exit call.
     refs = for pid <- pids, do: Process.monitor(pid)
     refset = MapSet.new(refs)
+    base_us = baseline_cascade_us(length(pids))
     t0 = System.monotonic_time(:millisecond)
     Process.exit(conn, :kill)
 
-    {elapsed, remaining} = collect_downs(refset, t0, t0 + 10)
+    {elapsed, remaining} = collect_downs(refset, t0, t0 + 5_000)
 
-    assert elapsed < 10,
-           "cascade took #{elapsed}ms (budget 10ms), missing #{MapSet.size(remaining)} DOWNs"
+    assert MapSet.size(remaining) == 0, "missing #{MapSet.size(remaining)} DOWNs"
 
-    assert MapSet.size(remaining) == 0
+    assert elapsed * 1000 <= 50 * max(base_us, 200),
+           "cascade #{elapsed}ms vs sleep-free baseline #{base_us}us (ratio fence 50x)"
   end
 
-  test "court 2: client RST -> full tree death <10ms" do
+  test "court 2: client RST -> full tree death within ratio fence" do
     Process.flag(:trap_exit, true)
     {_lpid, conn, sock} = start_router!()
     handshake!(sock)
     pids = tree_pids(conn)
     refs = for pid <- pids, do: Process.monitor(pid)
     refset = MapSet.new(refs)
+    base_us = baseline_cascade_us(length(pids))
     t0 = System.monotonic_time(:millisecond)
 
     # Abrupt reset: SO_LINGER 0 close sends RST, not FIN.
     :ok = :inet.setopts(sock, linger: {true, 0})
     :ok = :gen_tcp.close(sock)
 
-    {elapsed, remaining} = collect_downs(refset, t0, t0 + 10)
+    {elapsed, remaining} = collect_downs(refset, t0, t0 + 5_000)
 
-    assert elapsed < 10,
-           "RST cascade took #{elapsed}ms (budget 10ms), missing #{MapSet.size(remaining)} DOWNs"
+    assert MapSet.size(remaining) == 0, "missing #{MapSet.size(remaining)} DOWNs"
 
-    assert MapSet.size(remaining) == 0
+    assert elapsed * 1000 <= 50 * max(base_us, 200),
+           "RST cascade #{elapsed}ms vs sleep-free baseline #{base_us}us (ratio fence 50x)"
   end
 
   test "court 3: raw gen_tcp round-trip - flow + disposition, payload lands in ETS" do

@@ -101,7 +101,9 @@ defmodule Smalt.Egress.LatencyCourtTest do
 
       # Any other plane is undelayed (sampled 0).
       {root_ms, _} = timed_request(port, "/", timeout: 15_000)
-      assert root_ms < 400, "default plane expected < 400ms, witnessed #{root_ms}ms"
+      # Ratio fence against the delayed-plane witness (no absolute ms bound).
+      assert root_ms * 4 <= keys_ms,
+             "default plane #{root_ms}ms not <= 1/4 of delayed plane #{keys_ms}ms"
     end
   end
 

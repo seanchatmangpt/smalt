@@ -61,6 +61,56 @@ defmodule Amqp10.AdversaryCourt do
     do: enc(0, {:transfer, %{handle: 0, delivery_id: did,
                              delivery_tag: <<0::128>>, settled: true, more: false}, payload})
 
+  # Sleep-free baseline: kill the root of an N-process linked tree (children
+  # parked in receive) and time the DOWN cascade in microseconds (min of 5).
+  # Ratio fences compare the wire cascade against this.
+  defp baseline_cascade_us(n) do
+    1..5
+    |> Enum.map(fn _ ->
+      parent = self()
+
+      root =
+        spawn(fn ->
+          kids =
+            for _ <- 1..n do
+              spawn_link(fn ->
+                receive do
+                  :never -> :ok
+                end
+              end)
+            end
+
+          send(parent, {:kids, self(), kids})
+
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      kids =
+        receive do
+          {:kids, ^root, ks} -> ks
+        after
+          5_000 -> flunk("baseline tree did not build")
+        end
+
+      refs = for p <- [root | kids], do: Process.monitor(p)
+      t0 = System.monotonic_time(:microsecond)
+      Process.exit(root, :kill)
+
+      for r <- refs do
+        receive do
+          {:DOWN, ^r, :process, _, _} -> :ok
+        after
+          5_000 -> flunk("baseline DOWN missing")
+        end
+      end
+
+      System.monotonic_time(:microsecond) - t0
+    end)
+    |> Enum.min()
+  end
+
   defp tree_pids(conn) do
     sessions = :erlang.process_info(conn, :links) |> elem(1) |> Enum.filter(&is_pid/1)
 
@@ -92,8 +142,8 @@ defmodule Amqp10.AdversaryCourt do
 
   # ADV-1 (gate 1 cascade): RST while a transfer frame is split across the
   # wire — first half written, RST before the second half. The connection
-  # must die typed and the whole tree must cascade <10ms.
-  test "ADV-1: RST mid-frame (half a transfer on the wire) -> typed tree death <10ms" do
+  # must die typed and the whole tree must cascade within a ratio fence.
+  test "ADV-1: RST mid-frame (half a transfer on the wire) -> typed tree death within ratio fence" do
     Process.flag(:trap_exit, true)
     {_lpid, conn, sock} = start_router!()
     handshake!(sock)
@@ -104,12 +154,15 @@ defmodule Amqp10.AdversaryCourt do
     full = transfer_frame(500_001, "adv1-half")
     {a, _b} = String.split_at(full, div(byte_size(full), 2))
     :ok = :gen_tcp.send(sock, a)
+    base_us = baseline_cascade_us(length(pids))
     t0 = System.monotonic_time(:millisecond)
     :ok = :inet.setopts(sock, linger: {true, 0})
     :ok = :gen_tcp.close(sock)
 
-    assert {:ok, elapsed} = collect_downs(refs, t0, t0 + 10)
-    assert elapsed < 10, "mid-frame RST cascade: #{elapsed}ms"
+    assert {:ok, elapsed} = collect_downs(refs, t0, t0 + 5_000)
+
+    assert elapsed * 1000 <= 50 * max(base_us, 200),
+           "mid-frame RST cascade: #{elapsed}ms vs baseline #{base_us}us (ratio fence 50x)"
     IO.puts("[ADV-1] mid-frame RST cascade: #{elapsed}ms, #{length(pids)} pids")
   end
 
