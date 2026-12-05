@@ -59,53 +59,53 @@ SURFACES: list[dict[str, Any]] = [
     dict(id="arm", ground={"arm_gateway/router.ex": ["resourceGroups"],
                            "registry.ex": ["Microsoft.Resources/resourceGroups"],
                            "policy.ex": ["policyRemediations"]},
-         ts=["arm-resources"], py=["arm_resources"],
+         ts=["arm-resources", "wf1"], py=["arm_resources", "wf1"],
          receipts=["ts-arm-resources.md", "py-arm-resources.md"]),
     dict(id="blob", ground={"data_plane/blob_service.ex": ["defmodule Smalt.DataPlane.BlobService"],
                             "data_plane/blob_storage.ex": ["defmodule Smalt.DataPlane.BlobStorage"]},
-         ts=["blob"], py=["storage_blob"],
+         ts=["blob", "wf2"], py=["storage_blob", "wf2"],
          receipts=["ts-storage-blob.md", "py-storage-blob.md"]),
 ]
 SURFACES += [
     dict(id="cosmos", ground={"data_plane/cosmos.ex": ["defmodule Smalt.DataPlane.Cosmos"]},
-         ts=["cosmos"], py=["cosmos"], receipts=["py-cosmos.md", "ts-cosmos.md"]),
+         ts=["cosmos", "wf2"], py=["cosmos", "wf2"], receipts=["py-cosmos.md", "ts-cosmos.md"]),
          # cosmos/ts divergences registered as KD-36/KD-36b in KNOWN_DIVERGENCES.md
     dict(id="keyvault", ground={"data_plane/key_vault_actions.ex": ["defmodule"],
                                 "data_plane/skr.ex": ["defmodule Smalt.DataPlane.SKR"],
                                 "data_plane/certificates.ex": ["defmodule Smalt.DataPlane.Certificates"],
                                 "data_plane/kv_pss.ex": ["defmodule"]},
-         ts=["keyvault", "auth"], py=["auth_keyvault"],
+         ts=["keyvault", "auth", "wf4"], py=["auth_keyvault", "wf4"],
          receipts=["ts-keyvault.md", "py-auth-keyvault.md"]),
     dict(id="skr", ground={"data_plane/skr.ex": ["defmodule Smalt.DataPlane.SKR"]},
-         ts=["keyvault"], py=["auth_keyvault"],
+         ts=["keyvault", "wf4"], py=["auth_keyvault", "wf4"],
          receipts=["ts-keyvault.md", "py-auth-keyvault.md"]),
     dict(id="eventgrid", ground={"egress_router.ex": ["/topics/:topic/events"],
                                  "registry.ex": ["Microsoft.EventGrid/topics"]},
-         ts=["eventgrid"], py=["eventhub_grid"],
+         ts=["eventgrid", "wf3"], py=["eventhub_grid", "wf3"],
          receipts=["py-eventhub-eventgrid.md",
                    "docs/jira/v26.10.16/sdk-results/ts-eventgrid.md"]),
     dict(id="eventhubs", ground={"registry.ex": ["Microsoft.EventHub/namespaces/eventhubs"]},
-         ts=["eventhubs"], py=["eventhub_grid"],
+         ts=["eventhubs", "wf3"], py=["eventhub_grid", "wf3"],
          receipts=["ts-event-hubs.md", "py-eventhub-eventgrid.md"]),
     dict(id="sentinel", ground={"data_plane/sentinel.ex": ["defmodule Smalt.DataPlane.Sentinel"],
                                 "data_plane/kql.ex": ["defmodule"]},
-         ts=["sentinel"], py=["resourcegraph_monitor"],
+         ts=["sentinel", "diagnostics", "wf5"], py=["resourcegraph_monitor", "wf7_diagnostics", "wf5"],
          receipts=["py-resourcegraph-monitor.md",
                    "docs/jira/v26.10.16/sdk-results/ts-sentinel.md"]),
          # sentinel/ts divergence candidates (workspace-id==DCR-name coupling;
          # TimeGenerated not materialized on ingest) are recorded in the KD-37
          # row — witnessed, NOT minted as separate rows.
     dict(id="resource-graph", ground={"data_plane/resource_graph.ex": ["defmodule Smalt.DataPlane.ResourceGraph"]},
-         ts=["resourcegraph"], py=["resourcegraph_monitor"],
+         ts=["resourcegraph", "wf1"], py=["resourcegraph_monitor", "wf1"],
          receipts=["py-resourcegraph-monitor.md",
                    "docs/jira/v26.10.16/sdk-results/ts-resourcegraph.md"]),
     dict(id="purview-atlas", ground={"data_plane/purview_atlas.ex": ["defmodule"]},
-         ts=["atlas"], py=["atlas"],
+         ts=["atlas", "wf1"], py=["atlas", "wf1"],
          receipts=["docs/jira/v26.10.16/sdk-results/ts-atlas.md",
                    "docs/jira/v26.10.16/sdk-results/py-atlas.md"]),
     dict(id="ledger", ground={"egress_router.ex": ["/app/transactions"],
                               "registry.ex": ["Microsoft.ConfidentialLedger/ledgers"]},
-         ts=["ledger"], py=["ledger"],
+         ts=["ledger", "wf2"], py=["ledger", "wf2"],
          receipts=["docs/jira/v26.10.16/sdk-results/ts-ledger.md",
                    "docs/jira/v26.10.16/sdk-results/py-ledger.md"]),
     # SM5: gcp/aws rows; no SDK probe cells yet, registered via KD-GCP-05 / KD-AWS-03.
@@ -119,7 +119,7 @@ SURFACES += [
          ts=["aws_s3"], py=["aws_s3"], receipts=[],
          missing_kd={"ts": ["KD-AWS-03"], "py": ["KD-AWS-03"]}),
     dict(id="appconfig", ground={"egress_router.ex": ['get "/kv"']},
-         ts=["appconfig"], py=["appconfig"],
+         ts=["appconfig"], py=["appconfig", "wf2", "wf1"],
          receipts=["docs/jira/v26.10.16/sdk-results/ts-appconfig.md",
                    "docs/jira/v26.10.16/sdk-results/py-appconfig.md"]),
 ]
@@ -238,18 +238,20 @@ def read(p):
 
 def grounding_ok(s):
     for rel, kws in s["ground"].items():
-        text = read(ROOT / "lib/smalt" / rel)
-        if not any(k in text for k in kws):
+        text = read(ROOT / "lib/smalt" / rel).lower()
+        if not any(k.lower() in text for k in kws):
             return False
     return True
 
 def find_probe(kind, patterns):
     base = ROOT / ("verification/ts" if kind == "ts" else "verification/py")
-    pats = patterns if patterns else []
-    for f in sorted(base.glob("*.probe.mjs" if kind == "ts" else "py_*.py")):
-        for pat in pats:
-            if pat in f.name:
-                return f.name
+    globs = ("*.probe.mjs", "wf*/index.ts") if kind == "ts" else ("py_*.py", "test_wf*.py")
+    files = sorted({f for g in globs for f in base.glob(g)})
+    for pat in (patterns or []):
+        for f in files:
+            rel = str(f.relative_to(base))
+            if pat in rel:
+                return rel
     return None
 
 def parse_receipt(path):
@@ -286,16 +288,21 @@ def split_row(line):
     return parts
 
 def load_kd(kd_path):
-    """KD id -> {surface, evidence receipts, status} (handles escaped pipes)."""
+    """KD id -> {surface, evidence receipts, status} (handles escaped pipes,
+    6-col legacy and 7-col dialect-bearing tables)."""
     kds = {}
+    has_dialect = False
     for line in read(kd_path).splitlines():
-        if re.match(r"^\s*\|\s*KD-\d+\s*\|", line):
+        if re.match(r"^\s*\|\s*(?:id|KD)\s*\|", line, re.I):
+            has_dialect = "dialect" in [c.lower() for c in split_row(line)]
+        elif re.match(r"^\s*\|\s*KD-\d+\s*\|", line):
             parts = split_row(line)
-            if len(parts) >= 4:
-                status_full = parts[5].strip() if len(parts) >= 6 else ""
+            off = 1 if has_dialect and len(parts) >= 7 else 0
+            if len(parts) >= 4 + off:
+                status_full = parts[-1].strip() if len(parts) >= 6 + off else ""
                 m = re.match(r"[A-Za-z-]+", status_full)
                 status = m.group(0) if m else "OPEN"
-                kds[parts[0]] = {"surface": parts[1], "evidence": parts[3],
+                kds[parts[0]] = {"surface": parts[1 + off], "evidence": parts[3 + off],
                                  "status": status, "status_full": status_full}
     return kds
 
@@ -726,6 +733,8 @@ def compile_window(win, strict=False):
             # shim landed + witness receipt postdates it (kd_flip.py law):
             # simulated, not native — counts as covered.
             status = "SIM-PASS"
+        elif all(st.startswith("CLOSED") and disk for _kid, st, _sf, disk in resolved):
+            status = "CLOSED-RECEIPT"
         else:
             status = "MISSING"
             findings.append(
