@@ -24,10 +24,12 @@ defmodule Court.Aoq.Partition.Ordering do
 
   setup do
     :persistent_term.erase({Smalt.Aoq.Partitions, :rings})
-    table = String.to_atom("aoq_part_ordering_#{System.unique_integer([:positive])}")
-    :ets.new(table, [:named_table, :bag, :public])
+    table = :aoq_part_ordering
+    :ets.new(:aoq_part_ordering, [:named_table, :bag, :public])
     sink = partition_sink(table)
-    on_exit(fn -> if :ets.info(table) != :undefined, do: :ets.delete(table) end)
+    on_exit(fn ->
+      if :ets.info(:aoq_part_ordering) != :undefined, do: :ets.delete(:aoq_part_ordering)
+    end)
 
     start_supervised!({PartitionSup, []})
     start_supervised!({Partitions, [sink: sink]})

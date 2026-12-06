@@ -40,6 +40,7 @@ defmodule Smalt.Identity.SamlSloTest do
     base = "http://127.0.0.1:#{port}"
 
     prev = Application.get_env(:smalt, :saml_idp)
+    prev_last = :persistent_term.get(:saml_slo_receiver_last, :absent)
     Application.put_env(:smalt, :saml_idp, Keyword.merge(prev || [], base_url: base))
 
     {:ok, _} =
@@ -55,6 +56,7 @@ defmodule Smalt.Identity.SamlSloTest do
 
     on_exit(fn ->
       :persistent_term.erase({Smalt.Identity.SamlIdp, :key_material})
+      :persistent_term.put(:saml_slo_receiver_last, prev_last)
       if prev, do: Application.put_env(:smalt, :saml_idp, prev), else: Application.delete_env(:smalt, :saml_idp)
     end)
 
@@ -522,7 +524,7 @@ defmodule SamlSloTestReceiver do
   end
 
   def last do
-    case :persistent_term.get({__MODULE__, :last}, :absent) do
+    case :persistent_term.get(:saml_slo_receiver_last, :absent) do
       :absent -> raise "receiver never captured a logout request"
       value -> value
     end
@@ -534,7 +536,7 @@ defmodule SamlSloTestReceiver do
   def call(%Plug.Conn{method: "POST", path_info: ["saml", "logout", "callback"]} = conn, _opts) do
     {:ok, body, conn} = read_body(conn)
     params = URI.decode_query(body)
-    :persistent_term.put({__MODULE__, :last}, %{saml_request: params["SAMLRequest"] || ""})
+    :persistent_term.put(:saml_slo_receiver_last, %{saml_request: params["SAMLRequest"] || ""})
     send_resp(conn, 200, "signed-out")
   end
 

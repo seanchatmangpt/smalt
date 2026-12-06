@@ -47,8 +47,7 @@ defmodule Smalt.GraphLawSkepticCourt do
   end
 
   defp mutation_table do
-    tab = String.to_atom("gl10_mut_#{:erlang.unique_integer([:positive])}")
-    :ets.new(tab, [:set, :public, :named_table])
+    tab = :ets.new(:gl10_mut, [:set, :public])
     :ets.insert(tab, {:count, 0})
     tab
   end

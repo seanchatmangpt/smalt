@@ -51,7 +51,7 @@ defmodule Smalt.GraphlawEx.GateConfigTest do
         env -> Application.put_env(:smalt, :graphlaw_ex_gate, env)
       end
 
-      :persistent_term.erase({:gl_engine_digest, :gate_config_court})
+      :persistent_term.erase(:gl_engine_digest_gate_config_court)
     end)
 
     :ok
@@ -120,25 +120,35 @@ defmodule Smalt.GraphlawEx.GateConfigTest do
 
   test "engine_digest_key resolves the digest from :persistent_term; explicit opt wins" do
     Application.delete_env(:smalt, :graphlaw_ex_gate)
-    :persistent_term.put({:gl_engine_digest, :gate_config_court}, @engine)
+    prev_digest = :persistent_term.get(:gl_engine_digest_gate_config_court, :unset)
+
+    on_exit(fn ->
+      if prev_digest == :unset do
+        :persistent_term.erase(:gl_engine_digest_gate_config_court)
+      else
+        :persistent_term.put(:gl_engine_digest_gate_config_court, prev_digest)
+      end
+    end)
+
+    :persistent_term.put(:gl_engine_digest_gate_config_court, @engine)
 
     assert AdmissionGate.gate("PUT", env(),
-             engine_digest_key: {:gl_engine_digest, :gate_config_court}
+             engine_digest_key: :gl_engine_digest_gate_config_court
            ) == :ok
 
     # Key present but digest differs -> drift.
     assert code(
              AdmissionGate.gate("PUT", env(engine_digest: "engine-Z"),
-               engine_digest_key: {:gl_engine_digest, :gate_config_court}
+               engine_digest_key: :gl_engine_digest_gate_config_court
              )
            ) == :smalt_engine_drift
 
     # Explicit :engine_digest opt shadows the persistent_term value.
-    :persistent_term.put({:gl_engine_digest, :gate_config_court}, "stale")
+    :persistent_term.put(:gl_engine_digest_gate_config_court, "stale")
 
     assert AdmissionGate.gate("PUT", env(),
              engine_digest: @engine,
-             engine_digest_key: {:gl_engine_digest, :gate_config_court}
+             engine_digest_key: :gl_engine_digest_gate_config_court
            ) == :ok
   end
 end

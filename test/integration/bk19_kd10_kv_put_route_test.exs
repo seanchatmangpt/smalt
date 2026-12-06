@@ -16,6 +16,20 @@ defmodule Smalt.Integration.Bk19Kd10KvPutRouteTest do
   @api_version "7.4"
   @token_key :bk19_sts_token
 
+  setup do
+    prev_token = :persistent_term.get(:bk19_sts_token, :unset)
+
+    on_exit(fn ->
+      if prev_token == :unset do
+        :persistent_term.erase(:bk19_sts_token)
+      else
+        :persistent_term.put(:bk19_sts_token, prev_token)
+      end
+    end)
+
+    :ok
+  end
+
   test "PUT /keys/:name creates (200 + kid), GET reads back, PUT re-put keeps versions" do
     {base, cert} = twin()
     name = "bk19-#{System.system_time(:millisecond)}"
@@ -57,7 +71,7 @@ defmodule Smalt.Integration.Bk19Kd10KvPutRouteTest do
   defp authed(method, base, cert, path, body) do
     case request(method, base, cert, path, body) do
       {401, _} ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:bk19_sts_token, fetch_sts_token(base, cert))
         request(method, base, cert, path, body)
 
       other ->
@@ -92,7 +106,7 @@ defmodule Smalt.Integration.Bk19Kd10KvPutRouteTest do
   end
 
   defp bearer_or_anonymous do
-    case :persistent_term.get(@token_key, nil) do
+    case :persistent_term.get(:bk19_sts_token, nil) do
       nil -> "Bearer anonymous-probe"
       tok -> "Bearer #{tok}"
     end

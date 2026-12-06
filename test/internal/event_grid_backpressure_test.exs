@@ -17,8 +17,7 @@ defmodule Smalt.EventGridBackpressureTest do
   setup do
     prev = Application.get_env(:smalt, :event_grid)
 
-    counter = :"eg_bp_ctr_#{System.unique_integer([:positive])}"
-    :ets.new(counter, [:public, :named_table, :set])
+    counter = :ets.new(:eg_bp_ctr, [:public, :set])
     :ets.insert(counter, [{@queue_overflow, 0}, {@dedup_evicted, 0}])
 
     handler_id = :"eg_bp_q_#{System.unique_integer([:positive])}"
@@ -54,7 +53,7 @@ defmodule Smalt.EventGridBackpressureTest do
         Application.put_env(:smalt, :event_grid, prev)
       end
 
-      if :ets.whereis(counter) != :undefined, do: :ets.delete(counter)
+      if :ets.info(counter) != :undefined, do: :ets.delete(counter)
     end)
 
     {:ok, counter: counter}

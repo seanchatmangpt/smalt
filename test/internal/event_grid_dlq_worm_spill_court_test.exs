@@ -129,8 +129,7 @@ defmodule Smalt.EventGridDlqWormSpillCourtTest do
     {account, container} = make_container(uniq, false)
     set_dlq_env_with(2, account, container)
 
-    counter = :"eg_dlq3_ctr_#{uniq}"
-    :ets.new(counter, [:public, :named_table, :set])
+    counter = :ets.new(:eg_dlq3_ctr, [:public, :set])
     :ets.insert(counter, [{:dead_lettered, 0}])
 
     handler = :"eg_dlq3_h_#{uniq}"
@@ -146,7 +145,7 @@ defmodule Smalt.EventGridDlqWormSpillCourtTest do
     on_exit(fn ->
       :telemetry.detach(handler)
 
-      if :ets.whereis(counter) != :undefined, do: :ets.delete(counter)
+      if :ets.info(counter) != :undefined, do: :ets.delete(counter)
     end)
 
     {{0, nil, _alive}, log} = spill_with_log(topic, 2)

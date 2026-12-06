@@ -269,8 +269,9 @@ defmodule Smalt.PartitionLogIndexTest do
     uniq = Integer.to_string(System.unique_integer([:positive]))
 
     # owned: created by this process.
-    own = String.to_atom("pl_os_own_" <> uniq)
-    :ets.new(own, [:named_table, :public])
+    own = :pl_os_own_t
+    :ets.new(:pl_os_own_t, [:named_table, :public])
+    on_exit(fn -> if :ets.whereis(:pl_os_own_t) != :undefined, do: :ets.delete(:pl_os_own_t) end)
     assert :owned = PartitionLog.ownership_status(own)
 
     # heir_protected: created by a reader that exited; :init inherited it.
@@ -280,12 +281,13 @@ defmodule Smalt.PartitionLogIndexTest do
     assert :heir_protected = PartitionLog.ownership_status(tables[:batches])
 
     # foreign_no_heir: live other process, no heir.
-    foreign = String.to_atom("pl_os_foreign_" <> uniq)
+    foreign = :pl_os_foreign_t
+    on_exit(fn -> if :ets.whereis(:pl_os_foreign_t) != :undefined, do: :ets.delete(:pl_os_foreign_t) end)
     parent = self()
 
     {fpid, fref} =
       spawn_monitor(fn ->
-        :ets.new(foreign, [:named_table, :public])
+        :ets.new(:pl_os_foreign_t, [:named_table, :public])
         send(parent, :created)
 
         receive do

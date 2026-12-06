@@ -14,7 +14,16 @@ defmodule Internal.AZ4MhsmReleasePolicyCourtTest do
   alias Smalt.Security.ReceiptSigner
 
   @api_version "7.4"
-  @token_key :az4_mhsm_sts_token
+
+  setup_all do
+    prev_token = :persistent_term.get(:az4_mhsm_sts_token, nil)
+
+    on_exit(fn ->
+      :persistent_term.put(:az4_mhsm_sts_token, prev_token)
+    end)
+
+    :ok
+  end
 
   @policy %{
     "dataExecution" => "never",
@@ -195,7 +204,7 @@ defmodule Internal.AZ4MhsmReleasePolicyCourtTest do
   defp authed_req(method, base, cert, path, body, token) do
     case request(method, base, cert, path, body, token) do
       {401, _} ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:az4_mhsm_sts_token, fetch_sts_token(base, cert))
         request(method, base, cert, path, body, token)
 
       other ->
@@ -205,7 +214,7 @@ defmodule Internal.AZ4MhsmReleasePolicyCourtTest do
 
   defp request(method, base, cert, path, body, token) do
     auth =
-      case token || :persistent_term.get(@token_key, nil) do
+      case token || :persistent_term.get(:az4_mhsm_sts_token, nil) do
         nil -> "Bearer anonymous-probe"
         tok -> "Bearer #{tok}"
       end

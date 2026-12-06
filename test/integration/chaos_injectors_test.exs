@@ -41,15 +41,6 @@ defmodule Smalt.Integration.ChaosInjectorsTest do
   # Unique per run so leftover events from earlier runs can never deliver.
   @eh_hub "chaos-hub-#{:erlang.unique_integer([:positive])}"
 
-  @flags [
-    :sb_chaos_detach_after,
-    :sb_chaos_starve_credits,
-    :sb_chaos_session_timeout_ms,
-    :eh_chaos_detach_after,
-    :eh_chaos_starve_credits,
-    :eh_chaos_session_timeout_ms
-  ]
-
   setup do
     case GenServer.start_link(Smalt.Store, []) do
       {:ok, _} -> :ok
@@ -66,10 +57,20 @@ defmodule Smalt.Integration.ChaosInjectorsTest do
     ]
 
     # Boot-eval discipline: every court boots from a flags-OFF substrate.
-    for f <- @flags, do: Application.put_env(:smalt, f, nil)
+    Application.put_env(:smalt, :sb_chaos_detach_after, nil)
+    Application.put_env(:smalt, :sb_chaos_starve_credits, nil)
+    Application.put_env(:smalt, :sb_chaos_session_timeout_ms, nil)
+    Application.put_env(:smalt, :eh_chaos_detach_after, nil)
+    Application.put_env(:smalt, :eh_chaos_starve_credits, nil)
+    Application.put_env(:smalt, :eh_chaos_session_timeout_ms, nil)
 
     on_exit(fn ->
-      for {f, v} <- prev, do: Application.put_env(:smalt, f, v)
+      Application.put_env(:smalt, :sb_chaos_detach_after, prev[:sb_chaos_detach_after])
+      Application.put_env(:smalt, :sb_chaos_starve_credits, prev[:sb_chaos_starve_credits])
+      Application.put_env(:smalt, :sb_chaos_session_timeout_ms, prev[:sb_chaos_session_timeout_ms])
+      Application.put_env(:smalt, :eh_chaos_detach_after, prev[:eh_chaos_detach_after])
+      Application.put_env(:smalt, :eh_chaos_starve_credits, prev[:eh_chaos_starve_credits])
+      Application.put_env(:smalt, :eh_chaos_session_timeout_ms, prev[:eh_chaos_session_timeout_ms])
       Enum.each([@q_starve, @q_detach, @q_off, @q_eh], &cleanup_queue_rows/1)
     end)
 

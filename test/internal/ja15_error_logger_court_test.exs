@@ -142,6 +142,14 @@ defmodule Smalt.Ja15.ErrorLoggerCourtTest do
 
     site_log = :ets.new(:ja15_site_log, [:bag, :public, :named_table])
 
+    on_exit(fn ->
+      :logger.remove_handler(:ja15_site)
+
+      if :ets.whereis(:ja15_site_log) != :undefined do
+        :ets.delete(:ja15_site_log)
+      end
+    end)
+
     :ok = :logger.add_handler(:ja15_site, Smalt.Ja15.SiteLogHandler, %{
       config: %{name: site_log}
     })

@@ -19,7 +19,23 @@ defmodule JA13 do
   @intensity 5
   @seconds 5
 
+  defmodule Flags do
+    @moduledoc false
+    # Court-local flag store: a named ETS table owned by main, deleted in
+    # main's `after`; replaces global :persistent_term state.
+    def get(key, default) do
+      case :ets.lookup(:ja13_flags, key) do
+        [{_, v}] -> v
+        [] -> default
+      end
+    end
+
+    def put(key, value), do: :ets.insert(:ja13_flags, {key, value})
+  end
+
   def main do
+    :ets.new(:ja13_flags, [:named_table, :public, :set])
+
     unless :erlang.system_info(:otp_release) == ~c"29" do
       throw({:otp29_required, :erlang.system_info(:otp_release)})
     end
@@ -50,6 +66,8 @@ defmodule JA13 do
       st = __STACKTRACE__ |> Enum.take(6) |> inspect(limit: :infinity)
       IO.puts("COURT JA13 FAIL kind=#{kind} reason=#{inspect(reason, limit: :infinity)} at=#{st}")
       exit(:court_failed)
+  after
+    :ets.delete(:ja13_flags)
   end
 
   # ---------------------------------------------------------------- P1
@@ -66,9 +84,9 @@ defmodule JA13 do
     def init(opts) do
       bad_key = {__MODULE__, :bad?, opts[:name]}
 
-      if :persistent_term.get(bad_key, false) do
-        :persistent_term.put({__MODULE__, :p1_starts},
-          :persistent_term.get({__MODULE__, :p1_starts}, 0) + 1)
+      if JA13.Flags.get(bad_key, false) do
+        JA13.Flags.put({__MODULE__, :p1_starts},
+          JA13.Flags.get({__MODULE__, :p1_starts}, 0) + 1)
         exit({:shutdown, :ja13_crash_on_restart})
       end
 
@@ -77,7 +95,7 @@ defmodule JA13 do
 
     @impl true
     def handle_call(:go_bad, from, state) do
-      :persistent_term.put({__MODULE__, :bad?, state[:name]}, true)
+      JA13.Flags.put({__MODULE__, :bad?, state[:name]}, true)
       GenServer.reply(from, :bad_is_set)
       send(self(), :ja13_go_bad)
       {:noreply, state}
@@ -166,14 +184,14 @@ defmodule JA13 do
   end
 
   def phase1_give_up do
-    :persistent_term.put({JA13.BadAfterStart, :bad?, :ja13_p1_child}, false)
+    JA13.Flags.put({JA13.BadAfterStart, :bad?, :ja13_p1_child}, false)
     {:ok, sup} = start_unlinked(fn -> P1Sup.start_link([]) end, :p1)
     mon = Process.monitor(sup)
 
     child = GenServer.whereis(:ja13_p1_child)
     unless is_pid(child), do: throw(:p1_child_never_started)
 
-    :persistent_term.put({JA13.BadAfterStart, :p1_starts}, 0)
+    JA13.Flags.put({JA13.BadAfterStart, :p1_starts}, 0)
     GenServer.call(:ja13_p1_child, :go_bad)
 
     exit_reason =
@@ -184,7 +202,7 @@ defmodule JA13 do
       end
 
     bad_starts =
-      :persistent_term.get({JA13.BadAfterStart, :p1_starts}, 0)
+      JA13.Flags.get({JA13.BadAfterStart, :p1_starts}, 0)
 
     # OTP 29 gives up with exit reason :shutdown when restart intensity is
     # exceeded; non-vacuity: the give-up only counts if the child actually
@@ -207,8 +225,8 @@ defmodule JA13 do
     def init(opts) do
       key = {__MODULE__, :crashed?}
 
-      if :persistent_term.get(key, false) == false do
-        :persistent_term.put(key, true)
+      if JA13.Flags.get(key, false) == false do
+        JA13.Flags.put(key, true)
         exit({:ja13_first_start_crash, :deliberate})
       end
 
@@ -220,7 +238,7 @@ defmodule JA13 do
   end
 
   def phase2_crash_once_recover do
-    :persistent_term.put({JA13.CrashOnce, :crashed?}, false)
+    JA13.Flags.put({JA13.CrashOnce, :crashed?}, false)
 
     # The first start is EXPECTED to crash the child; the initial-start
     # failure propagates to the linked caller, so start via the unlinked
@@ -420,7 +438,7 @@ defmodule JA13 do
     # Baseline: probe throughput with no storm (same window size).
     baseline = probe_roundtrips(500)
 
-    :persistent_term.put({JA13.BadAfterStart, :bad?, :ja13_p4_storm_child}, false)
+    JA13.Flags.put({JA13.BadAfterStart, :bad?, :ja13_p4_storm_child}, false)
     {:ok, sup} = start_unlinked(fn -> StormSup.start_link([]) end, :storm)
     GenServer.call(:ja13_p4_storm_child, :go_bad)
 
@@ -439,7 +457,7 @@ defmodule JA13 do
         # condition under test (probe throughput over a real load interval).
         Process.sleep(storm_window_ms)
         # Disarm first so the in-flight restart settles, then stop cleanly.
-        :persistent_term.put({JA13.BadAfterStart, :bad?, :ja13_p4_storm_child}, false)
+        JA13.Flags.put({JA13.BadAfterStart, :bad?, :ja13_p4_storm_child}, false)
         Supervisor.stop(sup, :normal)
         send(parent_process(), :storm_window_done)
       end)

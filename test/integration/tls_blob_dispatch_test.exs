@@ -15,13 +15,18 @@ defmodule Smalt.Test.Internal.TlsBlobDispatchTest do
   use ExUnit.Case, async: false
 
   @blob_version "2023-11-03"
-  @token_key :w13d_twin_sts_token
 
   # WO-32 cordon removed the BEAM-bound 9444 twin listener (posh owns the
   # wire), so nothing listens on :arm_tls_port under test (curl exit 7 ->
   # MatchError). The premise rotted, not the dispatch: mount the real
   # TlsTwinDispatch plug on a real Bandit https listener at :arm_tls_port.
   setup_all do
+    prev_token = :persistent_term.get(:w13d_twin_sts_token, nil)
+
+    on_exit(fn ->
+      :persistent_term.put(:w13d_twin_sts_token, prev_token)
+    end)
+
     port = Application.fetch_env!(:smalt, :arm_tls_port)
 
     start_supervised!(
@@ -102,7 +107,7 @@ defmodule Smalt.Test.Internal.TlsBlobDispatchTest do
   defp authed(method, base, cert, path, body, extra_headers) do
     case request(method, base, cert, path, body, extra_headers) do
       401 ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:w13d_twin_sts_token, fetch_sts_token(base, cert))
         request(method, base, cert, path, body, extra_headers)
 
       status ->
@@ -113,7 +118,7 @@ defmodule Smalt.Test.Internal.TlsBlobDispatchTest do
   defp authed_body(method, base, cert, path, extra_headers) do
     case request_body(method, base, cert, path, nil, extra_headers) do
       {401, _} ->
-        :persistent_term.put(@token_key, fetch_sts_token(base, cert))
+        :persistent_term.put(:w13d_twin_sts_token, fetch_sts_token(base, cert))
         request_body(method, base, cert, path, nil, extra_headers)
 
       other ->
@@ -189,7 +194,7 @@ defmodule Smalt.Test.Internal.TlsBlobDispatchTest do
   defp header_args(headers), do: Enum.flat_map(headers, &["-H", &1])
 
   defp auth_header do
-    case :persistent_term.get(@token_key, nil) do
+    case :persistent_term.get(:w13d_twin_sts_token, nil) do
       nil -> ["-H", "Authorization: Bearer anonymous-probe"]
       tok -> ["-H", "Authorization: Bearer #{tok}"]
     end
