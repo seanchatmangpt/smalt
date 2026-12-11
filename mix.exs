@@ -136,6 +136,10 @@ defmodule Smalt.MixProject do
       # SWAP_TO_HEX_ON_RELEASE
       {:graphlaw_ex, path: "../graphlaw/graphlaw_ex", only: [:dev, :test]},
       {:bandit, "~> 1.6"},
+      # GAP-040: Reactor-first boot (Smalt.Boot.Reactor / Smalt.Boot.Preflight /
+      # Smalt.Plane.DeferredReactor). Same constraint as ash_a2a/mix.exs. Plain
+      # Reactor only; no notification subsystem is pulled in (the static boot court under test/ checks this).
+      {:reactor, "~> 1.0"},
       # v26.10.29 T-02 lane: azure_cache.ex drives Azure Redis Enterprise via
       # Cachex (in-process cache engine standing in for the redis wire face).
       # Version per the T-06 receipt (WINDOW_HANDOFF.md:37,97).

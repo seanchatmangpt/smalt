@@ -23,11 +23,12 @@ expression; `mix.exs` `package/0` notes hex publishing is blocked under it by de
 This README does not restate court verdicts; they go stale. Read them at the source:
 
 - `CHANGELOG.md` — released windows; the latest entry is `[26.11.14] - 2026-11-14`.
-- `docs/jira/<window>/RECEIPTS.md`, `receipts/INDEX.md`, `PUBLISH_RECORD.md`,
+- `docs/jira/<window>/RECEIPTS.md`, `docs/jira/v26.10.14/receipts/INDEX.md`, `PUBLISH_RECORD.md`,
   `FINAL.md` — per-window receipts; never hand-edited (see Wrap sequence).
 - `docs/jira/v26.10.16/PUBLISH_RECORD.md` — hex publish standing.
 - `docs/jira/v26.10.14/KNOWN_DIVERGENCES.md` — the canonical `KD-nn` register (the
-  pointer files describe it as 94 rows, KD-01..KD-94); `docs/jira/v26.10.16/KNOWN_DIVERGENCES.md`
+  pointer files describe it as 94 rows, KD-01..KD-94; the table carries about 211 rows, counted
+  by status class in `docs/jira/v26.10.14/KD_STANDINGS.md`); `docs/jira/v26.10.16/KNOWN_DIVERGENCES.md`
   and `docs/reference/kd-register.md` are pointers to it, not the register
   (`scripts/kd_flip.py` resolves `JIRA = docs/jira/v26.10.14`).
 - `docs/jira/v26.10.31/00-charter.md` — the unification-dialect decision record
@@ -313,7 +314,8 @@ and `docs/reference/kd-register.md` are pointers to it. `GAP(name)` tokens in
 
 Wrap: lanes land per dependency order → receipt-gated register flips → fin sweep →
 regenerate generated artifacts (`docs/ERROR_CODES.md` via `just gen-error-codes`;
-per-milestone `RECEIPTS.md`, `receipts/INDEX.md`, `BENCH_RESULTS.md`, `SDK_MATRIX.md`) →
+per-milestone `RECEIPTS.md`, `docs/jira/v26.10.14/receipts/INDEX.md`, `BENCH_RESULTS.md`,
+`SDK_MATRIX.md`) →
 `just court-x2` → commits (`git commit -F <file>`) → `just publish-dry` → `FINAL.md`.
 DoD gate: `just docs-dod-check` (justfile.d/12-docs-dod.just).
 

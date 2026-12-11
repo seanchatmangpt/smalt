@@ -12,35 +12,19 @@ defmodule Smalt.Application do
     # MCP is a direct child. With :deferred_listeners true the MCP listener
     # (and every other deferred listener) starts on a 0 ms tick via
     # Smalt.Application.ListenerDeferral after the front-door planes serve.
-    mcp_tail =
-      if deferred_listeners?() do
-        [deferred_listeners_child(), listener_deferral_child()]
-      else
-        [mcp_bandit_child()]
-      end
+    # GAP-040: the child list is computed by the Smalt.Boot.Reactor DAG
+    # (resolve_planes -> build_children -> start_deferred -> assemble); same
+    # list, same order as the former inline composition.
+    children = Smalt.Boot.Reactor.children()
 
-    children =
-      plane_children() ++
-        [
-          Smalt.Apim,
-          Smalt.Telemetry.RollingCounters,
-          Smalt.Monitor.Metrics
-        ] ++ gcp_children() ++ aws_children() ++ mcp_tail ++ virtual_hw_child() ++ journal_sink_child() ++ cluster_child() ++
-             posh_child() ++ quic_listener_child() ++ tcp443_aoq1_child()
-
-    # SBKEY: a configured :sb_shared_key below SasVerifier's 32-byte floor is a
-    # boot-config defect (M4: 12-byte key made CBS SAS signing impossible, real
-    # clients got 401 INVALID_LOCAL_SAS). Refuse loudly here; nil boots on the
-    # deterministic dev_env-derived key.
-    :ok = Smalt.Amqp.SasVerifier.validate_boot_key!()
-
-    # LANE-09 (AoQ brief §4): opt-in fail-closed court — under SMALT_AOQ_FLAGS=1
-    # the VM args must still carry +sbt db / +sbwt none or boot refuses.
-    if System.get_env("SMALT_AOQ_FLAGS") == "1" do
-      :ok = Smalt.Aoq.Flags.verify!()
-    end
-
-    Smalt.Telemetry.attach()
+    # Smalt.Boot.Preflight (Reactor DAG, same order as the former inline code):
+    # SBKEY — a configured :sb_shared_key below SasVerifier's 32-byte floor is
+    # a boot-config defect (M4: 12-byte key made CBS SAS signing impossible,
+    # real clients got 401 INVALID_LOCAL_SAS); refuse loudly, nil boots on the
+    # deterministic dev_env-derived key. LANE-09 (AoQ brief §4): under
+    # SMALT_AOQ_FLAGS=1 the VM args must still carry +sbt db / +sbwt none or
+    # boot refuses. Then Smalt.Telemetry.attach().
+    :attached = Smalt.Boot.Preflight.run!()
 
     # NOTE (lane 2 compile-unblock, disclosed): EventHubs.Listener is already a
     # child of the Smalt.AmqpBroker supervisor (amqp_broker.ex) — starting it
@@ -55,7 +39,8 @@ defmodule Smalt.Application do
   # Smalt.Store), GS5 identity/IAM (stateless) and GS6 CloudRun/Logging
   # (engines over :smalt_resources) need no children. SecretManager and KMS
   # are unnamed Agents (start_link/0), so they get explicit child ids.
-  defp gcp_children do
+  @doc false
+  def gcp_children do
     [
       Smalt.GCP.Storage.Server,
       Smalt.Gcp.PubSub,
@@ -66,7 +51,8 @@ defmodule Smalt.Application do
 
   # SW6: AWS stateful modules (names match the egress_router aws_plane mount).
   # DynamoDB/KMS/STS ride Smalt.Store (no children).
-  defp aws_children do
+  @doc false
+  def aws_children do
     [
       {Smalt.AWS.S3.Server, name: Smalt.AWS.S3.Default},
       {Smalt.AWS.SNS, name: Smalt.AWS.SNS.Default},
@@ -77,7 +63,8 @@ defmodule Smalt.Application do
   # SJ-4: config-gated journal sink (default OFF — nil config starts no child,
   # byte-identical boot). Under :journal_sink_dir the named sink process backs
   # the OcelEmitter journal frames.
-  defp journal_sink_child do
+  @doc false
+  def journal_sink_child do
     case Application.get_env(:smalt, :journal_sink_dir) do
       nil ->
         []
@@ -125,7 +112,8 @@ defmodule Smalt.Application do
   # BK-110 / SPOF-A A-7: Smalt.Cluster's lawful start site. Config-gated
   # (default OFF — solo boots stay byte-identical); when enabled: true the
   # DNS poller is a permanent supervised child instead of first-caller-linked.
-  defp cluster_child do
+  @doc false
+  def cluster_child do
     if Application.get_env(:smalt, :cluster, []) |> Keyword.get(:enabled, false) do
       [Smalt.Cluster]
     else
@@ -199,19 +187,13 @@ defmodule Smalt.Application do
 
     @impl true
     def handle_info(:start_deferred_listeners, state) do
-      {:ok, _} = Smalt.Plane.ControlSupervisor.start_deferred_listener()
-      {:ok, _} = Smalt.Plane.IntegrationSupervisor.start_deferred_listener()
-      {:ok, _} = Smalt.Application.DeferredListeners.start_deferred_listener()
-      {:stop, :shutdown, state}
+      # GAP-040: the control -> integration -> mcp chain is the
+      # Smalt.Plane.DeferredReactor DAG (undoes earlier starts on failure).
+      case Smalt.Plane.DeferredReactor.start_all() do
+        {:ok, _} -> {:stop, :shutdown, state}
+        {:error, reason} -> {:stop, {:deferred_start_failed, reason}, state}
+      end
     end
-  end
-
-  defp deferred_listeners_child do
-    Supervisor.child_spec({Smalt.Application.DeferredListeners, nil}, shutdown: 10_000)
-  end
-
-  defp listener_deferral_child do
-    Supervisor.child_spec({Smalt.Application.ListenerDeferral, nil}, shutdown: 5_000)
   end
 
   # AZB-22b: bound graceful-stop on the MCP listener (see plane supervisors;
@@ -230,7 +212,8 @@ defmodule Smalt.Application do
 
   # Virtual HIL device child spec — [] unless SMALT_SIMULATE_HARDWARE=1.
   # Optional :device_path attachment additionally via SMALT_HW_PTY.
-  defp virtual_hw_child do
+  @doc false
+  def virtual_hw_child do
     if System.get_env("SMALT_SIMULATE_HARDWARE") == "1" do
       path = System.get_env("SMALT_HW_PTY")
 
@@ -391,30 +374,7 @@ defmodule Smalt.Application do
     end
   end
 
-  # AZB-09: Partitioned plane supervisors preserving boot order:
-  # Data (Store) -> Control (ARM + Sweeper) -> Integration (AMQP) -> Identity
-  defp plane_children do
-    case Application.get_env(:smalt, :planes, :all) do
-      :all ->
-        [
-          Smalt.Plane.DataSupervisor,
-          Smalt.Plane.ControlSupervisor,
-          Smalt.Plane.IntegrationSupervisor,
-          Smalt.Plane.IdentitySupervisor
-        ]
-
-      planes when is_list(planes) ->
-        Enum.flat_map(planes, fn
-          :data -> [Smalt.Plane.DataSupervisor]
-          :control -> [Smalt.Plane.ControlSupervisor]
-          :integration -> [Smalt.Plane.IntegrationSupervisor]
-          :identity -> [Smalt.Plane.IdentitySupervisor]
-          # AoQ (L28r, spec §1.3): mounts on the data-plane supervisor
-          # (single lawful start site); the az_prod_aoq profile flips the
-          # config :smalt, :aoq gate the DataSupervisor reads.
-          :aoq -> [Smalt.Plane.DataSupervisor]
-          _ -> []
-        end)
-    end
-  end
+  # AZB-09 plane resolution (Data -> Control -> Integration -> Identity; :aoq
+  # mounts on the Data supervisor, L28r spec §1.3) moved to
+  # Smalt.Boot.Reactor.ResolvePlanes (GAP-040).
 end
