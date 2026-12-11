@@ -78,7 +78,7 @@ Live replacement: see docs/verification/azure-gate-2026-11-14.md (existence + pe
 
 ## Live successor
 
-Live census: `/Users/sac/smalt/verification/ts/census.test.cjs` (via
+Live census: `~/smalt/verification/ts/census.test.cjs` (via
 `verification/ts/run-all.mjs`).
 
 Live run result (2026-11-14): NOT OBSERVED this lane (no substrate boot permitted to the lane).

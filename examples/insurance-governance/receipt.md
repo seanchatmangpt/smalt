@@ -1,7 +1,7 @@
 # Receipt — ex5-insurance-governance (lane ex5)
 
 - Date: 2026-10-19
-- Lane: ex5 (owns ONLY `/Users/sac/smalt/examples/insurance-governance/**`)
+- Lane: ex5 (owns ONLY `~/smalt/examples/insurance-governance/**`)
 - Subject: `bash examples/insurance-governance/run.sh` against the shared
   substrate (ARM TLS twin :9444, enforce auth, smalt STS credential)
 - Files: `index.ts`, `run.sh`, `README.md`, `receipt.md` (this file)
@@ -71,7 +71,7 @@ EXIT=3
 
 ## Session-introduced disclosures (compile-freeze SLA)
 
-- **Minimal unblock fix, sibling repo** `/Users/sac/ggen_igniter/lib/ggen_igniter/semantic_jira/complete.ex`
+- **Minimal unblock fix, sibling repo** `~/ggen_igniter/lib/ggen_igniter/semantic_jira/complete.ex`
   (another lane's in-flight edit left `max_of(opts)` inside a guard — not a
   macro, so the shared substrate boot could not compile; the substrate was
   DOWN for all lanes). Fix: hoisted `max = max_of(opts)` to the loop body

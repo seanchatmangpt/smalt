@@ -7,9 +7,9 @@ harness re-booted, re-minted boot-scoped credentials, and completed green).
 
 ## Deliverables
 
-- `/Users/sac/smalt/examples/fintech-throttle/index.ts` — probe harness
-- `/Users/sac/smalt/examples/fintech-throttle/run.sh` — self-booting entry
-- `/Users/sac/smalt/examples/fintech-throttle/README.md` — business story
+- `~/smalt/examples/fintech-throttle/index.ts` — probe harness
+- `~/smalt/examples/fintech-throttle/run.sh` — self-booting entry
+- `~/smalt/examples/fintech-throttle/README.md` — business story
 
 ## Scope and method
 

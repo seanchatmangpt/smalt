@@ -1,7 +1,7 @@
 # Receipt — ex8-saas-provisioning (lane ex8)
 
 - Date: 2026-10-19
-- Lane: ex8 (owns ONLY `/Users/sac/smalt/examples/saas-provisioning/**`)
+- Lane: ex8 (owns ONLY `~/smalt/examples/saas-provisioning/**`)
 - Subject: `bash examples/saas-provisioning/run.sh` against the shared
   canonical substrate (ARM :9443, TLS twin :9444, egress/Atlas :8443,
   enforce auth, smalt STS credential)

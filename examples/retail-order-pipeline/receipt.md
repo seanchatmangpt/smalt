@@ -1,7 +1,7 @@
 # Receipt — ex2 retail-order-pipeline
 
 - Date: 2026-10-19
-- Lane: ex2 (examples wave), owner dir `/Users/sac/smalt/examples/retail-order-pipeline/`
+- Lane: ex2 (examples wave), owner dir `~/smalt/examples/retail-order-pipeline/`
 - Subject: `index.ts`, `run.sh`, `README.md`, `receipt.md` (this file);
   `node_modules` symlink → `verification/ts/node_modules` (SDK reuse, no
   second install)

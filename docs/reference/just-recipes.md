@@ -121,7 +121,7 @@ modules, never edit the root.
   flag the drift before the boot attempt.
 
 - **Env setup — ensure `$TMPDIR` exists**: some gate/receipt runs write
-  under `$TMPDIR`; if the lane shell's `$TMPDIR` (e.g. `/Users/sac/.cache/tmp`)
+  under `$TMPDIR`; if the lane shell's `$TMPDIR` (e.g. `~/.cache/tmp`)
   does not exist, gates like `docs-dod-check` fail on environment, not logic.
   `mkdir -p "$TMPDIR"` before court/gate runs. (Learned in BK-90/BK-96,
   v26.10.22.)

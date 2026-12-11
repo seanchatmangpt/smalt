@@ -12,16 +12,16 @@ R7-I lane receipt)
 - **Vendored variant**: `posh/internal/receipt` (`Sum256`, `chunkHasher`) —
   same BLAKE3 law, vendored-variant status declared here and in the
   TestBlake3SharedVectors header.
-- **Canonical fixture**: `/Users/sac/smalt/verification/blake3_vectors.json`
+- **Canonical fixture**: `~/smalt/verification/blake3_vectors.json`
   (sha256 `dbbcd0c57e177447dd502c24d3b40c841ae70798e906081cb0d7ce35cb617fc6`),
   minted from REAL cgap-blake3 at cgap commit
   `a216b486fe7d312ad982ff66b158c30ae493ec09` via scratch cargo helper
-  `r7i-vgen` (path-dep on `/Users/sac/cgap/crates/cgap-blake3`,
+  `r7i-vgen` (path-dep on `~/cgap/crates/cgap-blake3`,
   `CARGO_TARGET_DIR` isolation; the helper asserts
   `hash == hash_wide_simd == hash_many_simd` per vector before minting).
 - **Vendored copies** (byte-identical, sha-pinned inside each consumer test):
-  - `/Users/sac/arcus/internal/arcus/adapter/testdata/blake3_vectors.json`
-  - `/Users/sac/cgap/crates/cgap-blake3/tests/blake3_vectors.json`
+  - `~/arcus/internal/arcus/adapter/testdata/blake3_vectors.json`
+  - `~/cgap/crates/cgap-blake3/tests/blake3_vectors.json`
 
 ## Documented delta (vendored variant vs canonical)
 

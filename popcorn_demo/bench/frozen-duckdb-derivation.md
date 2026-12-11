@@ -4,7 +4,7 @@ Standing: **PARTIAL_ALIVE** — 3 of 5 claims PASS as derived measurements on th
 pinned engine; 1 SUSPECT (load-sensitive); 1 PASS-on-receipt-only; CLI
 pack/query surface UNSUPPORTED on this machine.
 
-Subject: `/Users/sac/frozen-duckdb` (READ-ONLY, untouched — `Cargo.lock`
+Subject: `~/frozen-duckdb` (READ-ONLY, untouched — `Cargo.lock`
 sha256 `03692d09…` byte-identical before/after all runs). Binary:
 `crates/frozen-duckdb/src/duckdb/target-lane3/debug/frozen-duckdb-cli`
 (`frozen-duckdb 2.0.0-dev`, engine `DuckDB v2.0.0-dev88595` via
@@ -32,7 +32,7 @@ Machine: Apple M3 Max, 16 cores, 48 GB, macOS 25.2.0.
 3. Verbatim runs (all exit 0 unless noted):
 
 ```
-cd /Users/sac/frozen-duckdb && DOCTOR_TARGET_DIR=/tmp/fd-r3/doctor-target \
+cd ~/frozen-duckdb && DOCTOR_TARGET_DIR=/tmp/fd-r3/doctor-target \
   FDOCEL_EVENTS=100000 cargo test -p frozen-duckdb --test doctor_ocel_tests -- --nocapture
 → OCEL-COURT events=100000 seed=20261019 ddl_form=VARIANT bytes_A(S_raw)=20911389 \
   bytes_B(S_fdb)=1060864 ratio=0.05073 events_per_sec=30365 wall_ms=5746 verdict=PASS
@@ -57,7 +57,7 @@ DOCTOR_TARGET_DIR=/tmp/fd-r3/doctor-target bash scripts/doctor/08_perf_sla.sh
 ```
 
 Corpus for the CLI attempts (blocked, retained for replay):
-`/Users/sac/smalt/popcorn_demo/bench/gen_corpus_r3.py` generated deterministic
+`~/smalt/popcorn_demo/bench/gen_corpus_r3.py` generated deterministic
 smalt-telemetry-shaped OCEL NDJSON (seed 20261020, LCG, no wall clock):
 `corpus/ocel-100k.ndjson` = 31,200,286 B / 100k events,
 `corpus/ocel-1m.ndjson` = 313,003,802 B / 1M events. The courts that produced
@@ -99,12 +99,12 @@ Both numbers are real; they measure different subjects.
 - Binary: `frozen-duckdb-cli 2.0.0-dev`, engine `v2.0.0-dev88595`.
 - Wall times: OCEL 100k 5.75s, 1M 53.16s; throughput gate 10.11s; latency
   gate 35.51–44.74s.
-- Read-only integrity: no writes into `/Users/sac/frozen-duckdb`
+- Read-only integrity: no writes into `~/frozen-duckdb`
   (`Cargo.lock` sha256 identical before/after; build dir in
   `/tmp/fd-r3/doctor-target`; no git commands run).
 - Artifacts: this receipt, `frozen-duckdb-r3.json` (scratch),
   `gen_corpus_r3.py`, `corpus/ocel-{100k,1m}.ndjson` — all under
-  `/Users/sac/smalt/popcorn_demo/bench/` (owned by lane R3).
+  `~/smalt/popcorn_demo/bench/` (owned by lane R3).
 - Honest failures on record: CLI convert/info exit 1 (extension 404);
   CLI benchmark is a stub; latency gate FAILED twice on rerun under load;
   Fleet-D legs FAILED exit 101 (missing fixture) — all reported, none faked.

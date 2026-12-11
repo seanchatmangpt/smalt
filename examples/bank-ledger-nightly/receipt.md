@@ -2,8 +2,8 @@
 
 - **Standing: PARTIAL_ALIVE** — 8/10 GREEN, 2 typed XFAIL (in-flight substrate capabilities), 0 FAIL.
 - **Date**: 2026-10-19
-- **Subject**: `/Users/sac/smalt/examples/bank-ledger-nightly/` (index.ts, run.sh, README.md; node_modules symlink → verification/ts/node_modules)
-- **Command**: `/Users/sac/smalt/examples/bank-ledger-nightly/run.sh` → **exit 1** (exit 0 requires all checks GREEN; the two XFAILs keep it at 1 honestly).
+- **Subject**: `~/smalt/examples/bank-ledger-nightly/` (index.ts, run.sh, README.md; node_modules symlink → verification/ts/node_modules)
+- **Command**: `~/smalt/examples/bank-ledger-nightly/run.sh` → **exit 1** (exit 0 requires all checks GREEN; the two XFAILs keep it at 1 honestly).
 - **Substrate**: canonical block via `scripts/substrate-ctl up --block canonical --auth enforce` with `SMALT_TLS_CERTFILE/KEYFILE` dev cert (enforce auth; TLS twin issuer `CN=smalt-dev-ca`). Note: the earlier `just substrate-up` boot failed compiling the `../ggen_igniter` dev path-dep (mid-edit by another lane) and a bare boot serves a bootstrap self-signed cert on 9444 — both observed and worked around by booting the canonical block with the dev TLS env; disclosed for the lane that owns those surfaces.
 
 ## Embedded run output (final run, 2026-10-19 ~21:55 PDT)

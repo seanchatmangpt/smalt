@@ -25,7 +25,7 @@ Known-divergence register for Plane 1 (treasury) b4b wire twins. Vectors live in
 
 ## Gate
 
-Coordinator runs: `mix test test/treasury_vectors/treasury_vectors_test.exs` in `/Users/sac/smalt`.
+Coordinator runs: `mix test test/treasury_vectors/treasury_vectors_test.exs` in `~/smalt`.
 
 ## See Also
 

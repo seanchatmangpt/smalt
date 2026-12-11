@@ -38,4 +38,4 @@ Mount: `forward("/", to: ...)` lines added before the final `match _` in
 
 ## See Also
 
-lib/smalt/h08/vocab.ex, /Users/sac/fnox/docs/v26.11.14/required-apis/h08.json
+lib/smalt/h08/vocab.ex, ~/fnox/docs/v26.11.14/required-apis/h08.json

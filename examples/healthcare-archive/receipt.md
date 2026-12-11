@@ -4,12 +4,12 @@ Standing: **ALIVE** (15/17 GREEN, 2 typed XFAIL, 0 FAIL — exit 0; two
 consecutive back-to-back runs green: `/tmp/ex3-runA.log`, `/tmp/ex3-runB.log`)
 
 Date: 2026-10-19
-Subject: `/Users/sac/smalt/examples/healthcare-archive/` (index.ts, run.sh,
+Subject: `~/smalt/examples/healthcare-archive/` (index.ts, run.sh,
 README.md); no files outside the lane dir touched. Substrate: lane-private
 v-block `v6` (enforce, ports 39760-39765) via scripts/substrate-ctl;
 reuses a healthy shared substrate when present.
 
-Command: `cd /Users/sac/smalt/examples/healthcare-archive && ./run.sh`
+Command: `cd ~/smalt/examples/healthcare-archive && ./run.sh`
 Exit code: **0**
 
 Checks summary:
@@ -45,9 +45,9 @@ Embedded final run output (runA, exit 0):
 
 ```
     [run.sh] lane-private substrate block=v6 pid=39742 ports=39760 39761 39762 39763 39764 39765
-    (node:41139) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/sac/smalt/examples/healthcare-archive/index.ts is not specified and it doesn't parse as CommonJS.
+    (node:41139) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://~/smalt/examples/healthcare-archive/index.ts is not specified and it doesn't parse as CommonJS.
     Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
-    To eliminate this warning, add "type": "module" to /Users/sac/smalt/package.json.
+    To eliminate this warning, add "type": "module" to ~/smalt/package.json.
     (Use `node --trace-warnings ...` to show where the warning was created)
     [GREEN] blob-container-create — container ex3-health-mvg7sbac-records created (201)
     [GREEN] blob-upload — patient export uploaded (93 bytes BlockBlob)

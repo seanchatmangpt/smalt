@@ -2,7 +2,7 @@
 
 Date: 2026-10-19
 Lane: ex6 (Fortune-500 archetype "Media DRM key custody")
-Repo: /Users/sac/smalt (absolute; lane owns only
+Repo: ~/smalt (absolute; lane owns only
 `examples/media-drm-custody/**`)
 
 Standing: **PARTIAL_ALIVE** — 5/8 checks GREEN on the real wire, 1

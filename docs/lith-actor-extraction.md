@@ -1,6 +1,6 @@
 # Lith Actor Extraction: WASM (Popcorn/AtomVM) Compatibility Audit
 
-Lane: lith 15 (upstream actor extraction) · repo `/Users/sac/smalt` (canonical checkout; no git commands; no lib/ behavior edits) · 2026-10-24
+Lane: lith 15 (upstream actor extraction) · repo `~/smalt` (canonical checkout; no git commands; no lib/ behavior edits) · 2026-10-24
 
 Lease honored: this document ONLY. No mix/build config touched — a compile was not attempted because the toolchain is absent (Appendix A.3); per lane gate, the recipe + typed per-dep gap report is the deliverable.
 
@@ -84,7 +84,7 @@ MIX_ENV=wasm mix compile          # per-file allowlist, no Bandit/Plug on the pa
 Command (as run):
 
 ```bash
-cd /Users/sac/smalt/lib/smalt
+cd ~/smalt/lib/smalt
 for f in data_plane/blob_storage.ex data_plane/blob_service.ex data_plane/blob_error.ex \
          data_plane/blob_cors.ex data_plane/blob_soft_delete.ex data_plane/queue_storage.ex \
          data_plane/vault_data.ex data_plane/key_vault_actions.ex data_plane/kv_pss.ex \
@@ -145,7 +145,7 @@ Real output (verbatim):
 Command (as run):
 
 ```bash
-cd /Users/sac/smalt/lib/smalt
+cd ~/smalt/lib/smalt
 grep -nE ":ssl\.|:socket\.|:gen_tcp|:gen_udp|Port\.open|:erlang\.open_port|:os:|:os\.cmd|:os\.env|:user_drv|:code\.load|NIF" \
   data_plane/blob_*.ex data_plane/queue_storage.ex data_plane/vault_data.ex \
   data_plane/key_vault_actions.ex data_plane/kv_pss.ex data_plane/kv_managed_storage.ex \
@@ -167,7 +167,7 @@ The single hit is a comment (prose about failing with 400 before a host-side NIF
 
 Command (as run): `which popcorn atomvm escript` (+ `ls ~/.mix/archives`).
 
-Real output: `popcorn not found`, `atomvm not found`; `escript` resolves to `/Users/sac/.erlmcp/otp-28.3.1/bin/escript` (host OTP 28.3.1 only — no WASM target).
+Real output: `popcorn not found`, `atomvm not found`; `escript` resolves to `~/.erlmcp/otp-28.3.1/bin/escript` (host OTP 28.3.1 only — no WASM target).
 
 ### A.4 Closure-wiring evidence
 

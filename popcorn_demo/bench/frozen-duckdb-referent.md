@@ -4,12 +4,12 @@ Standing: ALIVE — the referent is real and locally reachable.
 
 ## Primary referent
 
-- `/Users/sac/frozen-duckdb` — git workspace (Cargo workspace v2.0.0-dev, repo
+- `~/frozen-duckdb` — git workspace (Cargo workspace v2.0.0-dev, repo
   `github.com/seanchatmanpt/frozen-duckdb`); members `crates/frozen-duckdb`,
   `frozen-duckdb-sys`, `frozen-duckdb-builder`, `test-validation`.
 - Prebuilt CLI: `crates/frozen-duckdb/src/duckdb/target-lane3/debug/frozen-duckdb-cli`
   (11.5 MB, 2026-10-19); engine pinned DuckDB `v2.0.0-dev88595` @ `b6013f7aa`.
-- Supporting: `/Users/sac/frozen-duckdb-prebuilt-v155` (dylib + headers);
+- Supporting: `~/frozen-duckdb-prebuilt-v155` (dylib + headers);
   ggen pack `ggen-ecosystem/vendor/ggen-marketplace/packs/frozen-duckdb-pack`;
   RCERT seals `ggen-marketplace/docs/sjira/v26.10.8/seal/RCERT-FROZEN-DUCKDB-26108*.json`.
 

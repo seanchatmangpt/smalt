@@ -41,7 +41,7 @@ listeners. Which listener carries them is not asserted here.
 
 ## Dry-run receipt
 
-`kubectl apply --dry-run=client -f /Users/sac/smalt/k8s/smalt-backend.yaml` (exit 0, observed):
+`kubectl apply --dry-run=client -f ~/smalt/k8s/smalt-backend.yaml` (exit 0, observed):
 
 ```
 secret/smalt-release-cookie created (dry run)
