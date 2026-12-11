@@ -392,7 +392,7 @@ in the cited receipts (re-count 2026-10-16).
 | KD-TWILIO-01 | TWILIO | Lookup v2 sim_swap | No real carrier or SIM data; deterministic fixtures only | `docs/twilio-parity/TS4.md` | accepted (no carrier access) | OPEN |
 | KD-TWILIO-02 | TWILIO | TrustHub | No TrustHub bundles or vetting; typed UNSUPPORTED | `docs/twilio-parity/TS4.md` | accepted or fixture surface lands | OPEN |
 | KD-TWILIO-03 | TWILIO | A2P 10DLC | No brand/campaign registration or carrier filtering | `docs/twilio-parity/TS4.md` | accepted | OPEN |
-| KD-TWILIO-04 | TWILIO | Voice media streams | No Stream websocket or audio path; CA sid and state only | `docs/twilio-parity/TS4.md` | accepted or stream face lands | OPEN |
+| KD-TWILIO-04 | TWILIO | Voice media streams | Media Streams JSON frames (connected/start/media/mark/stop) and `decode/1` exist in `lib/smalt/twilio_ext/media_streams.ex`; the websocket transport (no router binding, no live audio path) is typed-UNSUPPORTED remainder | `docs/twilio-parity/TS4.md` | accepted or stream face lands | OPEN |
 | KD-TWILIO-05 | TWILIO | sids PN/SM/CA/VA/VE | Deterministic content-derived sids, not random | `docs/twilio-parity/TS4.md` | accepted (replay law) | OPEN |
 | KD-TWILIO-06 | TWILIO | X-Twilio-Signature | HMAC-SHA1 form-params variant only; bodySHA256 variant not covered | `docs/twilio-parity/TS4.md` | bodySHA256 court passes | OPEN |
 | KD-TWILIO-07 | TWILIO | fnox.io route law edge | Route parser exercised offline only; fnox.io not live (KD-GCP-06) | `docs/twilio-parity/TS4.md` | fnox.io ACTIVE and live cross-role probe refused | OPEN |

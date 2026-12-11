@@ -51,4 +51,42 @@ defmodule Smalt.TwilioExtTest do
     assert {:error, :unknown_event} = MediaStreams.decode(~s({"event":"x"}))
     assert {:error, :bad_payload} = MediaStreams.decode(~s({"event":"media","media":{"payload":"!!"}}))
   end
+
+  test "media streams frame round-trip: connected/start/media/stop through decode/1" do
+    payload = <<0, 127, 255, 1, 2, 3>>
+
+    assert {:ok, %{"event" => "connected", "protocol" => "Call", "version" => "1.0.0"}} =
+             MediaStreams.decode(MediaStreams.connected())
+
+    assert {:ok,
+            %{
+              "event" => "start",
+              "streamSid" => "MZ9",
+              "start" => %{
+                "streamSid" => "MZ9",
+                "callSid" => "CA9",
+                "tracks" => ["inbound"],
+                "mediaFormat" => %{"encoding" => "audio/x-mulaw", "sampleRate" => 8000, "channels" => 1}
+              }
+            }} = MediaStreams.decode(MediaStreams.start("MZ9", "CA9"))
+
+    assert {:ok,
+            %{
+              "event" => "media",
+              "sequenceNumber" => "3",
+              "streamSid" => "MZ9",
+              "media" => %{"track" => "inbound", "chunk" => "2", "timestamp" => "40", "payload" => b64}
+            }} = MediaStreams.decode(MediaStreams.media("MZ9", 3, 2, payload))
+
+    assert {:ok, ^payload} = Base.decode64(b64)
+
+    assert {:ok, %{"event" => "stop", "sequenceNumber" => "4", "streamSid" => "MZ9"}} =
+             MediaStreams.decode(MediaStreams.stop("MZ9", 4))
+  end
+
+  test "media streams red witness: a mutated event name is refused, not decoded" do
+    mutated = String.replace(MediaStreams.media("MZ9", 3, 2, <<1>>), ~s("event":"media"), ~s("event":"medium"))
+    refute mutated == MediaStreams.media("MZ9", 3, 2, <<1>>)
+    assert {:error, :unknown_event} = MediaStreams.decode(mutated)
+  end
 end
