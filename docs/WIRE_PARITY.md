@@ -295,3 +295,35 @@ now current (4/4 green).
   `docs/jira/v26.10.14/KNOWN_DIVERGENCES.md`)
 - `docs/ERROR_CODES.md` (generated wire error-code table)
 - `docs/jira/v26.10.16/sdk-results/tf-plan.md` (tf-plan sdk-results receipt)
+
+## Twilio plane (registered 2026-12-11, backlog B31)
+
+The Twilio plane was absent from the surface map above while GCP and AWS carry
+rows. This section registers it. Every cell is UNVERIFIED (authored without a
+compile or test run; KD-TWILIO-08). No token below mints a new `GAP(name)`:
+each is a typed UNSUPPORTED token bound to an existing, OPEN KD row.
+
+| Service | Surface (route / protocol) | Status | Pinned by (falsifier) |
+|---|---|---|---|
+| Twilio (Core REST, Lookup v2, Verify, signature, router; extensions media streams, messaging channel, TrustHub, silent network auth) | `lib/smalt/twilio/{core,lookup,router,signature,verify}.ex`, `lib/smalt/twilio_ext/{media_streams,messaging_channel,trust_hub,silent_network_auth}.ex`; census `docs/twilio-parity/TS1.md`..`TS4.md`; register `docs/twilio-parity/KD-TWILIO.md`; divergences KD-TWILIO-01..08 (canonical rows in `docs/jira/v26.10.14/KNOWN_DIVERGENCES.md`) | PLANNED-to-UNVERIFIED (authored, never compiled/run; no cell PASS) | `test/twilio/core_test.exs`, `test/twilio/lookup_verify_test.exs`, `test/twilio_ext/twilio_ext_test.exs` |
+
+Typed UNSUPPORTED tokens (each OPEN until its KD row closes; the KD row is the
+close condition):
+
+| Token | KD row | Unsupported surface |
+|---|---|---|
+| `UNSUPPORTED(twilio-lookup-sim-swap-carrier)` | KD-TWILIO-01 | Lookup v2 `?Fields=sim_swap` answers a deterministic fixture keyed on the number, never a carrier answer |
+| `UNSUPPORTED(twilio-trusthub-bundles)` | KD-TWILIO-02 | TrustHub business profiles, regulatory bundles and vetting |
+| `UNSUPPORTED(twilio-a2p-10dlc)` | KD-TWILIO-03 | A2P 10DLC brand/campaign registration, throughput tiers, carrier filtering |
+| `UNSUPPORTED(twilio-voice-media-stream-audio)` | KD-TWILIO-04 | Programmable Voice `<Stream>` websocket audio path; Calls.json returns CA sid and state only |
+| `UNSUPPORTED(twilio-random-sids)` | KD-TWILIO-05 | sids (PN/SM/CA/VA/VE) are deterministic and content-derived, not random 32-hex (replay law) |
+| `UNSUPPORTED(twilio-signature-bodysha256)` | KD-TWILIO-06 | `X-Twilio-Signature` JSON-body (bodySHA256) variant and URL port/scheme normalisation edge cases |
+| `UNSUPPORTED(twilio-fnox-io-live-edge)` | KD-TWILIO-07 | fnox.io route law edge: DNS/TLS not live (see KD-GCP-06); only the route parser is exercised offline |
+| `UNSUPPORTED(twilio-cells-unverified)` | KD-TWILIO-08 | All Twilio cells UNVERIFIED pending a green Twilio court run |
+
+Notes: KD-TWILIO-02 and KD-TWILIO-04 state "no TrustHub" / "no stream face",
+while `lib/smalt/twilio_ext/trust_hub.ex` and `media_streams.ex` exist; the
+register rows are not re-derived here (backlog B32 owns the KD-TWILIO-04
+staleness check), so the tokens above quote the OPEN rows as filed. The GCP row
+above cites KD-GCP-01..05 but not KD-GCP-06 (`KNOWN_DIVERGENCES.md:385`); that
+row is outside this append-only section and is left for its owner.
