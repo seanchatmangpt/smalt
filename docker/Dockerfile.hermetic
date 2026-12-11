@@ -112,7 +112,7 @@ RUN for d in /app/_release/releases/*/; do mkdir -p "$d/env" \
 #   ncurses-libs               ERTS link dep
 #   libstdc++ / libgcc         rust NIF (wasmex, explorer) link deps
 #   zlib                       compression NIF link deps
-FROM alpine:3.20.9@sha256:a4f4213abb84c497377b8544c81b3564f313746700372ec4fe84653e4fb03805 AS runtime
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
 
 # Re-declare in this stage: build-args do not cross FROM boundaries, so the
 # subject label + receipt env here would otherwise be an UndefinedVar (the
