@@ -435,10 +435,10 @@ kind-prune` when `kind-images` refuses. Design, orders and receipts: `docs/jira/
 
 | Field | Value |
 |---|---|
-| As-of commit | `ebc78c64` (`git -C /Users/sac/smalt rev-parse HEAD` → `ebc78c644ed9ce7cfcbe42502cfe55b8c08a0016`) |
-| Branch | `main` (`git -C /Users/sac/smalt branch --show-current`) |
-| Primary language | Elixir — `.ex` 249,772 lines (993 files) and `.exs` 200,605 lines (820 files) are the two largest source extensions; next are `.py` 60,838 and `.go` 48,421. Command: `git -C /Users/sac/smalt grep -c '' HEAD -- '*.ex' \| awk -F: '{s+=$NF} END{print s}'` (swap the extension for the others) |
-| Active source-line count | 682,432 lines across 3,108 files (`.ex .exs .erl .py .go .mjs .ts .cjs .sh .rs .just .tf .ttl .yaml .yml`; no `target/`, `node_modules/`, `_build/` or `deps/` paths are tracked at HEAD). Command: `git -C /Users/sac/smalt grep -c '' HEAD -- '*.ex' '*.exs' '*.erl' '*.py' '*.go' '*.mjs' '*.ts' '*.cjs' '*.sh' '*.rs' '*.just' '*.tf' '*.ttl' '*.yaml' '*.yml' \| awk -F: '{s+=$NF; n++} END{print s, n}'` → `682432 3108` |
-| Last commit date | 2026-12-05 (`git -C /Users/sac/smalt log -1 --format=%cI` → `2026-12-05T23:03:14-08:00`) |
+| As-of commit | `ebc78c64` (`git -C ~/smalt rev-parse HEAD` → `ebc78c644ed9ce7cfcbe42502cfe55b8c08a0016`) |
+| Branch | `main` (`git -C ~/smalt branch --show-current`) |
+| Primary language | Elixir — `.ex` 249,772 lines (993 files) and `.exs` 200,605 lines (820 files) are the two largest source extensions; next are `.py` 60,838 and `.go` 48,421. Command: `git -C ~/smalt grep -c '' HEAD -- '*.ex' \| awk -F: '{s+=$NF} END{print s}'` (swap the extension for the others) |
+| Active source-line count | 682,432 lines across 3,108 files (`.ex .exs .erl .py .go .mjs .ts .cjs .sh .rs .just .tf .ttl .yaml .yml`; no `target/`, `node_modules/`, `_build/` or `deps/` paths are tracked at HEAD). Command: `git -C ~/smalt grep -c '' HEAD -- '*.ex' '*.exs' '*.erl' '*.py' '*.go' '*.mjs' '*.ts' '*.cjs' '*.sh' '*.rs' '*.just' '*.tf' '*.ttl' '*.yaml' '*.yml' \| awk -F: '{s+=$NF; n++} END{print s, n}'` → `682432 3108` |
+| Last commit date | 2026-12-05 (`git -C ~/smalt log -1 --format=%cI` → `2026-12-05T23:03:14-08:00`) |
 | Status | active |
 | Status evidence | Last commit 2026-12-05, three days before this README was drafted (2026-12-08); the five preceding commits are all 2026-12-05 (`git log -5 --format='%h %cI'`) |
