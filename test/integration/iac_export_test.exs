@@ -264,6 +264,6 @@ defmodule SmaltTest.Integration.IacExportTest do
   # — the real Store read path, scoped deterministically.
   defp fenced_store_rows do
     Store.list(@table)
-    |> Enum.filter(fn row -> String.contains?(row["id"], @sub) end)
+    |> Enum.filter(fn row -> is_binary(row["id"]) and String.contains?(row["id"], @sub) end)
   end
 end

@@ -65,6 +65,9 @@ defmodule Smalt.EgressRouter.Peers do
         is_binary(uri.userinfo) ->
           refuse(url, host)
 
+        authority_residue?(url, uri) ->
+          refuse(url, host)
+
         loopback?(host) or peer_endpoint?(uri) ->
           :ok
 
@@ -99,6 +102,67 @@ defmodule Smalt.EgressRouter.Peers do
       _ -> nil
     end
 
+    # Raw-authority roundtrip (spoof defense): URI.parse silently drops
+    # authority residue after a numeric port ("peer:80.evil.com" parses as
+    # host "peer", port 80 — indistinguishable post-parse from the legit
+    # peer URL), so the guard validates the RAW authority shape: the
+    # substring between "://" and the first of /?# must be exactly
+    # host[:port]; any divergence is residue and refuses.
+    defp authority_residue?(url, %URI{scheme: scheme, host: host, port: port}) do
+      case raw_authority(url) do
+        nil -> false
+        raw ->
+          {raw_host, raw_port} = split_authority(raw)
+          raw_host != host_token(host) or bad_port?(raw_port, port, scheme)
+      end
+    end
+
+    defp raw_authority(url) do
+      case :binary.split(url, "://") do
+        [_, rest] -> List.first(String.split(rest, ["/", "?", "#"], parts: 2))
+        _ -> nil
+      end
+    end
+
+    # "host[:port]" split that keeps IPv6 literals ("[::1]:8080") intact.
+    defp split_authority(raw) do
+      if String.starts_with?(raw, "[") do
+        case :binary.split(raw, "]") do
+          ["[" <> h, ":" <> p] -> {"[" <> h <> "]", p}
+          ["[" <> h, ""] -> {"[" <> h <> "]", :no_port}
+          _ -> {raw, :no_port}
+        end
+      else
+        case :binary.split(raw, ":") do
+          [h] -> {h, :no_port}
+          [h, p] -> {h, p}
+        end
+      end
+    end
+
+    defp host_token(host) when is_binary(host) and String.contains?(host, ":"),
+      do: "[" <> host <> "]"
+
+    defp host_token(host), do: host
+
+    # A present raw port token must be bare digits equal to the EFFECTIVE
+    # port: the parsed port, or the scheme default when URI.parse elided it
+    # ("x:443" over https parses port nil). "4000.evil.com" leaves a parse
+    # remainder and an empty token parses to :error; a missing token requires
+    # no parsed port. Anything else is residue.
+    defp bad_port?(:no_port, port, _scheme), do: not is_nil(port)
+
+    defp bad_port?(p, port, scheme) do
+      case Integer.parse(p) do
+        {n, ""} -> n != effective_port(port, scheme)
+        _ -> true
+      end
+    end
+
+    defp effective_port(nil, scheme) when is_binary(scheme), do: URI.default_port(scheme)
+    defp effective_port(nil, _scheme), do: 0
+    defp effective_port(port, _scheme), do: port
+
     defp loopback?(host) do
       host = String.downcase(host)
 
@@ -126,9 +190,11 @@ defmodule Smalt.EgressRouter.Peers do
 
     # Segment-wise, percent-decoded path split. Refuses (:error) any "." / ".."
     # segment (raw or encoded), undecodable escapes, decoded "/" or "\\" inside a
-    # segment, and empty interior segments ("//"). One trailing "/" is allowed.
+    # segment, and empty segments ("//"). One trailing "/" is allowed.
     defp path_segments(path) do
-      segs = path |> String.trim_leading("/") |> String.split("/")
+      # Exactly ONE leading slash is stripped: trim_leading collapses "//api/x"
+      # to ["api", "x"], bypassing the empty-segment defense below.
+      segs = path |> String.replace_prefix("/", "") |> String.split("/")
       segs = if List.last(segs) == "", do: Enum.drop(segs, -1), else: segs
 
       segs
@@ -149,7 +215,9 @@ defmodule Smalt.EgressRouter.Peers do
     defp decode_segment(seg) do
       d = URI.decode(seg)
 
-      if d in [".", ".."] or String.contains?(d, ["/", "\\"]), do: :error, else: {:ok, d}
+      # URI.decode is lenient ("%zz" decodes to "%zz" — no ArgumentError), so
+      # any surviving "%" is invalid-escape residue and refuses.
+      if d in [".", ".."] or String.contains?(d, ["/", "\\", "%"]), do: :error, else: {:ok, d}
     rescue
       ArgumentError -> :error
     end
