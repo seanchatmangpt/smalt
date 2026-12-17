@@ -4,6 +4,7 @@
 # over the real listener, real CRC verify of the served frame. No mocks.
 # Real wire court (:wire class). Context: solo (in-process wire faces on
 # loopback).
+# SASL: opts out in setup (sasl_required: false); documented dev mode.
 defmodule SmaltTest.Internal.CrossFaceRywCourtTest do
   use ExUnit.Case, async: false
 
@@ -43,6 +44,12 @@ defmodule SmaltTest.Internal.CrossFaceRywCourtTest do
   end
 
   setup do
+    # SASL is fail-closed by default; these wire courts exercise the
+    # unauthenticated face, so they opt out explicitly (documented dev mode).
+    orig = Application.fetch_env(:smalt, :kafka)
+    guard_prev = Application.get_env(:smalt, :kafka_guard)
+    Application.put_env(:smalt, :kafka, sasl_required: false)
+
     Smalt.Messaging.PartitionLog.ensure_tables(
       batches: :smalt_kafka_batches,
       next: :smalt_kafka_next
@@ -50,6 +57,20 @@ defmodule SmaltTest.Internal.CrossFaceRywCourtTest do
 
     snap = snapshot()
     on_exit(fn -> restore(snap) end)
+
+    on_exit(fn ->
+      if guard_prev == nil do
+        Application.delete_env(:smalt, :kafka_guard)
+      else
+        Application.put_env(:smalt, :kafka_guard, guard_prev)
+      end
+
+      case orig do
+        {:ok, v} -> Application.put_env(:smalt, :kafka, v)
+        :error -> Application.delete_env(:smalt, :kafka)
+      end
+    end)
+
     :ok
   end
 
@@ -72,6 +93,7 @@ defmodule SmaltTest.Internal.CrossFaceRywCourtTest do
     # minimal legal legacy frame; conn.ex serve_batch's legacy clause then
     # serves it verbatim (down-conversion never triggers — already magic-0).
     assert Smalt.Messaging.Kafka.Log.partition_known?(@topic, @frame_type)
+
     assert [%{base_offset: _base, count: 1, raw: framed}] =
              Smalt.Messaging.Kafka.Log.fetch(@topic, @frame_type, 0)
 
