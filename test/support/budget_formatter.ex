@@ -11,8 +11,18 @@ defmodule SmaltTest.BudgetFormatter do
 
   Durations come from ExUnit's own `time` field (microseconds) — no timing
   of our own. Written per-event, synchronously, so a crashed run yields a
-  truncated (hence gate-failing) export, not a missing one. Export-only
-  (no console formatter), per the draft's land-lane note.
+  truncated (hence gate-failing) export, not a missing one.
+
+  Failed tests are ALSO rendered to stdout, streamed per-event: mix's
+  --formatter replaces the whole formatter list (mix/tasks/test.ex
+  formatter_opts/1), so ExUnit.CLIFormatter never runs under the budget
+  recipes — before O23 a red suite printed zero failure text and mix's
+  exit status (2) was the only signal. Each failed test prints the same
+  text the CLI formatter would print — test id, file:line, kind + message,
+  code and stacktrace — through ExUnit.Formatter.format_test_failure/5
+  with a no-color callback. Excluded/skipped handling and the export row
+  are unchanged; a zero-failure run prints nothing beyond the
+  export-written line.
   """
 
   use GenServer
@@ -22,7 +32,24 @@ defmodule SmaltTest.BudgetFormatter do
     path = System.get_env("SMALT_BUDGET_EXPORT") || "tmp/test-budget-export.tsv"
     File.mkdir_p!(Path.dirname(path))
     io = File.open!(path, [:write, :utf8])
-    {:ok, %{io: io, path: path}}
+    {:ok, %{io: io, path: path, failures: 0}}
+  end
+
+  # O23: a failed test under the budget recipe must be visible. Same
+  # rendering path ExUnit.CLIFormatter uses (ExUnit.Formatter
+  # .format_test_failure/5), streamed per-event, before the unchanged
+  # export row is written.
+  @impl true
+  def handle_cast({:test_finished, %ExUnit.Test{state: {:failed, failures}} = test}, st) do
+    IO.puts("\n")
+
+    formatted =
+      ExUnit.Formatter.format_test_failure(test, failures, st.failures + 1, 80, &format_cb/2)
+
+    IO.puts(formatted)
+    write_line(test, st)
+
+    {:noreply, %{st | failures: st.failures + 1}}
   end
 
   @impl true
@@ -60,4 +87,11 @@ defmodule SmaltTest.BudgetFormatter do
     IO.write(st.io, "#{loc}\t#{ms}\t#{tid}\n")
     {:noreply, st}
   end
+
+  # No-color formatter callback (ExUnit.Formatter contract: `:diff_enabled?`
+  # answers a boolean; every other key decorates a message). Plain text so
+  # recipe logs stay diff- and grep-friendly.
+  defp format_cb(:diff_enabled?, _), do: false
+  defp format_cb(_key, value) when is_binary(value), do: value
+  defp format_cb(_key, value), do: inspect(value)
 end
