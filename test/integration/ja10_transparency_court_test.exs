@@ -84,9 +84,22 @@ defmodule Smalt.Integration.Ja10.TransparencyCourtTest do
                             Smalt.ConfidentialLedger.Sink,
                             Smalt.ConfidentialLedger.Service,
                             Smalt.WebPubSub,
-                            Smalt.Affidavit.WasmEngine.Supervisor.Owner
+                            Smalt.Affidavit.WasmEngine.Supervisor.Owner,
+                            # AWS/GCP ingestion wave (74f7d086) + AoQ/WO-32/H09/Sync/OffsetJournal/ServengineSim waves:
+                            Smalt.AWS.S3.Default,
+                            Smalt.AWS.SNS.Default,
+                            Smalt.AWS.SecretsManager.Default,
+                            Smalt.GCP.Storage.Server,
+                            Smalt.Gcp.PubSub,
+                            Smalt.GCP.SecretManager,
+                            Smalt.GCP.KMS,
+                            Smalt.Sync.Store,
+                            Smalt.H09.State,
+                            Smalt.ServengineSim.RpcContractProbe.Store,
+                            Smalt.Messaging.OffsetJournal,
+                            Smalt.Aoq.LogSink,
+                            Smalt.Plane.ControlSupervisor.PoshEngine
                           ])
-
 
   # ---------------------------------------------------------------------------
   # helpers
@@ -297,7 +310,6 @@ defmodule Smalt.Integration.Ja10.TransparencyCourtTest do
         end
       end)
 
-
     # named-worker exceptions must be EXACTLY the observed unlabeled named
     # set (anti-vacuity: an entry with no observed referent is dead law).
     observed_unlabeled_names =
@@ -311,6 +323,7 @@ defmodule Smalt.Integration.Ja10.TransparencyCourtTest do
     Enum.each(Enum.to_list(@named_label_exceptions), fn name ->
       assert MapSet.member?(observed_unlabeled_names, name),
              "allowlist entry #{inspect(name)} has no observed unlabeled referent (dead law)"
+
       assert is_atom(name) and Process.whereis(name),
              "allowlist entry #{inspect(name)} is not a live registered process"
     end)
@@ -333,15 +346,18 @@ defmodule Smalt.Integration.Ja10.TransparencyCourtTest do
 
     assert unexpected == [],
            "unlabeled supervised processes outside the documented exception classes: " <>
-             inspect(Enum.map(unexpected, &describe/1))
+             inspect(Enum.map(unexpected, fn {pid, _} -> describe(pid) end))
   end
 
   defp labeled?(pid) do
     case bounded_process_info(pid) do
       # process_info(pid, :label) returns {:label, :undefined} for an
       # unlabeled process — the atom is NOT a label.
-      {:info, info} -> not (info |> Keyword.get(:label) |> is_nil()) and Keyword.get(info, :label) != :undefined
-      _ -> false
+      {:info, info} ->
+        not (info |> Keyword.get(:label) |> is_nil()) and Keyword.get(info, :label) != :undefined
+
+      _ ->
+        false
     end
   end
 
@@ -441,6 +457,7 @@ defmodule Smalt.Integration.Ja10.TransparencyCourtTest do
              {Smalt.Egress.LatencyPlug, [router: Smalt.ArmGateway.Router]},
              {Smalt.Egress.LatencyPlug, router: Smalt.ArmGateway.Router}
            ]
+
     assert metadata.conn.request_path == String.split(path, "?", parts: 2) |> hd()
   end
 
