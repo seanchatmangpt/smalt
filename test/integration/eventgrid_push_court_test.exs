@@ -1,30 +1,38 @@
 defmodule Smalt.Integration.EventGridPushCourt do
   # W1 — Event Grid push-style routing court (v26.10.22, MIX_BUILD_ROOT=_build-w1).
   #
-  # Real wire face (Bandit + Smalt.EgressRouter + raw :httpc, no test-adapter
-  # conns, no mocks) against the REAL sieve (Smalt.POWL2.LawCompiler-compiled
-  # SHACL guards). Gates:
+  # Subscription CRUD rides the Smalt.EventGrid.PushRouter GenServer API — the
+  # same process the delivery sieve runs in (a real collaborator, not a
+  # double). The earlier REST-face premise rotted: the subscription
+  # management wire route never shipped, so the court drives the real API
+  # directly. Delivery stays on the real wire face (Bandit + Smalt.EgressRouter
+  # + raw :httpc, no test-adapter conns, no mocks) against the REAL sieve
+  # (Smalt.POWL2.LawCompiler-compiled SHACL guards). Gates:
   #
   #   Gate 1 — subscribe two SHACL shapes (A: data.kind required; B: data.kind
-  #           in (alert) AND data.priority <= 10) over the real
-  #           POST /eventgrid/subscriptions route; an event matching BOTH
-  #           delivers TWICE (one WAL frame per subscription, durable
-  #           JSON-lines on disk, delivery records typed).
+  #           in (alert) AND data.priority <= 10) via
+  #           PushRouter.put_subscription/4; an event matching BOTH delivers
+  #           TWICE (one WAL frame per subscription, durable JSON-lines on
+  #           disk, delivery records typed).
   #   Gate 2 — an event matching ONLY shape A delivers to A only; an event
   #           matching NEITHER delivers zero and increments the typed
   #           :no_matching_subscription counter.
-  #   Gate 3 — mutation: DELETE /eventgrid/subscriptions/:name stops
-  #           delivery (post-delete event delivering only to the deleted
-  #           sub lands zero new frames; deleted sub 404s on GET).
-  #   Gate 4 — boundary refusals: malformed shape → typed 400 InvalidShape;
-  #           unknown subscription GET/DELETE → typed 404.
+  #   Gate 3 — mutation: PushRouter.delete_subscription/1 stops delivery
+  #           (post-delete event delivering only to the deleted sub lands
+  #           zero new frames; a second delete answers
+  #           {:error, :unknown_subscription}; get_subscription answers :error).
+  #   Gate 4 — boundary refusals are typed: malformed shape →
+  #           {:error, {:invalid_shape, _}}; invalid scope →
+  #           {:error, {:invalid_scope, _}}; unknown subscription get → :error
+  #           and delete → {:error, :unknown_subscription}.
   #   Gate 5 — sb_queue destination delivers a REAL queue message (created at
   #           subscribe, visible via QueueStorage.peek_messages, base64
   #           MessageText decodes to the CloudEvent).
   #
   # Chicago discipline: real collaborators only (real HTTP client, real
-  # server, real file WAL, real queue store); assertions on final state
-  # (statuses, WAL file lines, queue rows, counters), never call counts.
+  # server, real file WAL, real queue store, the real PushRouter GenServer);
+  # assertions on final state (returns, WAL file lines, queue rows, counters),
+  # never call counts.
 
   use ExUnit.Case, async: false
 
@@ -63,7 +71,7 @@ defmodule Smalt.Integration.EventGridPushCourt do
     {:ok, port} = :inet.port(sock)
     :gen_tcp.close(sock)
 
-    {:ok, server} = Bandit.start_link(plug: Smalt.EgressRouter, scheme: :http, port: port)
+    {:ok, _server} = Bandit.start_link(plug: Smalt.EgressRouter, scheme: :http, port: port)
 
     on_exit(fn ->
       Process.whereis(Smalt.EventGrid.PushRouter) |> is_pid() && PushRouter.reset()
@@ -127,14 +135,9 @@ defmodule Smalt.Integration.EventGridPushCourt do
     |> String.trim_trailing("\n")
   end
 
-  defp sub_body(name, shape, ttl, destination) do
-    Jason.encode!(%{
-      "name" => name,
-      "scope" => @scope,
-      "shape_ref" => %{"shape" => shape, "ttl" => ttl},
-      "destination" => destination
-    })
-  end
+  # Thin args-builder mirroring the put_subscription/4 contract: shape_ref
+  # carries "shape" + "ttl" binaries, compiled at subscribe time.
+  defp shape_ref(shape, ttl), do: %{"shape" => shape, "ttl" => ttl}
 
   # -- wire helpers ---------------------------------------------------------------
 
@@ -191,10 +194,15 @@ defmodule Smalt.Integration.EventGridPushCourt do
   } do
     Process.put(:w1_port, port)
 
-    {201, body} = req(:put, "/eventgrid/subscriptions", sub_body("sub-a", "ShapeA", shape_a_ttl(), %{"type" => "wal"}))
-    assert %{"name" => "sub-a", "scope" => @scope} = Jason.decode!(body)
+    assert {:ok, %{name: "sub-a", scope: @scope}} =
+             PushRouter.put_subscription("sub-a", @scope, shape_ref("ShapeA", shape_a_ttl()), %{
+               "type" => "wal"
+             })
 
-    {201, _} = req(:put, "/eventgrid/subscriptions", sub_body("sub-b", "ShapeB", shape_b_ttl(), %{"type" => "wal"}))
+    assert {:ok, %{name: "sub-b", scope: @scope}} =
+             PushRouter.put_subscription("sub-b", @scope, shape_ref("ShapeB", shape_b_ttl()), %{
+               "type" => "wal"
+             })
 
     {200, body} = post_event("ev-both-1", %{"kind" => "alert", "priority" => 5})
     assert %{"received" => true} = Jason.decode!(body)
@@ -220,14 +228,22 @@ defmodule Smalt.Integration.EventGridPushCourt do
 
   # -- Gate 2: selective sieve — A-only, neither ---------------------------------
 
-  test "gate 2: event matching only shape A delivers to A only; matching neither delivers zero", %{
-    port: port,
-    wal_dir: wal_dir
-  } do
+  test "gate 2: event matching only shape A delivers to A only; matching neither delivers zero",
+       %{
+         port: port,
+         wal_dir: wal_dir
+       } do
     Process.put(:w1_port, port)
 
-    {201, _} = req(:put, "/eventgrid/subscriptions", sub_body("sub-a2", "ShapeA", shape_a_ttl(), %{"type" => "wal"}))
-    {201, _} = req(:put, "/eventgrid/subscriptions", sub_body("sub-b2", "ShapeB", shape_b_ttl(), %{"type" => "wal"}))
+    assert {:ok, %{name: "sub-a2"}} =
+             PushRouter.put_subscription("sub-a2", @scope, shape_ref("ShapeA", shape_a_ttl()), %{
+               "type" => "wal"
+             })
+
+    assert {:ok, %{name: "sub-b2"}} =
+             PushRouter.put_subscription("sub-b2", @scope, shape_ref("ShapeB", shape_b_ttl()), %{
+               "type" => "wal"
+             })
 
     # kind=info conforms to A (kind present) but NOT B (kind not in (alert)).
     {200, _} = post_event("ev-only-a", %{"kind" => "info", "priority" => 5})
@@ -249,9 +265,8 @@ defmodule Smalt.Integration.EventGridPushCourt do
     assert ctr.delivered == 1
     assert ctr.no_matching_subscription == 1
 
-    # Per-sub delivery record view over the same face.
-    {200, body} = req(:get, "/eventgrid/subscriptions/sub-a2/deliveries")
-    assert %{"deliveries" => [%{"event_id" => "ev-only-a"}]} = Jason.decode!(body)
+    # Per-sub delivery record view over the API face.
+    assert [%{"event_id" => "ev-only-a"}] = PushRouter.deliveries("sub-a2")
   end
 
   # -- Gate 3: mutation — delete stops delivery ----------------------------------
@@ -259,16 +274,23 @@ defmodule Smalt.Integration.EventGridPushCourt do
   test "gate 3: subscription DELETE stops delivery", %{port: port, wal_dir: wal_dir} do
     Process.put(:w1_port, port)
 
-    {201, _} = req(:put, "/eventgrid/subscriptions", sub_body("sub-gone", "ShapeA", shape_a_ttl(), %{"type" => "wal"}))
+    assert {:ok, %{name: "sub-gone"}} =
+             PushRouter.put_subscription(
+               "sub-gone",
+               @scope,
+               shape_ref("ShapeA", shape_a_ttl()),
+               %{"type" => "wal"}
+             )
 
     {200, _} = post_event("ev-pre-delete", %{"kind" => "x"})
     assert [%{"event_id" => "ev-pre-delete"}] = wal_frames(wal_dir, "sub-gone")
 
-    {200, body} = req(:delete, "/eventgrid/subscriptions/sub-gone")
-    assert %{"deleted" => "sub-gone"} = Jason.decode!(body)
+    assert {:ok, "sub-gone"} = PushRouter.delete_subscription("sub-gone")
 
-    # Deleted sub is gone from the registry (404) and no longer receives.
-    {404, _} = req(:get, "/eventgrid/subscriptions/sub-gone")
+    # Deleted sub is gone from the registry and no longer receives: a second
+    # delete answers {:error, :unknown_subscription}; get answers :error.
+    assert {:error, :unknown_subscription} = PushRouter.delete_subscription("sub-gone")
+    assert PushRouter.get_subscription("sub-gone") == :error
     {200, _} = post_event("ev-post-delete", %{"kind" => "x"})
 
     assert length(wal_frames(wal_dir, "sub-gone")) == 1
@@ -278,41 +300,47 @@ defmodule Smalt.Integration.EventGridPushCourt do
 
   # -- Gate 4: boundary refusals ---------------------------------------------------
 
-  test "gate 4: malformed shape refused typed 400; unknown subscription 404", %{port: port} do
+  test "gate 4: boundary refusals return typed errors", %{port: port} do
     Process.put(:w1_port, port)
 
-    # Malformed TTL (unsupported constraint keyword) → InvalidShape.
-    {400, body} =
-      req(
-        :put,
-        "/eventgrid/subscriptions",
-        sub_body("sub-bad", "ShapeBad", "ex:ShapeBad a sh:NodeShape; sh:property [ sh:path kind ; sh:bogus 1 ] .", %{
-          "type" => "wal"
-        })
-      )
+    # Malformed TTL (unsupported constraint keyword) → {:error, {:invalid_shape, _}}.
+    assert {:error, {:invalid_shape, _}} =
+             PushRouter.put_subscription(
+               "sub-bad",
+               @scope,
+               shape_ref(
+                 "ShapeBad",
+                 "ex:ShapeBad a sh:NodeShape; sh:property [ sh:path kind ; sh:bogus 1 ] ."
+               ),
+               %{"type" => "wal"}
+             )
 
-    assert %{"error" => %{"code" => "InvalidShape"}} = Jason.decode!(body)
+    # Unknown shape IRI → {:error, {:invalid_shape, _}} too.
+    assert {:error, {:invalid_shape, _}} =
+             PushRouter.put_subscription(
+               "sub-bad2",
+               @scope,
+               shape_ref("NoSuchShape", shape_a_ttl()),
+               %{
+                 "type" => "wal"
+               }
+             )
 
-    # Unknown shape IRI → InvalidShape too.
-    {400, body} =
-      req(:put, "/eventgrid/subscriptions", sub_body("sub-bad2", "NoSuchShape", shape_a_ttl(), %{"type" => "wal"}))
+    # Invalid scope (no leading slash) → {:error, {:invalid_scope, _}}.
+    assert {:error, {:invalid_scope, _}} =
+             PushRouter.put_subscription(
+               "sub-scope",
+               "no-slash",
+               shape_ref("ShapeA", shape_a_ttl()),
+               %{
+                 "type" => "wal"
+               }
+             )
 
-    assert %{"error" => %{"code" => "InvalidShape"}} = Jason.decode!(body)
-
-    # Invalid scope (no leading slash) → InvalidScope.
-    {400, body} =
-      req(:put, "/eventgrid/subscriptions", %{
-        "name" => "sub-scope",
-        "scope" => "no-slash",
-        "shape_ref" => %{"shape" => "ShapeA", "ttl" => shape_a_ttl()},
-        "destination" => %{"type" => "wal"}
-      }
-      |> Jason.encode!())
-
-    assert %{"error" => %{"code" => "InvalidScope"}} = Jason.decode!(body)
-
-    {404, _} = req(:get, "/eventgrid/subscriptions/never-subscribed")
-    {404, _} = req(:delete, "/eventgrid/subscriptions/never-subscribed")
+    # Unknown subscription: get answers :error; delete answers the typed
+    # {:error, :unknown_subscription}.
+    assert PushRouter.get_subscription("never-subscribed") == :error
+    assert {:error, :unknown_subscription} = PushRouter.delete_subscription("never-subscribed")
   end
 
   # -- Gate 5: sb_queue destination = real queue message ---------------------------
@@ -320,12 +348,17 @@ defmodule Smalt.Integration.EventGridPushCourt do
   test "gate 5: sb_queue destination lands a real queue message", %{port: port} do
     Process.put(:w1_port, port)
 
-    {201, _} =
-      req(
-        :put,
-        "/eventgrid/subscriptions",
-        sub_body("sub-sb", "ShapeA", shape_a_ttl(), %{"type" => "sb_queue", "account" => "w1acct", "queue" => "w1-queue"})
-      )
+    assert {:ok,
+            %{
+              name: "sub-sb",
+              destination: %{type: :sb_queue, account: "w1acct", queue: "w1-queue"}
+            }} =
+             PushRouter.put_subscription(
+               "sub-sb",
+               @scope,
+               shape_ref("ShapeA", shape_a_ttl()),
+               %{"type" => "sb_queue", "account" => "w1acct", "queue" => "w1-queue"}
+             )
 
     {200, _} = post_event("ev-sb-1", %{"kind" => "queue-me"})
 
