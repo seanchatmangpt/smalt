@@ -9,6 +9,12 @@
 #     mocks, no stubs, no sleeps (Chicago discipline).
 #
 # Runs via: MIX_BUILD_ROOT=_build-powl4 mix test test/internal/powl2_compiler_test.exs
+#
+# W22 (POWL-4 transition weights, 2026-12-17): weight threading through
+# the compiler — strip-weight structural invariance over real nets
+# (Chicago: final-state deep equality, no mocks), boundary validation
+# refusals, and the SMALT_W22_SHIM=1 env-keyed shim mutant proving the
+# :invalid_weight leg has teeth (loud counted :skip when absent).
 
 defmodule Powl2CompilerTest do
   use ExUnit.Case, async: true
@@ -17,6 +23,10 @@ defmodule Powl2CompilerTest do
   alias Smalt.Powl2.{ChoiceGraph, Compiler, PartialOrder, Transition}
 
   # -- net builders (all shapes match Smalt.Powl2.Net) ----------------------------
+
+  defp single do
+    Powl2.net([:p0, :p1], [:only], [{:p0, :only}, {:only, :p1}])
+  end
 
   defp diamond do
     # p0 -> s -> (p1,p2) ; p1 -> t1 -> p3 ; p2 -> t2 -> p4 ; (p3,p4) -> j -> p5(sink)
@@ -175,6 +185,90 @@ defmodule Powl2CompilerTest do
     refute Compiler.loop_pair?(net, :b, :c, rels)
   end
 
+  # -- W22 (POWL-4 transition weights) ---------------------------------------------
+  #
+  # Hard law: weights ride the leaves; they never alter the compiled
+  # structure. Real nets, final-state asserts (Chicago): no mocks, no
+  # stubs, no sleeps.
+
+  test "W22 weights ride every leaf without altering the compiled structure" do
+    weighted = %{s: 3, t1: 17, t2: 0.5, j: 100}
+
+    assert {:ok, with_weights} = Compiler.compile(diamond(), weights: weighted)
+    assert {:ok, stripped} = Compiler.compile(diamond())
+
+    # Strip-weight invariance: deep final-state equality over the whole
+    # AST once weights are stripped — order/edge structure untouched.
+    assert strip_weights(stripped) == strip_weights(with_weights)
+
+    # The weights landed on the right leaves and nothing else moved.
+    assert Map.new(leaf_weights(with_weights)) == weighted
+    assert Enum.all?(leaf_weights(stripped), fn {_id, w} -> w == 1 end)
+
+    # Same law over the choice+loop shape (nested ChoiceGraph child).
+    assert {:ok, cg_weighted} =
+             Compiler.compile(choice_loop(), weights: %{a: 2, b: 5, c: 7, in: 11})
+
+    assert {:ok, cg_stripped} = Compiler.compile(choice_loop())
+    assert strip_weights(cg_stripped) == strip_weights(cg_weighted)
+    assert Map.new(leaf_weights(cg_weighted)) == %{a: 2, b: 5, c: 7, in: 11}
+  end
+
+  test "W22 weights reach the singleton clauses and the residual-cluster children" do
+    # go/3 singleton clause (whole-net single transition).
+    assert {:ok, %Transition{label: :only, weight: 9}} =
+             Compiler.compile(single(), weights: %{only: 9})
+
+    # compile_block/3 singleton (:in) + residual choice-graph children
+    # build (a/b/c inside the nested flat ChoiceGraph).
+    assert {:ok, %ChoiceGraph{} = top} =
+             Compiler.compile(choice_loop(), weights: %{a: 2, b: 5, c: 7, in: 11})
+
+    assert Map.get(Map.new(leaf_weights(top)), :in) == 11
+
+    body = Enum.find(top.children, &match?(%ChoiceGraph{}, &1))
+    assert Map.new(leaf_weights(body)) == %{a: 2, b: 5, c: 7}
+  end
+
+  test "W22 boundary validation refuses weights that are not positive finite numbers" do
+    net = single()
+
+    # zero and negative carry no process meaning: typed refusal.
+    assert {:error, :invalid_weight} = Compiler.compile(net, weights: %{only: 0})
+    assert {:error, :invalid_weight} = Compiler.compile(net, weights: %{only: -2})
+
+    # non-number shapes are refused, never silently defaulted.
+    assert {:error, :invalid_weight} = Compiler.compile(net, weights: %{only: :heavy})
+    assert {:error, :invalid_weight} = Compiler.compile(net, weights: %{only: "3"})
+
+    # a key outside the net's transitions is a typo: refused, not ignored.
+    assert {:error, :invalid_weight} = Compiler.compile(net, weights: %{nope: 1})
+
+    # a non-map :weights opt is a malformed boundary input: refused.
+    assert {:error, :invalid_weight} = Compiler.compile(net, weights: [only: 1])
+
+    # the valid faces still compile (default 1; explicit pass-through).
+    assert {:ok, %Transition{weight: 1}} = Compiler.compile(net)
+    assert {:ok, %Transition{weight: 4}} = Compiler.compile(net, weights: %{only: 4})
+  end
+
+  # W22 shim mutant: gated by SMALT_W22_SHIM=1, read at test-VM boot (the
+  # .exs compiles fresh in the test VM, so the tag value sees the
+  # invoking env). Absent env var => a loud, counted :skip, never a
+  # silent pass. The mutant flips one weight of an otherwise-valid
+  # compile to 0 and asserts the compile flips with it: the validation
+  # leg has teeth.
+  @tag skip: System.get_env("SMALT_W22_SHIM") != "1"
+  test "W22 shim mutant: flipping one weight to 0 flips the compile to :invalid_weight" do
+    net = single()
+
+    # WITHOUT the mutant value: the same net + map compiles fine.
+    assert {:ok, %Transition{weight: 3}} = Compiler.compile(net, weights: %{only: 3})
+
+    # WITH the mutant: the flip propagates to the typed refusal.
+    assert {:error, :invalid_weight} = Compiler.compile(net, weights: %{only: 0})
+  end
+
   defp children_by_labels(children) do
     Enum.with_index(children, fn child, idx ->
       labels =
@@ -185,5 +279,27 @@ defmodule Powl2CompilerTest do
 
       {idx, labels}
     end)
+  end
+
+  # -- W22 helpers: AST weight strip + leaf census ---------------------------------
+
+  defp strip_weights(%Transition{} = t), do: %{t | weight: 1}
+
+  defp strip_weights(%PartialOrder{children: children, order: order}) do
+    %PartialOrder{children: Enum.map(children, &strip_weights/1), order: order}
+  end
+
+  defp strip_weights(%ChoiceGraph{children: children, edges: edges}) do
+    %ChoiceGraph{children: Enum.map(children, &strip_weights/1), edges: edges}
+  end
+
+  defp leaf_weights(%Transition{label: label, weight: weight}), do: [{label, weight}]
+
+  defp leaf_weights(%PartialOrder{children: children}) do
+    Enum.flat_map(children, &leaf_weights/1)
+  end
+
+  defp leaf_weights(%ChoiceGraph{children: children}) do
+    Enum.flat_map(children, &leaf_weights/1)
   end
 end

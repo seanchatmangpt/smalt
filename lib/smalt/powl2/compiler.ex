@@ -61,21 +61,35 @@ defmodule Smalt.Powl2.Compiler do
   `structural_progress?/2` guards recursion: every block must be a
   non-empty PROPER subset of the fragment (no whole-net-isomorphic
   projection is ever recursed into).
+
+  Transition weights (W22): the `:weights` opt of `compile/2` carries a
+  `{transition_id => weight}` map (default `%{}`: every leaf weight 1).
+  Weights originate at that net boundary, ride `ctx.weights` (an
+  optional key — a prebuilt `relations/3` ctx may omit it), and are
+  read ONLY at the four leaf AST construction sites (the two singleton
+  clauses and the two residual-cluster children builds). The relation
+  matrix, the MG/SM partitions, and the hiding gates never read them,
+  so the compiled structure is invariant under stripping weights —
+  only the leaf `Transition.weight` differs. An entry that is not a
+  positive finite number, or a key outside the net's transitions, is
+  the typed refusal `:invalid_weight`.
   """
 
   alias Smalt.Powl2
   alias Smalt.Powl2.{ChoiceGraph, GraphCompat, PartialOrder, Transition}
 
   @default_max_markings 50_000
+  @default_weight 1
 
   @type relation_matrix :: %{{Powl2.node_id(), Powl2.node_id()} => Powl2.rel()}
 
   @type marking :: MapSet.t(Powl2.node_id())
 
   @type ctx :: %{
-          enabled: %{marking() => [Powl2.node_id()]},
-          next: %{marking() => MapSet.t(marking())},
-          fired: %{Powl2.node_id() => MapSet.t(marking())}
+          required(:enabled) => %{marking() => [Powl2.node_id()]},
+          required(:next) => %{marking() => MapSet.t(marking())},
+          required(:fired) => %{Powl2.node_id() => MapSet.t(marking())},
+          optional(:weights) => %{Powl2.node_id() => number()}
         }
 
   @type compile_err ::
@@ -86,6 +100,7 @@ defmodule Smalt.Powl2.Compiler do
           | :no_structural_progress
           | :order_cycle
           | :net_not_sound
+          | :invalid_weight
 
   # -- entry -------------------------------------------------------------------
 
@@ -93,13 +108,24 @@ defmodule Smalt.Powl2.Compiler do
   Compiles a safe sound WF-net into the POWL 2.0 AST. Returns
   `{:ok, ast}` or `{:error, compile_err()}` (typed refusals, never
   raised exceptions on bad input).
+
+  Options:
+
+    - `:weights` — `{transition_id => weight}` map riding the compiled
+      leaf transitions (default `%{}` == every leaf weight 1). Every
+      value must be a positive finite number and every key an id of the
+      net; anything else is the typed refusal `:invalid_weight`.
   """
   @spec compile(Powl2.t(), keyword()) ::
           {:ok, Transition.t() | PartialOrder.t() | ChoiceGraph.t()} | {:error, compile_err()}
+
   def compile(%Powl2{} = net, opts \\ []) do
     with :ok <- validate(net),
+         {:ok, wmap} <- weights(net, opts),
          {:ok, ctx} <- reachability(net, opts),
          :ok <- soundness_gate(net, ctx) do
+      ctx = Map.put(ctx, :weights, wmap)
+
       ts = Enum.sort(net.transitions)
 
       try do
@@ -109,6 +135,38 @@ defmodule Smalt.Powl2.Compiler do
       end
     end
   end
+
+  # W22: the boundary where weights enter compilation — the only weight
+  # touchpoint besides the four leaf construction sites (`weighted_leaf/2`
+  # call sites). Weights NEVER influence the relation matrix, the MG/SM
+  # partitions, or the hiding gates: structure is invariant under
+  # stripping weights.
+  defp weights(net, opts) do
+    given = Keyword.get(opts, :weights, %{})
+
+    cond do
+      not is_map(given) ->
+        {:error, :invalid_weight}
+
+      true ->
+        Enum.find_value(given, {:ok, given}, fn {id, w} ->
+          cond do
+            not MapSet.member?(net.transitions, id) -> {:error, :invalid_weight}
+            not valid_weight?(w) -> {:error, :invalid_weight}
+            true -> nil
+          end
+        end)
+    end
+  end
+
+  # Positive finite number. Integers are finite by construction. For
+  # floats, `w > 0` already refuses NaN (every comparison with NaN is
+  # false) and `w - w == 0.0` refuses +inf (inf - inf is NaN, never
+  # 0.0). Hand-rolled because :math.is_finite/1 is absent on the pinned
+  # OTP 29.1.2 build (gate-witnessed UndefinedFunctionError).
+  defp valid_weight?(w) when is_integer(w), do: w > 0
+  defp valid_weight?(w) when is_float(w), do: w > 0 and w - w == 0.0
+  defp valid_weight?(_), do: false
 
   defp validate(net) do
     cond do
@@ -143,7 +201,7 @@ defmodule Smalt.Powl2.Compiler do
 
   defp sink_reachable?(sink, ctx), do: Enum.any?(Map.keys(ctx.enabled), &MapSet.member?(&1, sink))
 
-  defp go(_net, [t], _ctx), do: {:ok, Powl2.transition(t)}
+  defp go(_net, [t], ctx), do: {:ok, weighted_leaf(t, ctx)}
 
   defp go(net, ts, ctx) do
     rels = relations(net, ts, ctx)
@@ -411,10 +469,22 @@ defmodule Smalt.Powl2.Compiler do
 
   # -- AST construction -------------------------------------------------------------
 
+  # W22: weighted_leaf/2 is the leaf constructor the four construction
+  # sites share. This definition plus its four call sites (go/3
+  # singleton, the residual concurrency cluster below, the residual
+  # choice-graph children build, compile_block/3 singleton) and the
+  # boundary validation (weights/2) are the ONLY weight reads in the
+  # module. Weights never enter the relation matrix, the partitions, or
+  # the gates.
+  defp weighted_leaf(t, ctx) do
+    weights = Map.get(ctx, :weights, %{})
+    %Transition{label: t, weight: Map.get(weights, t, @default_weight)}
+  end
+
   defp build_partial_order(net, ts, blocks, rels, ctx) do
     if length(blocks) == 1 do
       # residual single block, gate-passed: pure concurrency cluster.
-      Powl2.partial_order(Enum.map(hd(blocks), &Powl2.transition/1), [])
+      Powl2.partial_order(Enum.map(hd(blocks), &weighted_leaf(&1, ctx)), [])
     else
       :ok = progress!(ts, blocks)
       children = Enum.map(blocks, &compile_block(net, &1, ctx))
@@ -437,7 +507,7 @@ defmodule Smalt.Powl2.Compiler do
       # flat ChoiceGraph over leaf transitions, can-follow edges between
       # every non-conflicting ordered pair.
       ids = hd(blocks)
-      children = Enum.map(ids, &Powl2.transition/1)
+      children = Enum.map(ids, &weighted_leaf(&1, ctx))
 
       edges =
         for {x, i} <- Enum.with_index(ids),
@@ -485,7 +555,7 @@ defmodule Smalt.Powl2.Compiler do
     end
   end
 
-  defp compile_block(_net, [t], _ctx), do: Powl2.transition(t)
+  defp compile_block(_net, [t], ctx), do: weighted_leaf(t, ctx)
 
   defp compile_block(net, block, ctx) do
     case go(net, Enum.sort(block), ctx) do

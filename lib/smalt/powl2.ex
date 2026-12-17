@@ -35,12 +35,26 @@ defmodule Smalt.Powl2 do
   @type arc :: {node_id(), node_id()}
 
   defmodule Transition do
-    @moduledoc "POWL leaf: a single labelled transition."
+    @moduledoc """
+    POWL leaf: a single labelled transition.
 
-    defstruct [:label]
+    `:weight` (W22) carries a process weight that rides the leaf. It
+    originates at the compile boundary (the `:weights` opt of
+    `Smalt.Powl2.Compiler.compile/2`, keyed by transition id, default 1)
+    and is STRUCTURE-INVARIANT by law: the MG/SM partitions and the
+    hiding gates never read it, so stripping all weights compiles to a
+    structurally identical AST — only `Transition.weight` differs.
+    """
 
-    @typedoc "Label is opaque (`term()`); net transition ids are the usual labels."
-    @type t :: %__MODULE__{label: term()}
+    defstruct [:label, weight: 1]
+
+    @typedoc """
+    Label is opaque (`term()`); net transition ids are the usual labels.
+    `:weight` defaults to 1; only the four leaf construction sites in
+    `Smalt.Powl2.Compiler` attach it, and nothing outside those sites
+    plus boundary validation reads it.
+    """
+    @type t :: %__MODULE__{label: term(), weight: number()}
   end
 
   defmodule PartialOrder do
