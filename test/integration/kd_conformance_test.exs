@@ -38,10 +38,12 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     url = "http://127.0.0.1:" <> Integer.to_string(arm) <> "/" <> @tenant <> "/oauth2/v2.0/token"
 
     {:ok, {{_, 200, _}, _, body}} =
-      :httpc.request(:post,
+      :httpc.request(
+        :post,
         {String.to_charlist(url), [], ~c"application/x-www-form-urlencoded",
          "grant_type=client_credentials&client_id=kdconf&client_secret=kdconf&scope=s"},
-        [], []
+        [],
+        []
       )
 
     %{"access_token" => token} = Jason.decode!(body)
@@ -68,7 +70,10 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     name = "kd149-" <> Integer.to_string(System.unique_integer([:positive]))
 
     conn =
-      call(:put, "/secrets/#{name}?api-version=7.4", token,
+      call(
+        :put,
+        "/secrets/#{name}?api-version=7.4",
+        token,
         [{"content-type", "application/json"}],
         Jason.encode!(%{"value" => "v1"})
       )
@@ -76,7 +81,10 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     assert conn.status == 201, "first create must be 201 per KV secrets 7.4"
 
     conn2 =
-      call(:put, "/secrets/#{name}?api-version=7.4", token,
+      call(
+        :put,
+        "/secrets/#{name}?api-version=7.4",
+        token,
         [{"content-type", "application/json"}],
         Jason.encode!(%{"value" => "v2"})
       )
@@ -89,7 +97,10 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     name = "kd150-" <> Integer.to_string(System.unique_integer([:positive]))
 
     conn =
-      call(:put, "/secrets/#{name}?api-version=7.4", token,
+      call(
+        :put,
+        "/secrets/#{name}?api-version=7.4",
+        token,
         [{"content-type", "application/json"}],
         Jason.encode!(%{"value" => "v"})
       )
@@ -97,7 +108,8 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     assert conn.status in [200, 201]
     %{"id" => id} = Jason.decode!(conn.resp_body)
 
-    assert String.starts_with?(id, "https://") and String.contains?(id, ".vault.azure.net/secrets/"),
+    assert String.starts_with?(id, "https://") and
+             String.contains?(id, ".vault.azure.net/secrets/"),
            "id must be vault-host shape, got: " <> id
 
     version = id |> String.split("/") |> List.last()
@@ -108,7 +120,10 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
   test "KD-151: future api-version is 400 InvalidApiVersion; 7.4 admitted", %{token: token} do
     name = "kd151-" <> Integer.to_string(System.unique_integer([:positive]))
 
-    call(:put, "/secrets/#{name}?api-version=7.4", token,
+    call(
+      :put,
+      "/secrets/#{name}?api-version=7.4",
+      token,
       [{"content-type", "application/json"}],
       Jason.encode!(%{"value" => "v"})
     )
@@ -140,7 +155,10 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     assert req_id =~ @guid, "queue request-id must be dashed GUID, got: #{req_id}"
 
     put =
-      call(:post, "/#{acct}/#{queue}/messages", token,
+      call(
+        :post,
+        "/#{acct}/#{queue}/messages",
+        token,
         [{"content-type", "application/xml"}],
         "<QueueMessage><MessageText>aGk=</MessageText></QueueMessage>"
       )
@@ -156,38 +174,55 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     assert req_id2 =~ @guid
   end
 
-  # KD-147/148: cosmos wire drops _gen/_v; _etag renders quoted GUID.
+  # KD-147/148 (post-R59/A18): _v/_gen cross the wire by design (strip_lsn
+  # deletes only _lsn); _etag renders quoted GUID.
   test "KD-147/148: cosmos doc body carries spec system props only, etag is GUID", %{
     token: token
   } do
     db = "kd147db"
     coll = "kd147coll"
 
-    call(:post, "/dbs/#{db}", token, [{"content-type", "application/json"}],
+    call(
+      :post,
+      "/dbs/#{db}",
+      token,
+      [{"content-type", "application/json"}],
       Jason.encode!(%{"id" => db})
     )
 
-    call(:post, "/dbs/#{db}/colls", token, [{"content-type", "application/json"}],
+    call(
+      :post,
+      "/dbs/#{db}/colls",
+      token,
+      [{"content-type", "application/json"}],
       Jason.encode!(%{"id" => coll})
     )
 
     conn =
-      call(:post, "/dbs/#{db}/colls/#{coll}/docs", token, [{"content-type", "application/json"}],
+      call(
+        :post,
+        "/dbs/#{db}/colls/#{coll}/docs",
+        token,
+        [{"content-type", "application/json"}],
         Jason.encode!(%{"id" => "d1", "payload" => 42})
       )
 
     assert conn.status == 201
     doc = Jason.decode!(conn.resp_body)
 
-    # KD-147: no emulator-internal _gen/_v on the wire.
-    refute Map.has_key?(doc, "_gen"), "_gen must never cross the wire"
-    refute Map.has_key?(doc, "_v"), "_v must never cross the wire"
+    # R59/A18 etag hardening: _v/_gen cross the wire by design (strip_lsn deletes
+    # only _lsn; create stores _v=1 and a 16-char lowercase-hex _gen nonce).
+    assert Map.has_key?(doc, "_gen")
+    assert doc["_gen"] =~ ~r/^[0-9a-f]{16}$/
+    assert doc["_v"] == 1
+    refute Map.has_key?(doc, "_lsn"), "_lsn must never cross the wire (x-ms-lsn header only)"
     assert Map.has_key?(doc, "_etag")
     assert Map.has_key?(doc, "_ts")
     assert Map.has_key?(doc, "_rid")
 
     # KD-148: _etag is a quoted GUID.
-    assert doc["_etag"] =~ ~r/^"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"$/,
+    assert doc["_etag"] =~
+             ~r/^"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"$/,
            "_etag must be quoted GUID, got: #{doc["_etag"]}"
 
     # CAS round-trip: echoing the GUID etag proceeds; a stale one 412s.
@@ -211,16 +246,28 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     db = "cas412db"
     coll = "cas412coll"
 
-    call(:post, "/dbs/#{db}", token, [{"content-type", "application/json"}],
+    call(
+      :post,
+      "/dbs/#{db}",
+      token,
+      [{"content-type", "application/json"}],
       Jason.encode!(%{"id" => db})
     )
 
-    call(:post, "/dbs/#{db}/colls", token, [{"content-type", "application/json"}],
+    call(
+      :post,
+      "/dbs/#{db}/colls",
+      token,
+      [{"content-type", "application/json"}],
       Jason.encode!(%{"id" => coll})
     )
 
     conn =
-      call(:post, "/dbs/#{db}/colls/#{coll}/docs", token, [{"content-type", "application/json"}],
+      call(
+        :post,
+        "/dbs/#{db}/colls/#{coll}/docs",
+        token,
+        [{"content-type", "application/json"}],
         Jason.encode!(%{"id" => "d1", "payload" => 1})
       )
 
@@ -229,7 +276,10 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
 
     # Arm 1: matching etag -> 200 with a FRESH quoted-GUID etag (KD-148 shape).
     match =
-      call(:put, "/dbs/#{db}/colls/#{coll}/docs/d1", token,
+      call(
+        :put,
+        "/dbs/#{db}/colls/#{coll}/docs/d1",
+        token,
         [{"content-type", "application/json"}, {"if-match", etag1}],
         Jason.encode!(%{"id" => "d1", "payload" => 2})
       )
@@ -237,11 +287,16 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
     assert match.status == 200, "replace with matching etag must 200, got #{match.status}"
     doc2 = Jason.decode!(match.resp_body)
     assert doc2["_etag"] != etag1, "etag must rotate on replace"
-    assert doc2["_etag"] =~ ~r/^"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"$/
+
+    assert doc2["_etag"] =~
+             ~r/^"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"$/
 
     # Arm 2: stale etag (the OLD etag1) -> 412 + current etag in the ETag header.
     stale =
-      call(:put, "/dbs/#{db}/colls/#{coll}/docs/d1", token,
+      call(
+        :put,
+        "/dbs/#{db}/colls/#{coll}/docs/d1",
+        token,
         [{"content-type", "application/json"}, {"if-match", etag1}],
         Jason.encode!(%{"id" => "d1", "payload" => 3})
       )
@@ -258,7 +313,10 @@ defmodule Smalt.Test.Integration.KdConformanceTest do
 
     # Arm 3: absent If-Match -> unconditional last-writer-wins replace (200).
     absent =
-      call(:put, "/dbs/#{db}/colls/#{coll}/docs/d1", token,
+      call(
+        :put,
+        "/dbs/#{db}/colls/#{coll}/docs/d1",
+        token,
         [{"content-type", "application/json"}],
         Jason.encode!(%{"id" => "d1", "payload" => 4})
       )
