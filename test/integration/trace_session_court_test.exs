@@ -51,7 +51,7 @@ defmodule Smalt.Test.Internal.TraceSessionCourtTest do
   end
 
   test "TRACEBUG boundary pin: self-traced process still drops its own events (destination-based)" do
-    mfa = {EgressRouter, :queue_plane_route, 3}
+    mfa = {EgressRouter, :call, 2}
     # Tracer MUST be self here: destination-based suppression only bites when
     # the event destination IS the traced process. Count in our own mailbox.
     name = String.to_atom("trace_bug_#{System.unique_integer([:positive])}")
@@ -67,8 +67,9 @@ defmodule Smalt.Test.Internal.TraceSessionCourtTest do
       {:module, _} = Code.ensure_loaded(elem(mfa, 0))
       assert :trace.function(session, mfa, [], [:local]) >= 1
 
-      for i <- 1..5 do
-        EgressRouter.queue_plane_route("GET", ["acc#{i}"], %{})
+      for _ <- 1..5 do
+        conn = Plug.Test.conn(:get, "/dbs/trace-bug-#{System.unique_integer([:positive])}")
+        EgressRouter.call(conn, [])
       end
 
       # Negative leg: zero of self's own events — the trap that made
@@ -88,8 +89,11 @@ defmodule Smalt.Test.Internal.TraceSessionCourtTest do
 
       worker =
         spawn(fn ->
-          for i <- 1..5 do
-            EgressRouter.queue_plane_route("GET", ["acc-ctl#{i}"], %{})
+          for _ <- 1..5 do
+            conn =
+              Plug.Test.conn(:get, "/dbs/trace-bug-ctl-#{System.unique_integer([:positive])}")
+
+            EgressRouter.call(conn, [])
           end
 
           send(parent, {done, :ok})
@@ -119,7 +123,7 @@ defmodule Smalt.Test.Internal.TraceSessionCourtTest do
 
   defp mailbox_events(window_ms, n) do
     receive do
-      {:trace, _pid, :call, {EgressRouter, :queue_plane_route, _args}} ->
+      {:trace, _pid, :call, {EgressRouter, :call, _args}} ->
         mailbox_events(window_ms, n + 1)
     after
       window_ms -> n
@@ -227,16 +231,21 @@ defmodule Smalt.Test.Internal.TraceSessionCourtTest do
 
   defp count_loop(n, parent) do
     receive do
-      {:trace, _pid, :call, _mfa} -> count_loop(n + 1, parent)
+      {:trace, _pid, :call, _mfa} ->
+        count_loop(n + 1, parent)
+
       {:get, from} ->
         send(from, {:count, n})
         count_loop(n, parent)
-      _other -> count_loop(n, parent)
+
+      _other ->
+        count_loop(n, parent)
     end
   end
 
   defp get_count(counter) do
     send(counter.pid, {:get, self()})
+
     receive do
       {:count, n} -> n
     after
