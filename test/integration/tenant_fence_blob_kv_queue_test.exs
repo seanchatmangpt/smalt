@@ -23,19 +23,12 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
   @acct "az5g5"
   @token_cache :g5_tenant_tokens
 
-  # Premise rot (WO-32 cordon): the BEAM no longer binds the arm_tls_port
-  # twin at boot, so this court mounts the real TlsTwinDispatch plug itself
-  # on the test's ephemeral arm_tls_port (same real TLS/plug, no double).
+  # Post-W38 law (fe97d984): the rig twin binds arm_tls_port at test boot
+  # (arm_front_door_rig serves the TlsTwinDispatch plug), so this court READS
+  # the rig twin — no self-bind (a self-bind asks Bandit for the same port:
+  # :eaddrinuse in every run).
   setup_all do
     port = Application.fetch_env!(:smalt, :arm_tls_port)
-
-    start_supervised!(
-      Supervisor.child_spec(
-        {Bandit,
-         Smalt.TLS.bandit_opts(Smalt.Application.TlsTwinDispatch, port) ++ [ip: {127, 0, 0, 1}]},
-        id: :g5_fence_tls_twin
-      )
-    )
 
     # Suite-private token cache (replaces a global :persistent_term cache).
     start_supervised!(%{
@@ -60,10 +53,16 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     home_secret = "g5-home-#{stamp}"
 
     # Same-tenant round trip: t1 PUT -> 201, t1 GET -> 200 with the value.
-    {st, body} = authed(:put, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", ~s({"value":"v1"}), bearer: t1)
+    {st, body} =
+      authed(:put, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", ~s({"value":"v1"}),
+        bearer: t1
+      )
+
     assert st in [200, 201], "t1 PUT secret: #{inspect(body)}"
 
-    {st, body} = authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t1)
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t1)
+
     assert st == 200, "t1 GET own secret: #{inspect(body)}"
     assert body["value"] == "v1"
 
@@ -71,31 +70,45 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     # s10/s19 falsifier surface) must resolve INSIDE the caller's namespace —
     # 200 with the retained v2 value for the owner, typed 403 for a foreign
     # tid (never a scoped-write/legacy-read 404 mismatch).
-    {st, body} = authed(:put, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", ~s({"value":"v2"}), bearer: t1)
+    {st, body} =
+      authed(:put, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", ~s({"value":"v2"}),
+        bearer: t1
+      )
+
     assert st == 200, "t1 PUT v2: #{st} #{inspect(body)}"
 
     v2 = body["id"] |> to_string() |> String.split("/") |> List.last()
     assert is_binary(v2) and v2 != "", "PUT v2 response missing versioned id: #{inspect(body)}"
 
-    {st, body} = authed(:get, base, cert, "/secrets/#{s1}/#{v2}?api-version=#{@api_version}", "", bearer: t1)
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s1}/#{v2}?api-version=#{@api_version}", "", bearer: t1)
+
     assert st == 200, "t1 version-addressed GET: #{st} #{inspect(body)}"
     assert body["value"] == "v2", "version GET returned wrong value: #{inspect(body)}"
 
-    {st, body} = authed(:get, base, cert, "/secrets/#{s1}/#{v2}?api-version=#{@api_version}", "", bearer: t2)
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s1}/#{v2}?api-version=#{@api_version}", "", bearer: t2)
+
     assert st == 403, "t2 version-addressed GET expected 403: #{st} #{inspect(body)}"
     assert forbidden?(body)
 
     # Cross-tenant read -> typed 403 Forbidden.
-    {st, body} = authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t2)
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t2)
+
     assert st == 403, "t2 GET foreign secret expected 403: #{st} #{inspect(body)}"
     assert forbidden?(body)
 
     # Cross-tenant delete -> 403 and the owner's row survives.
-    {st, body} = authed(:delete, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t2)
+    {st, body} =
+      authed(:delete, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t2)
+
     assert st == 403, "t2 DELETE foreign secret expected 403: #{st} #{inspect(body)}"
     assert forbidden?(body)
 
-    {st, body} = authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t1)
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t1)
+
     assert st == 200 and body["value"] == "v2", "secret did not survive foreign delete"
 
     # List: t1 sees s1, t2 does not.
@@ -108,18 +121,35 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     refute Enum.any?(body["value"] || [], &(&1["id"] && String.contains?(&1["id"], "/#{s1}")))
 
     # Second tenant creates its own same-named namespace entry: isolated.
-    {st, body} = authed(:put, base, cert, "/secrets/#{s2}?api-version=#{@api_version}", ~s({"value":"t2"}), bearer: t2)
+    {st, body} =
+      authed(:put, base, cert, "/secrets/#{s2}?api-version=#{@api_version}", ~s({"value":"t2"}),
+        bearer: t2
+      )
+
     assert st in [200, 201], "t2 PUT own secret: #{inspect(body)}"
 
-    {st, body} = authed(:get, base, cert, "/secrets/#{s2}?api-version=#{@api_version}", "", bearer: t2)
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s2}?api-version=#{@api_version}", "", bearer: t2)
+
     assert st == 200 and body["value"] == "t2"
 
     # No-tid caller resolves to the legacy home tenant: full round trip on
     # the legacy (unprefixed) keys, and foreign rows are fenced from home.
-    {st, body} = authed(:put, base, cert, "/secrets/#{home_secret}?api-version=#{@api_version}", ~s({"value":"home"}), [])
+    {st, body} =
+      authed(
+        :put,
+        base,
+        cert,
+        "/secrets/#{home_secret}?api-version=#{@api_version}",
+        ~s({"value":"home"}),
+        []
+      )
+
     assert st in [200, 201], "no-tid PUT secret: #{inspect(body)}"
 
-    {st, body} = authed(:get, base, cert, "/secrets/#{home_secret}?api-version=#{@api_version}", "", [])
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{home_secret}?api-version=#{@api_version}", "", [])
+
     assert st == 200 and body["value"] == "home"
 
     {st, _} = authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", [])
@@ -135,7 +165,16 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     vals = ["vs-v1", "vs-v2", "vs-v3"]
 
     for v <- vals do
-      {st, body} = authed(:put, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", ~s({"value":"#{v}"}), bearer: t1)
+      {st, body} =
+        authed(
+          :put,
+          base,
+          cert,
+          "/secrets/#{s1}?api-version=#{@api_version}",
+          ~s({"value":"#{v}"}),
+          bearer: t1
+        )
+
       assert st in [200, 201], "t1 PUT #{v}: #{st} #{inspect(body)}"
     end
 
@@ -143,7 +182,11 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     # SecretBundle members on every entry (incl. the "version" member the
     # client s19/s10 courts read — the V20a fix; never the internal
     # versions/created_seq/is_version_row bookkeeping).
-    {st, body} = authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "", bearer: t1)
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "",
+        bearer: t1
+      )
+
     assert st == 200, "t1 versions list: #{st} #{inspect(body)}"
     assert %{"value" => value} = body
     assert length(value) == 3, "3 retained versions listed, got #{length(value)}"
@@ -154,13 +197,16 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
       # https://{host}/secrets/{name}/{version} — the internal
       # "{tid}/{name}" storage key never leaks onto the wire path.
       assert is_binary(bundle["id"])
+
       assert String.contains?(bundle["id"], "/secrets/#{s1}/"),
-        "bad bundle id: #{inspect(bundle)}"
+             "bad bundle id: #{inspect(bundle)}"
 
       refute String.contains?(bundle["id"], "/#{t1}/"),
-        "wire id leaks the scoped storage key: #{inspect(bundle)}"
+             "wire id leaks the scoped storage key: #{inspect(bundle)}"
 
-      assert is_binary(bundle["version"]) and bundle["version"] != "", "bundle carries the version member"
+      assert is_binary(bundle["version"]) and bundle["version"] != "",
+             "bundle carries the version member"
+
       assert is_integer(bundle["attributes"]["created"])
       refute Map.has_key?(bundle, "versions")
       refute Map.has_key?(bundle, "created_seq")
@@ -168,34 +214,67 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     end
 
     # List head == the unnamed latest read (last-write agreement).
-    {st, latest} = authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t1)
+    {st, latest} =
+      authed(:get, base, cert, "/secrets/#{s1}?api-version=#{@api_version}", "", bearer: t1)
+
     assert st == 200
     assert hd(value)["id"] == latest["id"], "index head is the last-write version"
     assert hd(value)["version"] == latest_id(latest["id"])
 
     # A foreign tenant listing the same name gets a 403 lie-free refusal
     # while the owner's history survives untouched.
-    {st, body} = authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "", bearer: "t2g5")
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "",
+        bearer: "t2g5"
+      )
+
     assert st == 403, "t2 versions list on foreign name expected 403: #{st} #{inspect(body)}"
     assert forbidden?(body)
 
-    {st, body} = authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "", bearer: t1)
-    assert st == 200 and length(body["value"]) == 3, "owner history did not survive the foreign probe"
+    {st, body} =
+      authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "",
+        bearer: t1
+      )
+
+    assert st == 200 and length(body["value"]) == 3,
+           "owner history did not survive the foreign probe"
 
     # No-tid (legacy home) caller: full versions round trip on the legacy
     # byte-identical keys; foreign rows stay fenced from home.
     home_secret = "g5-vs-home-#{stamp}"
 
     for v <- ["h1", "h2", "h3"] do
-      {st, body} = authed(:put, base, cert, "/secrets/#{home_secret}?api-version=#{@api_version}", ~s({"value":"#{v}"}), [])
+      {st, body} =
+        authed(
+          :put,
+          base,
+          cert,
+          "/secrets/#{home_secret}?api-version=#{@api_version}",
+          ~s({"value":"#{v}"}),
+          []
+        )
+
       assert st in [200, 201], "home PUT #{v}: #{st} #{inspect(body)}"
     end
 
-    {st, body} = authed(:get, base, cert, "/secrets/#{home_secret}/versions?api-version=#{@api_version}", "", [])
-    assert st == 200, "home versions list: #{st} #{inspect(body)}"
-    assert Enum.map(body["value"], & &1["value"]) == ["h3", "h2", "h1"], "home list newest-first byte-exact"
+    {st, body} =
+      authed(
+        :get,
+        base,
+        cert,
+        "/secrets/#{home_secret}/versions?api-version=#{@api_version}",
+        "",
+        []
+      )
 
-    {st, _} = authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "", [])
+    assert st == 200, "home versions list: #{st} #{inspect(body)}"
+
+    assert Enum.map(body["value"], & &1["value"]) == ["h3", "h2", "h1"],
+           "home list newest-first byte-exact"
+
+    {st, _} =
+      authed(:get, base, cert, "/secrets/#{s1}/versions?api-version=#{@api_version}", "", [])
+
     assert st == 403, "no-tid versions list of t1's secret expected 403: #{st}"
   end
 
@@ -230,7 +309,9 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     assert st == 403, "t2 GET foreign container expected 403: #{st} #{inspect(body)}"
 
     # Cross-tenant delete -> 403 and the container survives for its owner.
-    {st, body} = blob_authed(:delete, base, cert, "/#{@acct}/#{container}?restype=container", "", t2)
+    {st, body} =
+      blob_authed(:delete, base, cert, "/#{@acct}/#{container}?restype=container", "", t2)
+
     assert st == 403, "t2 DELETE foreign container expected 403: #{st} #{inspect(body)}"
 
     {st, _} = blob_authed(:get, base, cert, "/#{@acct}/#{container}?restype=container", "", t1)
@@ -238,10 +319,14 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
 
     # List containers: t1 sees the container, t2's feed is empty of it.
     {st, body} = blob_authed(:get, base, cert, "/#{@acct}?comp=list", "", t1)
-    assert st == 200 and String.contains?(body, container), "t1 list containers missing own container"
+
+    assert st == 200 and String.contains?(body, container),
+           "t1 list containers missing own container"
 
     {st, body} = blob_authed(:get, base, cert, "/#{@acct}?comp=list", "", t2)
-    assert st == 200 and not String.contains?(body, container), "t2 list containers leaked foreign container"
+
+    assert st == 200 and not String.contains?(body, container),
+           "t2 list containers leaked foreign container"
 
     # t2 can still create its OWN namespace entry (isolation, not denial).
     {st, body} = blob_authed(:put, base, cert, "/#{@acct}/c2-t2?restype=container", "", t2)
@@ -278,7 +363,9 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     assert st in [200, 201], "t1 put message: #{st} #{inspect(body)}"
 
     {st, body} = blob_authed(:get, base, cert, "/#{@acct}/#{queue}/messages", "", t1)
-    assert st == 200 and String.contains?(body, msg_body), "t1 get messages: #{st} #{inspect(body)}"
+
+    assert st == 200 and String.contains?(body, msg_body),
+           "t1 get messages: #{st} #{inspect(body)}"
 
     # Cross-tenant read -> typed 403.
     {st, body} = blob_authed(:get, base, cert, "/#{@acct}/#{queue}/messages", "", t2)
@@ -290,7 +377,9 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     assert st == 403, "t2 DELETE foreign queue expected 403: #{st} #{inspect(body)}"
 
     {st, body} = blob_authed(:get, base, cert, "/#{@acct}?restype=queue&comp=list", "", t1)
-    assert st == 200 and String.contains?(body, queue), "t1 list queues lost own queue after foreign delete"
+
+    assert st == 200 and String.contains?(body, queue),
+           "t1 list queues lost own queue after foreign delete"
 
     # List queues: t2's feed does not contain the foreign queue.
     {st, body} = blob_authed(:get, base, cert, "/#{@acct}?restype=queue&comp=list", "", t2)
@@ -374,6 +463,7 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     ]
 
     {out, 0} = System.cmd("curl", args)
+
     Jason.decode(out)
     |> case do
       {:ok, %{"access_token" => tok}} when is_binary(tok) -> tok
@@ -388,7 +478,15 @@ defmodule Smalt.Integration.TenantFenceBlobKvQueueTest do
     args =
       ["-s", "--cacert", cert, "-X", String.upcase(Atom.to_string(method))] ++
         header_args ++
-        ["-H", "Content-Type: application/json", "-d", body, "-w", "\n%{http_code}", "#{base}#{path}"]
+        [
+          "-H",
+          "Content-Type: application/json",
+          "-d",
+          body,
+          "-w",
+          "\n%{http_code}",
+          "#{base}#{path}"
+        ]
 
     {out, 0} = System.cmd("curl", args, stderr_to_stdout: true)
     {code, raw} = split_resp(out)

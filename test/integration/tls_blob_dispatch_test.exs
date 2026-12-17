@@ -16,10 +16,10 @@ defmodule Smalt.Test.Internal.TlsBlobDispatchTest do
 
   @blob_version "2023-11-03"
 
-  # WO-32 cordon removed the BEAM-bound 9444 twin listener (posh owns the
-  # wire), so nothing listens on :arm_tls_port under test (curl exit 7 ->
-  # MatchError). The premise rotted, not the dispatch: mount the real
-  # TlsTwinDispatch plug on a real Bandit https listener at :arm_tls_port.
+  # W38 (fe97d984) restored the rig TLS twin: test/support/arm_front_door_rig
+  # serves the real TlsTwinDispatch plug on :arm_tls_port from test boot. This
+  # suite READS that rig twin; it must not self-bind. A self-bind asks Bandit
+  # for the same port as the rig listener: :eaddrinuse in every run.
   setup_all do
     prev_token = :persistent_term.get(:w13d_twin_sts_token, nil)
 
@@ -28,11 +28,6 @@ defmodule Smalt.Test.Internal.TlsBlobDispatchTest do
     end)
 
     port = Application.fetch_env!(:smalt, :arm_tls_port)
-
-    start_supervised!(
-      {Bandit,
-       Smalt.TLS.bandit_opts(Smalt.Application.TlsTwinDispatch, port) ++ [ip: {127, 0, 0, 1}]}
-    )
 
     :ok
   end
