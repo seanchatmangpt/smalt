@@ -12,9 +12,24 @@
 # ruling stands — the BEAM app tree still binds no arm face (fenced by
 # test/internal/wo32_control_boot_court_test.exs ownership leg).
 #
-# Chicago-clean: real Bandit HTTP server, real socket accepts, no mocks.
-# No sleeps: Bandit binds the listen socket synchronously inside its
-# supervision init, so once ensure_started/0 returns {:ok, _} the port is
+# W38: the rig now restores the exact pre-cordon front door PAIR — the HTTP
+# arm face PLUS the TLS twin on Smalt.Application.TlsTwinDispatch at
+# Smalt.Config.arm_tls_port(), byte-exact per the pre-cordon spec
+# (git show 43e68a45^:lib/smalt/plane/control_supervisor.ex — tls_twin_child
+# was {Bandit, Smalt.TLS.bandit_opts(Smalt.Application.TlsTwinDispatch,
+# arm_tls_port()) ++ [ip: bind_ip()]}, shutdown: 10_000). Four integration
+# suites curl https://127.0.0.1:<arm_tls_port> and have been dying on curl
+# exit 7 (connection refused) since the twin went dark with the cordon —
+# W27 restored the HTTP face only; this closes the PAIR.
+#
+# W27 rig law unchanged: test-only, NOT in any supervision tree. The cordon
+# substance is fenced by test/internal/wo32_control_boot_court_test.exs
+# child-id asserts; the TLS listener changes nothing there — it is rig-owned
+# (start_link'd, linked to this GenServer), never an app-tree child.
+#
+# Chicago-clean: real Bandit HTTP + TLS servers, real socket accepts, no
+# mocks. No sleeps: Bandit binds each listen socket synchronously inside its
+# supervision init, so once ensure_started/0 returns {:ok, _} both ports are
 # already accepting; courts assert with single bounded connects, never
 # wait-and-hope.
 defmodule SmaltTest.ArmFrontDoorRig do
@@ -60,7 +75,7 @@ defmodule SmaltTest.ArmFrontDoorRig do
   def init(:ok) do
     port = Smalt.Config.arm_port()
 
-    # ONE Bandit on the config-driven test port, serving the exact
+    # HTTP face: one Bandit on the config-driven test port, serving the exact
     # pre-cordon front-door pipeline (control_supervisor.ex pre-cordon:
     # {Bandit, plug: Smalt.ArmGateway.Router, scheme: :http,
     #  port: arm_port(), ip: loopback}). Linked to THIS process: rig death
@@ -74,7 +89,25 @@ defmodule SmaltTest.ArmFrontDoorRig do
 
     case Bandit.start_link(bandit_opts) do
       {:ok, bandit_pid} ->
-        {:ok, %{port: port, bandit: bandit_pid}}
+        # TLS twin (W38): byte-exact pre-cordon tls_twin_child —
+        # {Bandit, Smalt.TLS.bandit_opts(Smalt.Application.TlsTwinDispatch,
+        # arm_tls_port()) ++ [ip: bind_ip()]}, shutdown: 10_000 — so the
+        # four integration suites curling https://127.0.0.1:<arm_tls_port>
+        # reconnect. Rig-owned: linked here, never an app-tree child.
+        tls_port = Smalt.Config.arm_tls_port()
+
+        tls_opts =
+          Smalt.TLS.bandit_opts(Smalt.Application.TlsTwinDispatch, tls_port) ++ [ip: @bind_ip]
+
+        case Bandit.start_link(tls_opts) do
+          {:ok, tls_pid} ->
+            {:ok, %{port: port, bandit: bandit_pid, tls_port: tls_port, tls: tls_pid}}
+
+          {:error, reason} ->
+            # Fail-closed mirrors the HTTP branch: a rig death takes BOTH
+            # listeners (both Bandits are start_link'd, linked to the rig).
+            {:stop, {:arm_tls_twin_bind_failed, tls_port, reason}}
+        end
 
       {:error, reason} ->
         # Fail-closed: an unbindable arm port is a suite-wide premise defect,
