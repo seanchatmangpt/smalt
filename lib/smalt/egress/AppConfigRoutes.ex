@@ -27,13 +27,12 @@ defmodule Smalt.Egress.AppConfigRoutes do
       secret_expiry: 1,
       maybe_put_content_type: 2
     ]
+
   alias Smalt.Store
   alias Smalt.DataPlane.AppConfigKeySelect
   alias Smalt.DataPlane.AppConfigSnapshots
-  plug :match
-  plug :dispatch
-
-
+  plug(:match)
+  plug(:dispatch)
 
   get "/kv" do
     if :ets.info(:smalt_appconfig) == :undefined do
@@ -128,7 +127,12 @@ defmodule Smalt.Egress.AppConfigRoutes do
               name = String.replace_prefix(key, ".appconfig.featureflag/", "")
               tags = kv_tags_from_body(conn.body_params)
 
-              case Smalt.DataPlane.AppConfigFeatures.put_flag(name, conn.body_params["value"], label, tags) do
+              case Smalt.DataPlane.AppConfigFeatures.put_flag(
+                     name,
+                     conn.body_params["value"],
+                     label,
+                     tags
+                   ) do
                 {:ok, record} ->
                   emit_kv_event(record)
                   # D6/KD-LITH-WIRE-3 2026-10-25: documented real-Azure contract —
@@ -204,6 +208,7 @@ defmodule Smalt.Egress.AppConfigRoutes do
               })
             else
               Store.delete(:smalt_appconfig, {key, label})
+              emit_kv_event(record, :deleted)
               send_resp(conn, 204, "")
             end
           end
@@ -383,11 +388,13 @@ defmodule Smalt.Egress.AppConfigRoutes do
 
   def kv_precondition(:error, _if_match), do: :stale
 
-  # PRD-APPCONF push face: every successful key-value write emits a typed
-  # Event Grid envelope to AppConfigEvents subscribers (fail-safe: a broken
-  # registry must never fail the write).
-  defp emit_kv_event(record) do
-    Smalt.DataPlane.AppConfigEvents.emit(record["key"], record["label"], record["etag"])
+  # PRD-APPCONF push face: every successful key-value write or delete emits a
+  # typed Event Grid envelope to AppConfigEvents subscribers (fail-safe: a
+  # broken registry must never fail the write). `change` is :modified (write)
+  # or :deleted (delete); real Azure fires KeyValueModified on create AND
+  # update, KeyValueDeleted on delete.
+  defp emit_kv_event(record, change \\ :modified) do
+    Smalt.DataPlane.AppConfigEvents.emit(record["key"], record["label"], record["etag"], change)
   catch
     _, _ -> :ok
   end
@@ -554,8 +561,12 @@ defmodule Smalt.Egress.AppConfigRoutes do
 
     next =
       case remainder do
-        [] -> nil
-        _ -> {last_key, last_label} = List.last(page) |> kv_composite(); kv_encode_after(last_key, last_label)
+        [] ->
+          nil
+
+        _ ->
+          {last_key, last_label} = List.last(page) |> kv_composite()
+          kv_encode_after(last_key, last_label)
       end
 
     {page, next}
