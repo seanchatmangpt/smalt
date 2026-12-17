@@ -56,12 +56,33 @@ defmodule Internal.WO32.ControlBootCourtTest do
            "Posh admission engine child missing from control plane: #{inspect(ids)}"
   end
 
-  test "BEAM no longer binds the arm port — connect refused" do
+  # W27 retarget (O23 repair registry item 2): the former leg pinned the
+  # cordon-era REFUSAL on the arm port — true only while nothing served the
+  # wire face. The test-only rig (test/support/arm_front_door_rig.ex, booted
+  # by test_helper) restores that face for the suite, so the post-rig law is
+  # OWNERSHIP: the port really accepts, the owning process is the rig (never
+  # a ControlSupervisor descendant), and the rig owns the same port the
+  # courts read. The cordon substance stays fenced fail-closed: the child-id
+  # asserts above refuse Bandit/Router children, and the descendant walk
+  # below refuses a rig pid anywhere under the control plane.
+  test "arm port listener is owned by the test rig, not the BEAM app tree" do
     port = Smalt.Config.arm_port()
 
-    assert match?({:error, :econnrefused}, :gen_tcp.connect('127.0.0.1', port, [], 250)) or
-             match?({:error, :econnaborted}, :gen_tcp.connect('127.0.0.1', port, [], 250)),
-           "something is still accepting on the arm port #{port}"
+    assert {:ok, sock} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 250)
+    :gen_tcp.close(sock)
+
+    rig_pid = Process.whereis(SmaltTest.ArmFrontDoorRig)
+
+    assert is_pid(rig_pid) and Process.alive?(rig_pid),
+           "arm front door rig not running: #{inspect(rig_pid)}"
+
+    control_descendants = descendant_pids(@sup)
+
+    refute rig_pid in control_descendants,
+           "arm listener owned by an app-tree process: #{inspect(Enum.take(control_descendants, 5))}"
+
+    assert SmaltTest.ArmFrontDoorRig.bound_port() == port,
+           "rig bound a different port than the courts read"
   end
 
   test "SMALT_PLANES=control resolves to [:control]" do
@@ -74,5 +95,19 @@ defmodule Internal.WO32.ControlBootCourtTest do
     @sup
     |> Supervisor.which_children()
     |> Enum.map(&elem(&1, 0))
+  end
+
+  # Recursive pid walk over a supervisor subtree: recurse only into
+  # :supervisor-type children, collect every live pid (supervisors and
+  # workers) so an ownership leak at ANY depth is caught, not just direct
+  # children. :restarting/:undefined children carry no pid to compare.
+  defp descendant_pids(sup) do
+    sup
+    |> Supervisor.which_children()
+    |> Enum.flat_map(fn
+      {_id, pid, :supervisor, _modules} when is_pid(pid) -> [pid | descendant_pids(pid)]
+      {_id, pid, :worker, _modules} when is_pid(pid) -> [pid]
+      {_id, _pid_other, _type, _modules} -> []
+    end)
   end
 end

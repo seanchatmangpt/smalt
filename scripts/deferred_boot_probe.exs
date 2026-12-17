@@ -5,8 +5,14 @@
 # real TCP accepts (no sleeps: bounded connect polls on real observables) and
 # emits one JSON line:
 #
-#   {"deferred": bool, "accepted_ms": {"arm": .., "egress": .., "arm_tls": ..,
-#    "amqp": .., "event_hubs": .., "mcp": ..}}
+#   {"deferred": bool, "accepted_ms": {"egress": .., "amqp": ..,
+#    "event_hubs": .., "mcp": ..}}
+#
+# W27 (O23 item 2) post-cordon retarget: the child boot binds no arm face.
+# The arm front door (9443) is cordoned (WO-32; the test-only rig restores
+# it in the parent test VM alone) and the arm TLS twin (9444) was removed
+# with it — zero bind sites remain. Tracked set: egress + amqp + event_hubs
+# + mcp.
 #
 # SMALT_DEFERRED_LISTENERS=1 flips the boot to phased (front door first,
 # deferred listeners via handle_continue after a tick). Exit 0 always; the
@@ -23,16 +29,14 @@ port_of = fn key, env, default ->
 end
 
 ports = %{
-  arm: port_of.(:arm, :arm_port, 9443),
   egress: port_of.(:egress, :egress_port, 8443),
-  arm_tls: port_of.(:arm_tls, :arm_tls_port, 9444),
   amqp: port_of.(:amqp, :amqp_port, 5672),
   event_hubs: port_of.(:event_hubs, :event_hubs_port, 5673),
   mcp: port_of.(:mcp, :mcp_port, 9545)
 }
 
-front_door = [:arm, :egress]
-deferred_keys = [:arm_tls, :amqp, :event_hubs, :mcp]
+front_door = [:egress]
+deferred_keys = [:amqp, :event_hubs, :mcp]
 
 # Bounded connect-poll (no sleeps): retry :gen_tcp.connect until the listener
 # accepts or the deadline lapses, then read the socket once to confirm.
@@ -74,7 +78,7 @@ Jason.encode!(%{
 dbg = fn ->
   IO.puts(
     :stderr,
-    "PROBE_PORTS=#{inspect(%{arm: Application.get_env(:smalt, :arm_port), egress: Application.get_env(:smalt, :egress_port)})}"
+    "PROBE_PORTS=#{inspect(%{egress: Application.get_env(:smalt, :egress_port)})}"
   )
 end
 

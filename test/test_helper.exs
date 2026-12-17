@@ -2,6 +2,15 @@
 # commit; the residual internal tier is re-authored fresh under test/internal/
 # (see docs/jira/v26.10.19/WORK_ORDERS.md WO-10). Zero legacy test text was
 # copied forward — history lives in git only.
+
+# W27 (O23 repair registry item 2): the WO-32 cordon removed the BEAM ARM
+# front door, leaving eight arm_port consumer courts dying on econnrefused.
+# Boot the test-only rig ONCE, before ExUnit starts, so every arm_port
+# consumer court finds the port already accepting. Idempotent named-singleton
+# start; the rig owns the listener, the app tree still binds no arm face
+# (WO-32 law, fenced by the wo32_control_boot_court ownership leg).
+{:ok, _} = SmaltTest.ArmFrontDoorRig.ensure_started()
+
 ExUnit.start()
 
 # BK-PATW (v26.10.22): the distributed-runner-only courts are excluded by

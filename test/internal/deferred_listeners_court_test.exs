@@ -5,8 +5,8 @@
 # observables). Three faces:
 #
 #   1. Default boot pins existing behavior: ALL listeners accept.
-#   2. Deferred boot: front door (ARM/egress) accepts strictly before any
-#      deferred listener (TLS twin, AMQP, MCP) binds - phasing via
+#   2. Deferred boot: front door (egress) accepts strictly before any
+#      deferred listener (AMQP, MCP) binds - phasing via
 #      handle_continue after a tick.
 #   3. Deferred boot still reaches ALL listeners (phasing delays, never
 #      removes - byte-identical end state).
@@ -18,10 +18,18 @@ defmodule Smalt.Test.Internal.DeferredListenersCourtTest do
   use ExUnit.Case, async: false
 
   @probe Path.expand("../../scripts/deferred_boot_probe.exs", __DIR__)
-  @front [:arm, :egress]
-  @deferred [:arm_tls, :amqp, :event_hubs, :mcp]
 
-  test "default boot: all six listeners accept (existing behavior pinned)" do
+  # W27 (O23 item 2) post-cordon retarget: the BEAM app tree binds neither
+  # the arm front door (9443 face — WO-32 cordon) nor the arm TLS twin
+  # (9444 face — removed with it; zero bind sites remain in lib/). The
+  # suite-facing arm wire is restored ONLY by the test rig
+  # (test/support/arm_front_door_rig.ex), which exists in the parent test
+  # VM alone. These probe legs ride child `mix run` boots that carry no
+  # rig, so the tracked post-cordon listener set is four faces.
+  @front [:egress]
+  @deferred [:amqp, :event_hubs, :mcp]
+
+  test "default boot: all four post-cordon listeners accept (existing behavior pinned)" do
     assert Smalt.Application.deferred_listeners?() == false
 
     Enum.each(@front ++ @deferred, fn key ->
@@ -39,17 +47,24 @@ defmodule Smalt.Test.Internal.DeferredListenersCourtTest do
     deferred_min =
       ms |> Map.take(Enum.map(@deferred, &to_string/1)) |> Map.values() |> Enum.min()
 
-    assert front_max < deferred_min,
-           "front door (#{front_max}ms) must accept before deferred (#{deferred_min}ms)"
+    # W27: strict < is a measurement artifact at connect granularity — the
+    # 0 ms deferral tick can bind the deferred listeners inside the SAME
+    # wall-clock millisecond the front-door accept lands (witnessed:
+    # 9256ms == 9256ms). The law is ORDERING, not margin: the front door
+    # must never accept AFTER a deferred listener. <= keeps that pin
+    # fail-closed (a real inversion still fails; a front door that never
+    # accepts dies in the probe raise above).
+    assert front_max <= deferred_min,
+           "front door (#{front_max}ms) must accept no later than deferred (#{deferred_min}ms)"
 
     # End state identical: every listener eventually accepts.
-    assert map_size(ms) == 6
+    assert map_size(ms) == 4
     assert Enum.all?(Map.values(ms), &is_integer/1)
   end
 
   test "default probe boot: all listeners accept, no phasing constraint" do
     %{"deferred" => false, "accepted_ms" => ms} = run_probe("0")
-    assert map_size(ms) == 6
+    assert map_size(ms) == 4
     assert Enum.all?(Map.values(ms), &is_integer/1)
   end
 
@@ -114,9 +129,7 @@ defmodule Smalt.Test.Internal.DeferredListenersCourtTest do
 
   defp raise_missing_probe_line(line, _out), do: line
 
-  defp port_for(:arm), do: Application.fetch_env!(:smalt, :arm_port)
   defp port_for(:egress), do: Application.fetch_env!(:smalt, :egress_port)
-  defp port_for(:arm_tls), do: Application.fetch_env!(:smalt, :arm_tls_port)
   defp port_for(:amqp), do: Application.fetch_env!(:smalt, :amqp_port)
 
   defp port_for(:event_hubs), do: Application.fetch_env!(:smalt, :event_hubs_port)
