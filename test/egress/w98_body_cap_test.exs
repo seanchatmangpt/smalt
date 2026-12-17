@@ -16,7 +16,9 @@ defmodule Smalt.Egress.W98BodyCapTest do
     conn(:post, "/", body)
     |> put_req_header("authorization", "AWS4-HMAC-SHA256 Credential=x")
     |> put_req_header("content-type", "application/x-www-form-urlencoded")
-    |> put_req_header("host", "localhost")
+
+    # Plug 1.20 reserves "host"; sqs_routes.ex host_header/1 falls back
+    # to "localhost" when the header is absent.
   end
 
   describe "SQS routes" do
