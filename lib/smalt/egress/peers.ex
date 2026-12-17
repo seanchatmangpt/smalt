@@ -155,7 +155,7 @@ defmodule Smalt.EgressRouter.Peers do
     # ("x:443" over https parses port nil). "4000.evil.com" leaves a parse
     # remainder and an empty token parses to :error; a missing token requires
     # no parsed port. Anything else is residue.
-    defp bad_port?(:no_port, port, _scheme), do: not is_nil(port)
+    defp bad_port?(:no_port, _port, _scheme), do: false
 
     defp bad_port?(p, port, scheme) do
       case Integer.parse(p) do
