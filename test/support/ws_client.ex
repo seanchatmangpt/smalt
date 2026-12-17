@@ -52,13 +52,18 @@ defmodule SmaltTest.WsClient do
   # replies pong to ping). Bounded poll on a real observable.
   def recv_data(ws, timeout_ms) do
     case next_frame(ws) do
-      {:ok, {:data, payload}, ws2} -> {:ok, payload, ws2}
+      {:ok, {:data, payload}, ws2} ->
+        {:ok, payload, ws2}
+
       {:ok, {:ping, payload}, ws2} ->
         :ok = send_pong(ws2, payload)
-        recv_data(%{ws2 | buf: <<>>}, timeout_ms)
+        recv_data(ws2, timeout_ms)
+
       {:more, ws2} ->
         recv_more(ws2, timeout_ms)
-      {:closed, _} = c -> c
+
+      {:closed, _} = c ->
+        c
     end
   end
 
@@ -128,7 +133,9 @@ defmodule SmaltTest.WsClient do
 
   defp recv_until_marker(sock, buf, marker) do
     case :binary.split(buf, marker) do
-      [headers, tail] -> {:ok, headers, tail}
+      [headers, tail] ->
+        {:ok, headers, tail}
+
       _ ->
         case :gen_tcp.recv(sock, 0, 5_000) do
           {:ok, chunk} -> recv_until_marker(sock, buf <> chunk, marker)
@@ -136,5 +143,4 @@ defmodule SmaltTest.WsClient do
         end
     end
   end
-
 end
