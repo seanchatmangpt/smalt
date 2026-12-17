@@ -140,8 +140,13 @@ defmodule Smalt.EgressRouter.Peers do
       end
     end
 
-    defp host_token(host) when is_binary(host) and String.contains?(host, ":"),
-      do: "[" <> host <> "]"
+    defp host_token(host) when is_binary(host) do
+      if String.contains?(host, ":") do
+        "[" <> host <> "]"
+      else
+        host
+      end
+    end
 
     defp host_token(host), do: host
 
