@@ -36,7 +36,15 @@ defmodule Smalt.Powl2GatesCourtTest do
   # failed all orchestrate()-based tests on the missing :powl8_sb_rules
   # table because the GenServer was never started).
   setup_all do
-    {:ok, _} = Smalt.Powl2.ServiceBusRuleManager.start_link(name: Smalt.Powl2.ServiceBusRuleManager)
+    # Idempotent: sibling modules (e.g. powl2_primitives' kill/restart tests)
+    # leak this module-named GenServer past their own suite. If the name is
+    # already alive, adopt it; start only when the name is free — an unguarded
+    # start_link crashes setup_all on {:error, {:already_started, pid}}.
+    if is_nil(Process.whereis(Smalt.Powl2.ServiceBusRuleManager)) do
+      {:ok, _} =
+        Smalt.Powl2.ServiceBusRuleManager.start_link(name: Smalt.Powl2.ServiceBusRuleManager)
+    end
+
     :ok
   end
 
@@ -137,7 +145,10 @@ defmodule Smalt.Powl2GatesCourtTest do
   defp find_loop_face(_), do: nil
 
   defp collect_labels(%Powl2.Transition{label: l}, acc), do: [l | acc]
-  defp collect_labels(%{children: children}, acc), do: Enum.flat_map(children, &collect_labels(&1, acc))
+
+  defp collect_labels(%{children: children}, acc),
+    do: Enum.flat_map(children, &collect_labels(&1, acc))
+
   defp collect_labels(_, acc), do: acc
 
   defp loop_edge(children, child) do
@@ -163,7 +174,11 @@ defmodule Smalt.Powl2GatesCourtTest do
     # The retry edge was guard-selected, not sequential fallback:
     # :cas_conflict must precede :t_retry which precedes the second :t_cas.
     idx = fn id -> Enum.find_index(node_seq, &(&1 == id)) end
-    last_idx_of = fn seq, id -> length(seq) - 1 - Enum.find_index(Enum.reverse(seq), &(&1 == id)) end
+
+    last_idx_of = fn seq, id ->
+      length(seq) - 1 - Enum.find_index(Enum.reverse(seq), &(&1 == id))
+    end
+
     assert idx.(:t_cas) < idx.(:t_retry)
     assert idx.(:t_retry) < last_idx_of.(node_seq, :t_cas)
 
@@ -250,7 +265,14 @@ defmodule Smalt.Powl2GatesCourtTest do
     }
 
     # Rule target: this test process receives the published transfer.
-    :ok = ServiceBusRuleManager.put_rule("powl10c-settlement", "court", "powl10c", :true_filter, self())
+    :ok =
+      ServiceBusRuleManager.put_rule(
+        "powl10c-settlement",
+        "court",
+        "powl10c",
+        :true_filter,
+        self()
+      )
 
     t0 = System.monotonic_time(:millisecond)
 
@@ -430,18 +452,20 @@ defmodule Smalt.Powl2GatesCourtTest do
     exit_edges = for i <- 1..n, do: {i, n + 1}
 
     shifted_guards =
-      Enum.reduce(@guard_overlays, Map.new(guards, fn {orig, g} -> {orig + 1, g} end), fn {label, g}, acc ->
+      Enum.reduce(@guard_overlays, Map.new(guards, fn {orig, g} -> {orig + 1, g} end), fn {label,
+                                                                                           g},
+                                                                                          acc ->
         case Enum.find_index(children, fn
-             %Powl2.Transition{label: ^label} -> true
-             _ -> false
-           end) do
+               %Powl2.Transition{label: ^label} -> true
+               _ -> false
+             end) do
           nil -> acc
           i -> Map.put(acc, i + 1, g)
         end
       end)
 
     %AST.ChoiceGraph{
-      children: Map.merge(%{0 => tau(), n + 1 => tau()}, shifted),
+      children: Map.merge(%{0 => tau(), (n + 1) => tau()}, shifted),
       start: 0,
       end: n + 1,
       edges: compiled ++ entry ++ exit_edges,
