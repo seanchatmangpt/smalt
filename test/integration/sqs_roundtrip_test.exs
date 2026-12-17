@@ -45,19 +45,46 @@ defmodule Smalt.Integration.SqsRoundtripTest do
 
   # One FRESH Mint HTTP/1 connection per request — no keep-alive, so a parked
   # long-poll request can never head-of-line-block a concurrent send.
+  #
+  # Auth (KD-SQ2 CLOSED): every signed leg real-signs SigV4 (POST / , host +
+  # x-amz-date) with the test-env default creds AKIDLOCAL/secretLocal
+  # (config/test.exs: allow_default_aws_creds + sigv4_max_skew: :infinity).
+  # The pre-hardening abbreviated Credential-only header is refused by the lib
+  # with 403 IncompleteSignature (real-cloud parity), so it is pinned as its
+  # own leg in the face court below instead of feeding every request.
   defp post(port, body, opts \\ []) do
-    auth =
-      if Keyword.get(opts, :sigv4?, true) do
-        [{"authorization", "AWS4-HMAC-SHA256 Credential=test/20261104/sqs/aws4_request"}]
-      else
-        []
+    headers =
+      case Keyword.get(opts, :auth, :sigv4) do
+        :sigv4 -> signed_headers(port, body, "secretLocal")
+        :wrong_secret -> signed_headers(port, body, "wrongSecret")
+        :abbreviated -> [{"authorization", "AWS4-HMAC-SHA256 Credential=test/20261104/sqs/aws4_request"}]
+        :none -> []
       end ++ [{"connection", "close"}]
 
     {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", port, protocols: [:http1])
-    {:ok, conn, ref} = Mint.HTTP1.request(conn, "POST", "/", auth, body)
+    {:ok, conn, ref} = Mint.HTTP1.request(conn, "POST", "/", headers, body)
     {status, resp} = recv_all(conn, ref, nil, "")
     _ = Mint.HTTP.close(conn)
     {status, resp}
+  end
+
+  # Real SigV4 signing, mirroring test/smalt/aws/w304_sigv4_test.exs:16-31:
+  # sign host + x-amz-date over the exact body, then send authorization +
+  # x-amz-date + the signed host header (verify/4 canonicalizes over the
+  # received req_headers, so the sent host must equal the signed host).
+  defp signed_headers(port, body, secret) do
+    amz_date =
+      DateTime.utc_now() |> DateTime.truncate(:second) |> Calendar.strftime("%Y%m%dT%H%M%SZ")
+
+    host = "127.0.0.1:#{port}"
+    hs = [{"host", host}, {"x-amz-date", amz_date}]
+
+    auth =
+      Smalt.AWS.SigV4.sign(%{method: "POST", path: "/", query: "", headers: hs, body: body,
+                            access_key_id: "AKIDLOCAL", secret: secret, region: "us-east-1",
+                            service: "sqs", amz_date: amz_date})
+
+    [{"authorization", auth}, {"x-amz-date", amz_date}, {"host", host}]
   end
 
   defp recv_all(conn, ref, status, body) do
@@ -142,7 +169,7 @@ defmodule Smalt.Integration.SqsRoundtripTest do
   test "face gating: SigV4 header claims, unsigned passes through (404 from bare plug)",
        %{port: port} do
     {status, resp} =
-      post(port, "Action=CreateQueue&Version=2012-11-05&QueueName=sqs-gate-q", sigv4?: false)
+      post(port, "Action=CreateQueue&Version=2012-11-05&QueueName=sqs-gate-q", auth: :none)
 
     # The standalone mount has no downstream plane: an unclaimed conn passes
     # through UN-halted (no typed SQS envelope ever answers an unsigned conn).
@@ -151,6 +178,32 @@ defmodule Smalt.Integration.SqsRoundtripTest do
 
     {200, resp} = post(port, "Action=CreateQueue&Version=2012-11-05&QueueName=sqs-gate-q")
     assert resp =~ "<CreateQueueResponse"
+  end
+
+  test "abbreviated SigV4 header is a typed 403 IncompleteSignature (AWS parity, KD-SQ2)",
+       %{port: port} do
+    # The pre-hardening helper's Credential-only header — no SignedHeaders, no
+    # Signature. AWS answers IncompleteSignature for this exact shape; the lib
+    # (parse_auth :malformed) pins the same typed envelope.
+    {403, resp} =
+      post(port, "Action=CreateQueue&Version=2012-11-05&QueueName=sqs-auth-q", auth: :abbreviated)
+
+    assert resp =~ "ErrorResponse"
+    assert resp =~ "<Code>IncompleteSignature</Code>"
+    assert resp =~ "Request is missing or has a malformed SigV4 signature."
+  end
+
+  test "wrong SigV4 secret is a typed 403 SignatureDoesNotMatch (real-signed, KD-SQ2)",
+       %{port: port} do
+    # Real-signed with a secret the default creds map does not carry —
+    # mirrors test/aws/sigv4_test.exs:53-60 (lookup succeeds, signature
+    # comparison fails).
+    {403, resp} =
+      post(port, "Action=CreateQueue&Version=2012-11-05&QueueName=sqs-auth-q", auth: :wrong_secret)
+
+    assert resp =~ "ErrorResponse"
+    assert resp =~ "<Code>SignatureDoesNotMatch</Code>"
+    assert resp =~ "The request signature we calculated does not match the signature you provided."
   end
 
   test "Version gate: wrong/missing version is a typed 400 InvalidAction",
