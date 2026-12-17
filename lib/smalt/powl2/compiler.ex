@@ -357,8 +357,11 @@ defmodule Smalt.Powl2.Compiler do
     hit? = Enum.any?(front, fn n -> Enum.any?(arcs, fn {s, d} -> s == n and d == y end) end)
 
     cond do
-      hit? -> true
-      nxt == [] -> false
+      hit? ->
+        true
+
+      nxt == [] ->
+        false
 
       true ->
         visited = Enum.reduce(nxt, visited, &MapSet.put(&2, &1))
@@ -407,7 +410,9 @@ defmodule Smalt.Powl2.Compiler do
           boolean()
   def conflict_hiding?(net, ts, blocks, rels) do
     loop_free? =
-      not Enum.any?(ts, fn x -> Enum.any?(ts, fn y -> x < y and loop_pair?(net, x, y, rels) end) end)
+      not Enum.any?(ts, fn x ->
+        Enum.any?(ts, fn y -> x < y and loop_pair?(net, x, y, rels) end)
+      end)
 
     conflict_free? =
       not Enum.any?(ts, fn x ->
@@ -483,8 +488,19 @@ defmodule Smalt.Powl2.Compiler do
 
   defp build_partial_order(net, ts, blocks, rels, ctx) do
     if length(blocks) == 1 do
-      # residual single block, gate-passed: pure concurrency cluster.
-      Powl2.partial_order(Enum.map(hd(blocks), &weighted_leaf(&1, ctx)), [])
+      # residual single block, gate-passed: concurrency cluster or non-block
+      # N-poset — preserve strict :lt ordering edges between leaf transitions.
+      ids = hd(blocks)
+
+      order =
+        for {x, i} <- Enum.with_index(ids),
+            {y, j} <- Enum.with_index(ids),
+            i != j,
+            Map.get(rels, {x, y}) == :lt,
+            do: {i, j}
+
+      order_cycle_check!(order)
+      Powl2.partial_order(Enum.map(ids, &weighted_leaf(&1, ctx)), order)
     else
       :ok = progress!(ts, blocks)
       children = Enum.map(blocks, &compile_block(net, &1, ctx))

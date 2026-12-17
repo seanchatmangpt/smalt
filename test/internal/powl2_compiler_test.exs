@@ -117,7 +117,12 @@ defmodule Powl2CompilerTest do
     # index-agnostic: every order edge must point from earlier to later
     # block in the strict chain s -> {t1,t2} -> j, and all three edges exist.
     by_idx = children_by_labels(po.children)
-    expected = [{{[:s], [:t1, :t2]}, [:s, :t1, :t2]}, {{[:s], [:j]}, [:s, :j]}, {{[:t1, :t2], [:j]}, [:t1, :t2, :j]}]
+
+    expected = [
+      {{[:s], [:t1, :t2]}, [:s, :t1, :t2]},
+      {{[:s], [:j]}, [:s, :j]},
+      {{[:t1, :t2], [:j]}, [:t1, :t2, :j]}
+    ]
 
     assert Enum.count(po.order) == 3
 
@@ -250,6 +255,45 @@ defmodule Powl2CompilerTest do
     # the valid faces still compile (default 1; explicit pass-through).
     assert {:ok, %Transition{weight: 1}} = Compiler.compile(net)
     assert {:ok, %Transition{weight: 4}} = Compiler.compile(net, weights: %{only: 4})
+  end
+
+  test "non-block N-poset (N2) preserves strict :lt edges in single-block PartialOrder" do
+    weights = %{s: 1, a: 2, b: 3, c: 5, d: 7, j: 11}
+    assert {:ok, %PartialOrder{} = top} = Compiler.compile(n_poset(), weights: weights)
+
+    inner = Enum.find(top.children, &match?(%PartialOrder{}, &1))
+    assert %PartialOrder{} = inner
+    assert Enum.map(inner.children, & &1.label) == [:a, :b, :c, :d]
+    assert Enum.sort(inner.order) == [{0, 2}, {0, 3}, {1, 3}]
+    assert Map.new(leaf_weights(top)) == weights
+  end
+
+  defp n_poset do
+    # Non-block N-poset (N2): a < c, a < d, b < d; a||b, b||c, c||d.
+    # partition_mg merges {a, b, c, d} into one connected concurrency block;
+    # build_partial_order must preserve {a->c, a->d, b->d} rather than [].
+    Powl2.net(
+      [:p0, :pa, :pb, :pac, :pad, :pbd, :pcj, :pdj, :p_sink],
+      [:s, :a, :b, :c, :d, :j],
+      [
+        {:p0, :s},
+        {:s, :pa},
+        {:s, :pb},
+        {:pa, :a},
+        {:a, :pac},
+        {:a, :pad},
+        {:pb, :b},
+        {:b, :pbd},
+        {:pac, :c},
+        {:c, :pcj},
+        {:pad, :d},
+        {:pbd, :d},
+        {:d, :pdj},
+        {:pcj, :j},
+        {:pdj, :j},
+        {:j, :p_sink}
+      ]
+    )
   end
 
   # W22 shim mutant: gated by SMALT_W22_SHIM=1, read at test-VM boot (the
