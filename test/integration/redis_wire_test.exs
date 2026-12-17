@@ -13,8 +13,6 @@ defmodule Smalt.Integration.RedisWireTest do
 
   alias Smalt.DataPlane.RedisWire
 
-  @conn_sup RedisWire.TestConnSup
-
   setup do
     {:ok, lsock} =
       :gen_tcp.listen(0, [
@@ -29,10 +27,7 @@ defmodule Smalt.Integration.RedisWireTest do
 
     {:ok, sup} =
       Supervisor.start_link(
-        [
-          {DynamicSupervisor, name: @conn_sup, strategy: :one_for_one},
-          {RedisWire.Listener, {nil, lsock}}
-        ],
+        [{RedisWire.Listener, {nil, lsock}}],
         strategy: :one_for_one
       )
 
@@ -59,7 +54,9 @@ defmodule Smalt.Integration.RedisWireTest do
 
   defp multibulk(tokens) do
     IO.iodata_to_binary([
-      "*", Integer.to_string(length(tokens)), "\r\n",
+      "*",
+      Integer.to_string(length(tokens)),
+      "\r\n",
       Enum.flat_map(tokens, fn t ->
         ["$", Integer.to_string(byte_size(t)), "\r\n", t, "\r\n"]
       end)
@@ -279,6 +276,7 @@ defmodule Smalt.Integration.RedisWireTest do
 
   test "node-redis 6 connect-time handshake: HELLO 3 map, SETINFO, MAINT_NOTIFICATIONS accepted" do
     sock = connect(port_of())
+
     on_exit = fn ->
       :gen_tcp.close(sock)
     end
@@ -296,7 +294,12 @@ defmodule Smalt.Integration.RedisWireTest do
     :ok = :gen_tcp.send(sock, multibulk(["CLIENT", "SETINFO", "LIB-VER", "6.3.0"]))
     assert recv_reply(sock) == "+OK\r\n"
 
-    :ok = :gen_tcp.send(sock, multibulk(["CLIENT", "MAINT_NOTIFICATIONS", "ON", "moving-endpoint-type", "external-ip"]))
+    :ok =
+      :gen_tcp.send(
+        sock,
+        multibulk(["CLIENT", "MAINT_NOTIFICATIONS", "ON", "moving-endpoint-type", "external-ip"])
+      )
+
     assert recv_reply(sock) == "+OK\r\n"
   end
 

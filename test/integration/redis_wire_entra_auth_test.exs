@@ -15,7 +15,6 @@ defmodule Smalt.Integration.RedisWireEntraAuthTest do
   @tid "11111111-1111-4111-8111-111111111111"
   @oid "22222222-2222-4222-8222-222222222222"
   @redis_aud "https://redis.azure.com/"
-  @conn_sup EntraWireTestConnSup
 
   setup ctx do
     {:ok, lsock} =
@@ -31,10 +30,7 @@ defmodule Smalt.Integration.RedisWireEntraAuthTest do
 
     {:ok, sup} =
       Supervisor.start_link(
-        [
-          {DynamicSupervisor, name: @conn_sup, strategy: :one_for_one},
-          {RedisWire.Listener, {nil, lsock}}
-        ],
+        [{RedisWire.Listener, {nil, lsock}}],
         strategy: :one_for_one
       )
 
@@ -47,7 +43,8 @@ defmodule Smalt.Integration.RedisWireEntraAuthTest do
   # -- tests ------------------------------------------------------------------
 
   test "AAD 2-arg token AUTH admits a minted token and keeps the keyspace", %{port: port} do
-    {:ok, sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
+    {:ok, sock} =
+      :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
 
     {:ok, token, _claims} = mint_redis_token()
 
@@ -64,7 +61,8 @@ defmodule Smalt.Integration.RedisWireEntraAuthTest do
   end
 
   test "AAD 1-arg AUTH user=token form admits a minted token", %{port: port} do
-    {:ok, sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
+    {:ok, sock} =
+      :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
 
     {:ok, token, _claims} = mint_redis_token()
 
@@ -75,7 +73,8 @@ defmodule Smalt.Integration.RedisWireEntraAuthTest do
   end
 
   test "garbage / foreign-audience / expired tokens get the real WRONGPASS refusal", %{port: port} do
-    {:ok, sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
+    {:ok, sock} =
+      :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
 
     # Garbage JWT-shaped password (signature will not verify).
     send_cmd(sock, ["AUTH", @oid, "aaa.bbb.ccc"])
@@ -93,7 +92,8 @@ defmodule Smalt.Integration.RedisWireEntraAuthTest do
   end
 
   test "1-arg AUTH without = keeps the engine accept-any behavior", %{port: port} do
-    {:ok, sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
+    {:ok, sock} =
+      :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
 
     send_cmd(sock, ["AUTH", "plain"])
     assert recv_line(sock) == "+OK"
@@ -102,7 +102,8 @@ defmodule Smalt.Integration.RedisWireEntraAuthTest do
   end
 
   test "legacy access-key AUTH is unchanged (keyspace pin intact)", %{port: port} do
-    {:ok, sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
+    {:ok, sock} =
+      :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 2_000)
 
     send_cmd(sock, ["AUTH", "s3acct", "s3pass"])
     assert recv_line(sock) == "+OK"
