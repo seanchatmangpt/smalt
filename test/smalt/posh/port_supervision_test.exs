@@ -15,7 +15,10 @@ defmodule Smalt.Posh.PortSupervisionTest do
     %{sock_path: sock_path, unique: unique}
   end
 
-  test "supervises posh port and restarts on abnormal exit", %{sock_path: sock_path, unique: unique} do
+  test "supervises posh port and restarts on abnormal exit", %{
+    sock_path: sock_path,
+    unique: unique
+  } do
     if File.exists?(@bin_path) do
       {:ok, sup} =
         Smalt.Posh.Supervisor.start_link(
@@ -44,12 +47,15 @@ defmodule Smalt.Posh.PortSupervisionTest do
       # Kill the port process abnormally
       Process.exit(port_pid, :kill)
 
-      # Bounded poll on the restart observable: a NEW port pid under the
-      # supervisor, instead of a fixed sleep hoping the restart has landed.
+      # Restart observable = a port child pid that is NOT the killed pid.
+      # During async :kill delivery the OLD pid is still listed under the
+      # supervisor, so an any-pid poll returns it and fakes the restart.
+      # :undefined/false -> keep polling within the bounded deadline.
       new_port_pid =
         SmaltTest.AssertEventually.assert_eventually(
           fn ->
-            find_port_pid(Supervisor.which_children(sup))
+            pid = find_port_pid(Supervisor.which_children(sup))
+            if is_pid(pid) and pid != port_pid, do: pid, else: false
           end,
           timeout: 5_000
         )
