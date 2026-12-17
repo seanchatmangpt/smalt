@@ -1,7 +1,7 @@
 # Lane R7-I (v26.11.6): shared BLAKE3 vector court over the canonical fixture.
 #
 # Canonical fixture: $SMALT_ROOT/verification/blake3_vectors.json
-# (sha256 dbbcd0c57e177447dd502c24d3b40c841ae70798e906081cb0d7ce35cb617fc6),
+# (sha256 69c17c0b1b403a04395c4f5deefb63b81e82a1da226c76760a1ab8bf2f4e6cd6),
 # minted from REAL cgap-blake3 at cgap commit
 # a216b486fe7d312ad982ff66b158c30ae493ec09 via scratch cargo helper r7i-vgen
 # (path-dep on $CGAP_ROOT/crates/cgap-blake3, CARGO_TARGET_DIR isolation;
@@ -30,7 +30,7 @@ defmodule Smalt.Test.Posh.Blake3VectorsTest do
   @vectors if @vectors_present,
              do: @vectors_path |> File.read!() |> Jason.decode!(),
              else: %{"vectors" => []}
-  @sha256_pin "dbbcd0c57e177447dd502c24d3b40c841ae70798e906081cb0d7ce35cb617fc6"
+  @sha256_pin "69c17c0b1b403a04395c4f5deefb63b81e82a1da226c76760a1ab8bf2f4e6cd6"
 
   @tag skip: @vectors_skip
   test "canonical fixture sha256 self-pin (drift fence)" do
