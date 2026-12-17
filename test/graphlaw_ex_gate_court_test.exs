@@ -71,9 +71,14 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
       end
 
       # Real graphlaw_ex bridge over the REAL artifact, after Store
-      # (sanctioned boot order). :unpinned — PRIV_WASM is not the vendored
-      # artifact the MANIFEST pin covers.
-      start_supervised!({GraphlawEx, wasm_path: @wasm_path, expected_sha256: :unpinned})
+      # (sanctioned boot order). The pin binds the loaded artifact to the
+      # vendored bytes; the dep refuses `:unpinned` (:unpinned_refused) and a
+      # stale pin fails closed (:wasm_digest_mismatch).
+      start_supervised!(
+        {GraphlawEx,
+         wasm_path: @wasm_path,
+         expected_sha256: "34fd4ada7ffe57f3f07de14232f8faacab67ef78a4d9afc3a12e79d78f865d08"}
+      )
 
       assert {:ok, %{wasm_sha256: engine_digest}} = GraphlawEx.Host.info(GraphlawEx)
       assert is_binary(engine_digest) and byte_size(engine_digest) == 64
