@@ -83,7 +83,9 @@ defmodule SmaltTest.Integration.IacExportTest do
     assert bicep =~ "targetScope = 'subscription'"
 
     # real resource type strings (canonical casing, pinned api-versions)
-    assert bicep =~ "resource rg_smalt_fixture 'Microsoft.Resources/resourceGroups@2021-04-01' = {"
+    assert bicep =~
+             "resource rg_smalt_fixture 'Microsoft.Resources/resourceGroups@2021-04-01' = {"
+
     assert bicep =~ "resource stsmaltfixture 'Microsoft.Storage/storageAccounts@2023-05-01' = {"
     assert bicep =~ "resource kv_smalt_fixture 'Microsoft.KeyVault/vaults@2023-07-01' = {"
 
@@ -105,7 +107,8 @@ defmodule SmaltTest.Integration.IacExportTest do
     assert bicep =~
              "output stsmaltfixture_primary_access_key string = stsmaltfixture.listKeys().keys[0].value"
 
-    assert bicep =~ "output kv_smalt_fixture_vault_uri string = kv_smalt_fixture.properties.vaultUri"
+    assert bicep =~
+             "output kv_smalt_fixture_vault_uri string = kv_smalt_fixture.properties.vaultUri"
 
     # runtime state is never re-declared by an export
     refute bicep =~ "provisioningState"
@@ -198,7 +201,10 @@ defmodule SmaltTest.Integration.IacExportTest do
     assert entry.api_version == "2023-01-01"
 
     bicep = Map.fetch!(IacExport.render_bicep(model), "main.bicep")
-    assert bicep =~ "resource mesh_thing 'Microsoft.ServiceFabricMesh/applications@2023-01-01' = {"
+
+    assert bicep =~
+             "resource mesh_thing 'Microsoft.ServiceFabricMesh/applications@2023-01-01' = {"
+
     assert bicep =~ "replicaCount: 3"
 
     main_tf = Map.fetch!(IacExport.render_terraform(model), "main.tf")
@@ -211,7 +217,10 @@ defmodule SmaltTest.Integration.IacExportTest do
   # --- servicebus namespace + queue children ---------------------------------------
 
   test "servicebus queues nest under their namespace in both renderers" do
-    ns_id = String.downcase("/subscriptions/#{@sub}/resourcegroups/#{@rg}/providers/microsoft.servicebus/namespaces/sbns-fixture")
+    ns_id =
+      String.downcase(
+        "/subscriptions/#{@sub}/resourcegroups/#{@rg}/providers/microsoft.servicebus/namespaces/sbns-fixture"
+      )
 
     rows = [
       %{
@@ -236,7 +245,10 @@ defmodule SmaltTest.Integration.IacExportTest do
     refute queue.parent.existing
 
     bicep = Map.fetch!(IacExport.render_bicep(model), "main.bicep")
-    assert bicep =~ "resource orders 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview' = {"
+
+    assert bicep =~
+             "resource orders 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview' = {"
+
     assert bicep =~ "parent: sbns_fixture"
     assert bicep =~ "lockDuration: 'PT1M'"
 
@@ -249,12 +261,16 @@ defmodule SmaltTest.Integration.IacExportTest do
 
   test "typed refusals: vacuous identity, non-map row, missing type, non-list rows" do
     assert {:error, {:vacuous_identity, :smalt_resources, ""}} =
-             IacExport.intermediate_model([%{"id" => "", "type" => "Microsoft.Storage/storageAccounts"}])
+             IacExport.intermediate_model([
+               %{"id" => "", "type" => "Microsoft.Storage/storageAccounts"}
+             ])
 
     assert {:error, {:non_map_row, _}} = IacExport.intermediate_model(["not-a-row"])
 
     assert {:error, {:missing_type, _}} =
-             IacExport.intermediate_model([%{"id" => "/subscriptions/s/resourcegroups/g", "name" => "g"}])
+             IacExport.intermediate_model([
+               %{"id" => "/subscriptions/s/resourcegroups/g", "name" => "g"}
+             ])
 
     assert {:error, {:non_list_rows, :smalt_resources}} = IacExport.intermediate_model(:nope)
   end
