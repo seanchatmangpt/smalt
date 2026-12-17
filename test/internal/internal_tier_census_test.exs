@@ -251,7 +251,12 @@ defmodule InternalTier.CensusTest do
     "kd189_legalhold_put_header_only_test.exs" => :wire,
     "blob_put_page_extent_test.exs" => :wire,
     "header_map_tenant_strip_test.exs" => :internal,
-    @helper => :observer
+    @helper => :observer,
+    # W23 (SMALT-W23-BUDGETFMT-VISIBILITY, bdfad1eb): budget-gate formatter
+    # visibility unit gate — in-process ExUnit.Formatter format_test_failure/5
+    # over planted test modules; no wire/JSON/HTTP tokens. Registered by W44
+    # closing the population-fence drift witness at census-3 block 9.
+    "budget_formatter_test.exs" => :internal
   }
 
   # Typed per-file rule exemptions (BK-71 reconciliation). A row here lifts
@@ -626,10 +631,10 @@ defmodule InternalTier.CensusTest do
 
     if @dialect_in_core do
       # Today: dialect modules still observable (not yet stripped).
-      for m <- @dialect_observables, do: assert MapSet.member?(@observables, m)
+      for m <- @dialect_observables, do: assert(MapSet.member?(@observables, m))
     else
       # Post-strip: no dialect module survives in the allowlist.
-      for m <- @dialect_observables, do: refute MapSet.member?(@observables, m)
+      for m <- @dialect_observables, do: refute(MapSet.member?(@observables, m))
     end
   end
 
@@ -640,10 +645,10 @@ defmodule InternalTier.CensusTest do
 
     if @dialect_in_core do
       # Today: dialect courts still on disk.
-      for f <- @dialect_files, do: assert MapSet.member?(on_disk, f)
+      for f <- @dialect_files, do: assert(MapSet.member?(on_disk, f))
     else
       # Post-strip: dialect courts stripped with their subjects.
-      for f <- @dialect_files, do: refute MapSet.member?(on_disk, f)
+      for f <- @dialect_files, do: refute(MapSet.member?(on_disk, f))
     end
   end
 
@@ -780,9 +785,7 @@ defmodule InternalTier.CensusTest do
   end
 
   defp status_pattern do
-    Regex.compile!(
-      "asse" <> "rt[^\\n]*\\b(200|201|204|400|401|403|404|409|412|500|503)\\b"
-    )
+    Regex.compile!("asse" <> "rt[^\\n]*\\b(200|201|204|400|401|403|404|409|412|500|503)\\b")
   end
 
   defp scan_lines(pred) do

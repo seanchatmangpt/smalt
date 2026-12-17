@@ -30,16 +30,17 @@ Total KD rows: 211
 | CLOSED-OBSOLETE | 12 |
 | CLOSED | 2 |
 | OPEN | 24 |
-| PINION | 4 |
+| PINION | 2 |
 | ENVIRONMENT-PINION | 1 |
 | UNSUPPORTED-BY-COST | 1 |
-| OTHER | 5 |
+| OTHER | 7 |
 
 Reading notes. `OPEN` splits into 19 bare `OPEN` rows and 5 typed dispositions (`OPEN —
 TYPED ...` or `OPEN (...)`). `CLOSED-WITH-EVIDENCE` is a class the register uses but the
-CLAUDE.md vocabulary does not name. `OTHER` rows need a status repair (the brief that
-commissioned this file expected lowercase variants and one malformed status; the leading
-token rule parks them here rather than guessing which class they meant).
+CLAUDE.md vocabulary does not name. `OTHER` is 7 rows: 5 truncated `CLOSED-` statuses
+(KD-18/19/20/21/49) + 2 non-vocabulary `PINION-WITNESSED` statuses (KD-159/160). The
+census vocabulary (`@known` in `test/kd_standings_test.exs:18-19`) is the law; these rows
+need register-side status repair as a follow-up registry item, not in this wave.
 
 ## OPEN rows needing a decision
 
