@@ -16,7 +16,7 @@ defmodule Smalt.MixProject do
       # DETB-3 deterministic env contract: releases are built with
       # SOURCE_DATE_EPOCH=<epoch> and ERL_COMPILER_OPTIONS=deterministic
       # (see scripts/repro-diff.sh); erlc_options mirrors the latter.
-      erlc_options: [:deterministic],
+      erlc_options: [:deterministic] ++ if(Mix.env() == :test, do: [d: :TEST], else: []),
       description: description(),
       package: package(),
       source_url: "https://github.com/seanchatmangpt/smalt",
@@ -102,7 +102,8 @@ defmodule Smalt.MixProject do
       # removed from lib/ (receipt chain relocated to test/fixtures/); the
       # acceptance gate is the inner contents.tar.gz grep == 0 in
       # docs/archive/PUBLISH_CHECK.md, not glob semantics.
-      files: ~w(lib priv .formatter.exs mix.exs README.md LICENSE.md LICENSE-P28-SIL.md CHANGELOG.md NOTICE.md),
+      files:
+        ~w(lib priv .formatter.exs mix.exs README.md LICENSE.md LICENSE-P28-SIL.md CHANGELOG.md NOTICE.md),
       exclude_patterns: ["**/.ggen/**", "**/keys/**", "**/*key*.pem"]
     ]
   end

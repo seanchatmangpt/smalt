@@ -1,6 +1,18 @@
 defmodule L12SafeDecodeTest do
   use ExUnit.Case, async: false
 
+  # BK-ST4W: the app tree never boots store4, so this suite self-boots it
+  # with the guarded-court pattern (test/courts/court_store_partition_SUITE.erl
+  # init_per_suite + end_per_suite): idempotent start, teardown ONLY if this
+  # suite booted it, bounded stop. setup_all (not per-test setup) closes the
+  # ExUnit on_exit race: a per-test stop can land between the next test's
+  # setup and its body, killing the store mid-suite.
+  setup_all do
+    booted? = match?(:ok, :smalt_store.start())
+    on_exit(fn -> if booted?, do: :smalt_store.stop() end)
+    :ok
+  end
+
   # J4-01: wormhole snapshots must decode safely even when the stored
   # sha256 matches (the seal lives beside the snapshot, so it proves nothing).
 
@@ -54,7 +66,10 @@ defmodule L12SafeDecodeTest do
         :erlang.term_to_binary(%{t_ns: t2, kind: :add})
       )
 
-    assert {:error, :wormhole_tamper_detected} = :smalt_wormhole.time_travel(id, t2 + 1)
+    # ets:prev is strict — target t2 makes the planted t2 entry CROSSED
+    # (anchor = t1), the only construction where its journal frames replay;
+    # read_frames then refuses the non-list delta.
+    assert {:error, :wormhole_tamper_detected} = :smalt_wormhole.time_travel(id, t2)
   end
 
   test "lakehouse decode_result refuses fun, unseen atom, and non-map results" do
@@ -69,14 +84,19 @@ defmodule L12SafeDecodeTest do
     assert refused == :smalt_lakehouse_mount.decode_result(atom_bin)
     assert refused == :smalt_lakehouse_mount.decode_result(list_bin)
     assert refused == :smalt_lakehouse_mount.decode_result(<<0, 1, 2>>)
-    assert {:ok, %{rows: 3}} == :smalt_lakehouse_mount.decode_result(:erlang.term_to_binary(%{rows: 3}))
+
+    assert {:ok, %{rows: 3}} ==
+             :smalt_lakehouse_mount.decode_result(:erlang.term_to_binary(%{rows: 3}))
+
     refute :smalt_lakehouse_mount.plain_result(%{a: [fn -> 1 end]})
   end
 
   test "op15 distinguishes an unsafe-term body from a legacy malformed body" do
     name = "l12_req_never_minted_" <> Base.encode16(:crypto.strong_rand_bytes(8))
     unsafe = <<131, 119, byte_size(name), name::binary>>
-    {:error, {:andon, <<1, _::32, "op15_request_unsafe_term">>}} = :smalt_lakehouse_mount.op15(unsafe)
+
+    {:error, {:andon, <<1, _::32, "op15_request_unsafe_term">>}} =
+      :smalt_lakehouse_mount.op15(unsafe)
 
     {:error, {:andon, <<1, _::32, "op15 malformed request">>}} =
       :smalt_lakehouse_mount.op15(:erlang.term_to_binary({:bogus, 1}))
