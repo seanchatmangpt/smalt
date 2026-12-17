@@ -168,8 +168,7 @@ defmodule Smalt.PubSubGrpc.Engine do
         sub = new_sub(name, topic)
         :dets.insert(st.dets, {:sub, name, topic})
         :dets.sync(st.dets)
-        {:reply, {:ok, %{name: name, topic: topic}},
-         %{st | subs: Map.put(st.subs, name, sub)}}
+        {:reply, {:ok, %{name: name, topic: topic}}, %{st | subs: Map.put(st.subs, name, sub)}}
     end
   end
 
@@ -215,10 +214,12 @@ defmodule Smalt.PubSubGrpc.Engine do
   end
 
   defp new_message_id do
-    "pubsub-" <> node_str() <> "-" <> Integer.to_string(:erlang.unique_integer([:monotonic, :positive]))
+    "pubsub-" <>
+      node_str() <> "-" <> Integer.to_string(:erlang.unique_integer([:monotonic, :positive]))
   end
 
-  defp node_str, do: node() |> :erlang.atom_to_binary() |> Base.encode16(case: :lower) |> binary_part(0, 8)
+  defp node_str,
+    do: node() |> :erlang.atom_to_binary() |> Base.encode16(case: :lower) |> binary_part(0, 8)
 
   defp publish_time do
     now = System.system_time(:second)
@@ -359,7 +360,23 @@ defmodule Smalt.PubSubGrpc.Engine do
     # folds the durable tails (CursorPersist folds sealed segments only).
     Enum.each(st.subs, fn {_name, sub} ->
       _ = CursorPersist.flush(sub.persist)
-      _ = Smalt.Storage.JournalSink.seal(sub.sink)
+
+      # F-P3 (W45): the checkpoint frames ride the matter-"aoq" scope
+      # (CursorPersist.append_frame matter_scope: "aoq") and the boot fold reads
+      # sealed matter-aoq ONLY — so terminate must seal THAT scope. A sink-root
+      # seal seals an empty root (no root writers for pubsub subs) and leaves the
+      # checkpoint segment active: boot folds tail 0, acked frames redeliver.
+      # Fail-loud: a failed seal is a durability hazard — log typed, never silent.
+      case Smalt.Storage.JournalSink.seal(sub.sink, matter_scope: CursorPersist.matter_scope()) do
+        %{} ->
+          :ok
+
+        other ->
+          require Logger
+          Logger.error("pubsub terminate seal failed sub=#{sub.name} result=#{inspect(other)}")
+          :ok
+      end
+
       GenServer.stop(sub.persist, :normal)
       GenServer.stop(sub.sink, :normal)
     end)
@@ -370,5 +387,6 @@ defmodule Smalt.PubSubGrpc.Engine do
   ## ── test/admin helpers ─────────────────────────────────────────────
 
   @doc "Admin/test helper: create `sub` on `topic` (auto-create law)."
-  def ensure_subscription(name, topic), do: GenServer.call(__MODULE__, {:ensure_sub, name, topic}, 15_000)
+  def ensure_subscription(name, topic),
+    do: GenServer.call(__MODULE__, {:ensure_sub, name, topic}, 15_000)
 end
