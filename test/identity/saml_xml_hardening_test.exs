@@ -61,11 +61,19 @@ defmodule Smalt.Identity.SamlXmlHardeningTest do
     [_, si] = Regex.run(~r/(<ds:SignedInfo\b.*<\/ds:SignedInfo>)/s, xml)
     new_si = fun.(si)
     key = SamlIdp.signing_material().key
-    sig = new_si |> SamlSlo.canonicalize_exc() |> :public_key.sign(:sha256, key) |> Base.encode64()
+
+    sig =
+      new_si |> SamlSlo.canonicalize_exc() |> :public_key.sign(:sha256, key) |> Base.encode64()
 
     xml
     |> String.replace(si, new_si)
-    |> then(&Regex.replace(~r/<ds:SignatureValue>[^<]*<\/ds:SignatureValue>/, &1, "<ds:SignatureValue>#{sig}</ds:SignatureValue>"))
+    |> then(
+      &Regex.replace(
+        ~r/<ds:SignatureValue>[^<]*<\/ds:SignatureValue>/,
+        &1,
+        "<ds:SignatureValue>#{sig}</ds:SignatureValue>"
+      )
+    )
   end
 
   describe "guard_xml / safe_scan" do
@@ -109,16 +117,27 @@ defmodule Smalt.Identity.SamlXmlHardeningTest do
     end
 
     test "verify_enveloped_signature on unscannable XML returns an error, never raises" do
-      xml = ~s(<a><Signature><SignedInfo><DigestValue>AA==</DigestValue></SignedInfo></Signature>) <> <<0>> <> "</a>"
+      xml =
+        ~s(<a><Signature><SignedInfo><DigestValue>AA==</DigestValue></SignedInfo></Signature>) <>
+          <<0>> <> "</a>"
+
       assert {:error, _} = SamlSlo.verify_enveloped_signature(xml, ~r/(<a>.*<\/a>)/s)
     end
 
     test "HTTP: bomb, XXE, oversize on /slo are typed 400s and keep the session" do
-      for xml <- [bomb(), xxe(), "<a>" <> String.duplicate("x", 300_000) <> "</a>"] do
+      for xml <- [bomb(), xxe()] do
         conn = post("/slo", xml)
         assert conn.status == 400
         assert error_of(conn) == "UNPARSEABLE_LOGOUT_REQUEST"
       end
+
+      # Oversize fires the PRE-parse size fence (SamlIdp.decode_request refuses
+      # SAML_REQUEST_TOO_LARGE before any XML parse — bomb defense-first ordering),
+      # so oversize is typed TOO_LARGE, not UNPARSEABLE.
+      oversize = "<a>" <> String.duplicate("x", 300_000) <> "</a>"
+      conn = post("/slo", oversize)
+      assert conn.status == 400
+      assert error_of(conn) == "SAML_REQUEST_TOO_LARGE"
 
       assert session_alive?()
     end
@@ -145,6 +164,7 @@ defmodule Smalt.Identity.SamlXmlHardeningTest do
 
     test "nested LogoutRequest wrapping the signed one is refused" do
       signed = signed_request()
+
       wrapped =
         ~s(<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_evil"><saml:NameID>#{@name_id}</saml:NameID>) <>
           signed <> ~s(</samlp:LogoutRequest>)
@@ -162,7 +182,10 @@ defmodule Smalt.Identity.SamlXmlHardeningTest do
       moved =
         signed
         |> String.replace(sig, "")
-        |> String.replace("<saml:NameID>#{@name_id}</saml:NameID>", "<saml:NameID>#{@name_id}#{sig}</saml:NameID>")
+        |> String.replace(
+          "<saml:NameID>#{@name_id}</saml:NameID>",
+          "<saml:NameID>#{@name_id}#{sig}</saml:NameID>"
+        )
 
       assert {:error, :signature_placement} = SamlSlo.verify_logout_signature(moved)
       conn = post("/slo", moved)
