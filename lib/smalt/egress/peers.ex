@@ -150,11 +150,11 @@ defmodule Smalt.EgressRouter.Peers do
 
     defp host_token(host), do: host
 
-    # A present raw port token must be bare digits equal to the EFFECTIVE
-    # port: the parsed port, or the scheme default when URI.parse elided it
-    # ("x:443" over https parses port nil). "4000.evil.com" leaves a parse
-    # remainder and an empty token parses to :error; a missing token requires
-    # no parsed port. Anything else is residue.
+    # A present raw port token must be bare digits exactly equal to the
+    # parsed port. A portless URL makes no port claim (URI.parse
+    # synthesizes the scheme default, so :no_port never compares).
+    # "4000.evil.com" leaves a parse remainder; an empty token parses to
+    # :error; anything else is residue.
     defp bad_port?(:no_port, _port, _scheme), do: false
 
     defp bad_port?(p, port, scheme) do
