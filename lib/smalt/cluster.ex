@@ -30,6 +30,7 @@ defmodule Smalt.Cluster do
 
   @poll_msg :cluster_poll
   @poll_done_msg :cluster_poll_done
+  @dns_timeout_ms 5_000
 
   ## Public API
 
@@ -135,6 +136,7 @@ defmodule Smalt.Cluster do
   def handle_info({:DOWN, mon_ref, :process, _pid, _reason}, %{poll_ref: mon_ref} = state) do
     # The active poll worker crashed: clear in_flight only when the monitor ref
     # matches the spawned worker so unrelated :DOWN messages cannot reset it.
+    schedule_next(self(), state.cfg.poll_ms)
     {:noreply, %{state | in_flight: false, poll_ref: nil, poll_token: nil}}
   end
 
@@ -269,7 +271,7 @@ defmodule Smalt.Cluster do
       {:ok, atom} ->
         atom
 
-      {:error, :atom_budget_exhausted} = e ->
+      {:error, reason} = e when reason in [:atom_budget_exhausted, :lock_contended] ->
         require Logger
         Logger.warning("cluster: refusing to mint node atom for #{prefix}@#{ip}: #{inspect(e)}")
         nil
@@ -277,7 +279,7 @@ defmodule Smalt.Cluster do
   end
 
   @doc false
-  @spec node_atom(String.t()) :: {:ok, atom()} | {:error, :atom_budget_exhausted}
+  @spec node_atom(String.t()) :: {:ok, atom()} | {:error, :atom_budget_exhausted | :lock_contended}
   def node_atom(name) when is_binary(name) do
     case Process.whereis(__MODULE__) do
       pid when is_pid(pid) and pid != self() ->
@@ -287,6 +289,9 @@ defmodule Smalt.Cluster do
           :exit, {:noproc, _} -> do_node_atom(name)
           :exit, {:normal, _} -> do_node_atom(name)
           :exit, {:shutdown, _} -> do_node_atom(name)
+          :exit, {{:shutdown, _}, _} -> do_node_atom(name)
+          :exit, {:timeout, _} -> do_node_atom(name)
+          :exit, {:killed, _} -> do_node_atom(name)
         end
 
       _ ->
@@ -295,40 +300,48 @@ defmodule Smalt.Cluster do
   end
 
   defp do_node_atom(name) do
-    ensure_minted_table()
+    case ensure_minted_table() do
+      :ok ->
+        case :ets.lookup(@minted_table, name) do
+          [{^name, atom}] ->
+            {:ok, atom}
 
-    case :ets.lookup(@minted_table, name) do
-      [{^name, atom}] ->
-        {:ok, atom}
-
-      [] ->
-        case :global.trans(
-               {{__MODULE__, :node_atom}, self()},
-               fn -> mint_node_atom_locked(name) end,
-               [node()],
-               @node_atom_lock_retries
-             ) do
-          :aborted -> {:error, :atom_budget_exhausted}
-          result -> result
+          [] ->
+            case :global.trans(
+                   {{__MODULE__, :node_atom}, self()},
+                   fn -> mint_node_atom_locked(name) end,
+                   [node()],
+                   @node_atom_lock_retries
+                 ) do
+              :aborted -> {:error, :lock_contended}
+              result -> result
+            end
         end
+
+      {:error, :lock_contended} = err ->
+        err
     end
   end
 
   defp mint_node_atom_locked(name) do
-    ensure_minted_table()
+    case ensure_minted_table() do
+      :ok ->
+        case :ets.lookup(@minted_table, name) do
+          [{^name, atom}] ->
+            {:ok, atom}
 
-    case :ets.lookup(@minted_table, name) do
-      [{^name, atom}] ->
-        {:ok, atom}
-
-      [] ->
-        if :ets.info(@minted_table, :size) >= @max_minted do
-          {:error, :atom_budget_exhausted}
-        else
-          atom = String.to_atom(name)
-          true = :ets.insert(@minted_table, {name, atom})
-          {:ok, atom}
+          [] ->
+            if :ets.info(@minted_table, :size) >= @max_minted do
+              {:error, :atom_budget_exhausted}
+            else
+              atom = String.to_atom(name)
+              true = :ets.insert(@minted_table, {name, atom})
+              {:ok, atom}
+            end
         end
+
+      {:error, :lock_contended} = err ->
+        err
     end
   end
 
@@ -336,21 +349,25 @@ defmodule Smalt.Cluster do
     if :ets.info(@minted_table) != :undefined do
       :ok
     else
-      :global.trans(
-        {{__MODULE__, :init_minted_table}, self()},
-        fn ->
-          if :ets.info(@minted_table) == :undefined do
-            :ets.new(@minted_table, [:set, :named_table, :public, read_concurrency: true])
-            install_minted_heir()
-          end
+      case :global.trans(
+             {{__MODULE__, :init_minted_table}, self()},
+             fn ->
+               if :ets.info(@minted_table) == :undefined do
+                 :ets.new(@minted_table, [:set, :named_table, :public, read_concurrency: true])
+                 install_minted_heir()
+               end
 
+               :ok
+             end,
+             [node()],
+             @node_atom_lock_retries
+           ) do
+        :aborted ->
+          if :ets.info(@minted_table) != :undefined, do: :ok, else: {:error, :lock_contended}
+
+        :ok ->
           :ok
-        end,
-        [node()],
-        @node_atom_lock_retries
-      )
-
-      :ok
+      end
     end
   end
 
@@ -374,7 +391,7 @@ defmodule Smalt.Cluster do
   defp resolve(name) do
     # :inet.gethostbyname consults the BEAM resolver (DNS via /etc/resolv.conf)
     # with hosts-table fallback — covers headless-service FQDNs and "localhost".
-    case :inet.gethostbyname(String.to_charlist(name), :inet, :infinity) do
+    case :inet.gethostbyname(String.to_charlist(name), :inet, @dns_timeout_ms) do
       {:ok, {:hostent, _name, _aliases, _af, _len, addrs}} -> {addrs, nil}
       {:error, reason} -> {[], {:dns_failure, name, reason}}
     end

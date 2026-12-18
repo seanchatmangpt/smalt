@@ -545,7 +545,17 @@ defmodule Smalt.Storage.AOD do
         with {:ok, fd} <- :file.open(tmp_path, [:write, :binary, :raw, :exclusive]),
              :ok <- write_sync_close(fd, bin),
              :ok <- File.rename(tmp_path, path) do
-          sync_dir(Path.dirname(path))
+          case sync_dir(Path.dirname(path)) do
+            :ok ->
+              :ok
+
+            {:error, reason} ->
+              Logger.warning(
+                "Smalt.Storage.AOD: sync_dir failed after rename for #{path}: #{inspect(reason)}"
+              )
+
+              :ok
+          end
         end
       catch
         kind, reason ->

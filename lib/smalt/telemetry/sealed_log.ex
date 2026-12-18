@@ -34,6 +34,7 @@ defmodule Smalt.Telemetry.SealedLog do
   @header_bytes 8
   @max_queue_len 10_000
   @flush_batch_size 64
+  @flush_interval_ms 1_000
   @shed_log_interval_ms 5_000
   @shed_log_key {__MODULE__, :last_shed_log_ms}
 
@@ -98,10 +99,10 @@ defmodule Smalt.Telemetry.SealedLog do
 
   defp log_shed_throttled(qlen, cap) do
     now = :erlang.monotonic_time(:millisecond)
-    last = :persistent_term.get(@shed_log_key, now - @shed_log_interval_ms - 1)
+    last = Process.get(@shed_log_key, now - @shed_log_interval_ms - 1)
 
     if now - last >= @shed_log_interval_ms do
-      :persistent_term.put(@shed_log_key, now)
+      Process.put(@shed_log_key, now)
 
       Logger.warning(
         "[sealed_log] mailbox overloaded (#{qlen}/#{cap}); shedding event"
@@ -176,7 +177,16 @@ defmodule Smalt.Telemetry.SealedLog do
 
     case :file.open(path, [:append, :raw, :binary]) do
       {:ok, fd} ->
-        {:ok, %{fd: fd, path: path, count: 0, sealed?: false, buffer: [], buffer_len: 0}}
+        {:ok,
+         %{
+           fd: fd,
+           path: path,
+           count: 0,
+           sealed?: false,
+           buffer: [],
+           buffer_len: 0,
+           flush_scheduled: false
+         }}
 
       {:error, reason} ->
         {:stop, {:file_open_failed, reason}}
@@ -197,12 +207,34 @@ defmodule Smalt.Telemetry.SealedLog do
         buffer_len: st.buffer_len + 1
     }
 
-    st = if st.buffer_len >= @flush_batch_size, do: flush_buffer(st), else: st
+    st =
+      cond do
+        st.buffer_len >= @flush_batch_size ->
+          flush_buffer(st)
+
+        not st.flush_scheduled ->
+          Process.send_after(self(), :flush, @flush_interval_ms)
+          %{st | flush_scheduled: true}
+
+        true ->
+          st
+      end
+
     {:noreply, st}
   end
 
   @impl true
-  def handle_info(:flush, st), do: {:noreply, flush_buffer(st)}
+  def handle_info(:flush, st), do: {:noreply, %{flush_buffer(st) | flush_scheduled: false}}
+
+  @impl true
+  def terminate(_reason, st) do
+    _ = flush_buffer(st)
+
+    case st[:fd] do
+      nil -> :ok
+      fd -> :file.close(fd)
+    end
+  end
 
   @impl true
   def handle_call(:seal, _from, %{sealed?: true} = st), do: {:reply, {:ok, st.count}, st}

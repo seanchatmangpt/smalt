@@ -104,6 +104,10 @@ defmodule Smalt.Messaging.OffsetJournal do
         repair: true
       )
 
+    # Replay existing journal on boot (truncating any trailing partial frame before append)
+    replayed = replay_journal(journal_path)
+    Logger.info("[offset_journal] boot replay restored #{replayed} checkpoint records from #{journal_path}")
+
     # Open journal for append
     {:ok, fd} = :file.open(String.to_charlist(journal_path), [:append, :raw, :binary])
 
@@ -112,10 +116,6 @@ defmodule Smalt.Messaging.OffsetJournal do
       journal_path: journal_path,
       dets_file: dets_path
     }
-
-    # Replay existing journal on boot
-    replayed = replay_journal(journal_path)
-    Logger.info("[offset_journal] boot replay restored #{replayed} checkpoint records from #{journal_path}")
 
     {:ok, state}
   end
@@ -200,7 +200,13 @@ defmodule Smalt.Messaging.OffsetJournal do
   defp replay_journal(path) do
     case File.read(path) do
       {:ok, binary} ->
-        parse_and_load_frames(binary, 0)
+        {count, consumed} = parse_and_load_frames(binary, 0, 0)
+
+        if consumed < byte_size(binary) do
+          truncate_and_sync_journal!(path, consumed, byte_size(binary) - consumed)
+        end
+
+        count
 
       {:error, :enoent} ->
         0
@@ -211,7 +217,27 @@ defmodule Smalt.Messaging.OffsetJournal do
     end
   end
 
-  defp parse_and_load_frames(<<@magic::32, len::32, crc::32, payload::binary-size(len), rest::binary>>, count) do
+  defp truncate_and_sync_journal!(path, consumed, dropped) do
+    {:ok, io} = :file.open(String.to_charlist(path), [:read, :write, :raw, :binary])
+
+    try do
+      {:ok, ^consumed} = :file.position(io, consumed)
+      :ok = :file.truncate(io)
+      :ok = :file.sync(io)
+    after
+      _ = :file.close(io)
+    end
+
+    Logger.warning(
+      "[offset_journal] truncated #{dropped} trailing bytes from #{path} (kept #{consumed} bytes)"
+    )
+  end
+
+  defp parse_and_load_frames(
+         <<@magic::32, len::32, crc::32, payload::binary-size(len), rest::binary>> = bin,
+         count,
+         consumed
+       ) do
     actual_crc = :erlang.crc32(payload)
 
     if actual_crc == crc do
@@ -221,7 +247,8 @@ defmodule Smalt.Messaging.OffsetJournal do
           val = {dialect, group, topic, partition, offset, epoch, receipt}
           :ets.insert(@ets_table, {key, val})
           :dets.insert(@dets_table, {key, val})
-          parse_and_load_frames(rest, count + 1)
+          frame_bytes = byte_size(bin) - byte_size(rest)
+          parse_and_load_frames(rest, count + 1, consumed + frame_bytes)
 
         :error ->
           Logger.error("[offset_journal] corrupt payload at frame #{count}")
@@ -236,14 +263,14 @@ defmodule Smalt.Messaging.OffsetJournal do
     end
   end
 
-  defp parse_and_load_frames(<<>>, count), do: count
+  defp parse_and_load_frames(<<>>, count, consumed), do: {count, consumed}
 
-  defp parse_and_load_frames(truncated, count) do
+  defp parse_and_load_frames(truncated, count, consumed) do
     Logger.warning(
       "[offset_journal] ignoring #{byte_size(truncated)} trailing bytes after frame #{count}"
     )
 
-    count
+    {count, consumed}
   end
 
   defp decode_payload(<<

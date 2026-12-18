@@ -2,7 +2,7 @@
 name = Enum.at(spec_parts, 0)
 kind = Enum.at(spec_parts, 1)
 attrs = spec_parts |> Enum.at(2, "") |> String.split(" , ") %>
-# GENERATED FILE — regenerate with:
+# GENERATED FILE — Do not edit directly. Canonical regeneration: `ggen sync` (or regenerate with:
 #   mix ggen_igniter.sync \
 #     --ontology lib/smalt/ocel/revops/gen/revops_surface.ttl \
 #     --query resources=lib/smalt/ocel/revops/gen/revops_resources.rq \

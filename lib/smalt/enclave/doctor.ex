@@ -360,7 +360,7 @@ defmodule Smalt.Enclave.Doctor do
     script = Path.expand("scripts/tf_trust_setup.sh", File.cwd!())
 
     if File.exists?(script) do
-      case cmd_with_timeout("bash", [script, "status", "--json"], [stderr_to_stdout: true], 30_000) do
+      case Smalt.Cmd.run_exit("bash", [script, "status", "--json"], [stderr_to_stdout: true], 30_000) do
         {out, 0} ->
           trusted(out)
 
@@ -379,15 +379,6 @@ defmodule Smalt.Enclave.Doctor do
         "details" => "tf_trust_setup.sh not found at #{script}",
         "remediation" => %{"action" => "USE_NATIVE_MODE", "command" => "just test-native"}
       }
-    end
-  end
-
-  defp cmd_with_timeout(cmd, args, opts, timeout_ms) do
-    task = Task.async(fn -> System.cmd(cmd, args, opts) end)
-
-    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> result
-      nil -> {"command timed out after #{timeout_ms}ms", 124}
     end
   end
 

@@ -9,7 +9,7 @@ defmodule Smalt.Telemetry.SemConv.Registry do
   `lib/smalt/telemetry/semconv/model/smalt.yaml` (weaver `definition/2`
   style, adapted from ggen-marketplace's otel-weaver-pack `model/` template).
 
-  # GENERATED PROJECTION — sealed against the model YAML. Drift is fenced
+  Projected module — sealed against the model YAML. Drift is fenced
   # by test/semconv_test.exs (model fence + grep fence).
 
   Two laws, mirroring `Smalt.Ocel.EventRegistry`:

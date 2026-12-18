@@ -410,7 +410,7 @@ defmodule ExposureLens.DossierServer do
   end
 
   defp fsync_dir_best_effort(dir) do
-    case :file.open(dir, [:read, :raw]) do
+    case :file.open(dir, [:read, :raw, :directory]) do
       {:ok, fd} ->
         try do
           case :file.sync(fd) do
@@ -456,7 +456,11 @@ defmodule ExposureLens.DossierServer do
         end
 
       {:error, :enoent} ->
-        :none
+        if is_binary(aod2_path) and File.exists?(aod2_path) do
+          {:error, {0xE503, :missing_wal_with_existing_aod2}}
+        else
+          :none
+        end
 
       {:error, _reason} ->
         {:error, {0xE503, :corrupt_wal}}

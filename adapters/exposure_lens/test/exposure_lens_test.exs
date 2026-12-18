@@ -460,6 +460,35 @@ defmodule ExposureLensTest do
       end
     end
 
+    test "fails closed with 0xE503 when wal is missing but aod2 exists" do
+      Process.flag(:trap_exit, true)
+
+      wal_path = tmp_path("missing_wal.wal")
+      aod2_path = tmp_path("missing_wal.aod2")
+
+      {:ok, srv} =
+        DossierServer.start_link(
+          dossier_id: "d-missing-wal",
+          original_signatory: "sig-001",
+          wal_path: wal_path,
+          aod2_path: aod2_path
+        )
+
+      assert {:ok, 1} = DossierServer.engage_preservation_hold(srv, "hold-missing-wal")
+      Process.unlink(srv)
+      Process.exit(srv, :kill)
+
+      File.rm!(wal_path)
+
+      assert {:error, {0xE503, :missing_wal_with_existing_aod2}} =
+               DossierServer.start_link(
+                 dossier_id: "ignored",
+                 original_signatory: "ignored",
+                 wal_path: wal_path,
+                 aod2_path: aod2_path
+               )
+    end
+
     test "enforces phase guards in CLOSED_ATTESTED and lease_epoch fencing on mutable ops" do
       {:ok, srv} =
         DossierServer.start_link(

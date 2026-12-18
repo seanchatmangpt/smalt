@@ -286,7 +286,7 @@ defmodule Smalt.Raid.L14FileBackend do
                 ArgumentError -> true
               end
             else
-              case cmd_with_timeout("kill", ["-0", os_pid_str], [stderr_to_stdout: true], 5_000) do
+              case Smalt.Cmd.run("kill", ["-0", os_pid_str], [stderr_to_stdout: true], 5_000) do
                 {_, 0} -> false
                 {:error, :timeout} -> false
                 _ -> true
@@ -302,15 +302,6 @@ defmodule Smalt.Raid.L14FileBackend do
 
       _ ->
         false
-    end
-  end
-
-  defp cmd_with_timeout(cmd, args, opts, timeout_ms) do
-    task = Task.async(fn -> System.cmd(cmd, args, opts) end)
-
-    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> result
-      nil -> {:error, :timeout}
     end
   end
 

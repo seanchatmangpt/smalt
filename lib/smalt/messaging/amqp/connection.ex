@@ -206,7 +206,7 @@ defmodule Smalt.Amqp.Connection do
 
       # KD-COVERS: KD-69 — kept for compatibility if a drain yields directly.
       {:requeued, state} ->
-        {:noreply, state}
+        {:noreply, schedule_recv(state)}
 
       {:closed, state} ->
         {:stop, :normal, state}
@@ -497,7 +497,7 @@ defmodule Smalt.Amqp.Connection do
 
     # One deadline per await: set when the wait begins, cleared on data
     # arrival and at pump entry.
-    now = :os.system_time(:millisecond)
+    now = System.monotonic_time(:millisecond)
     deadline = state[:recv_deadline] || now + idle_timeout
 
     case :gen_tcp.recv(sock, want, min(@pump_wait_ms, max(deadline - now, 1))) do
@@ -505,6 +505,8 @@ defmodule Smalt.Amqp.Connection do
         next_input(%{state | buffer: <<buf::binary, data::binary>>, recv_deadline: nil})
 
       {:error, :timeout} ->
+        now = System.monotonic_time(:millisecond)
+
         if now >= deadline do
           # Clamp expiry: identical to the old single-recv :timeout handling
           # upstream ({:closed, state} → typed stop, no close frame).
@@ -527,6 +529,7 @@ defmodule Smalt.Amqp.Connection do
             # Requeued typed detach: yield so the GenServer dispatches it
             # against the latest state; the clause resumes the pump.
             {:requeued, state2} -> {:requeued, state2}
+            %{halted: true} = state2 -> {:closed, state2}
             state2 -> need_more(state2, want)
           end
         end

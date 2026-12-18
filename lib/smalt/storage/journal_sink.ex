@@ -601,8 +601,33 @@ defmodule Smalt.Storage.JournalSink do
             case File.read(path) do
               {:ok, bin} ->
                 {frames, max_seq, consumed} = scan_segment_frames(bin, 0, nil, 0, path)
-                next_seq = if max_seq == nil, do: fallback_seq, else: max(fallback_seq, max_seq + 1)
-                {:ok, path, consumed, frames, next_seq}
+                truncated_bytes = byte_size(bin) - consumed
+
+                trunc_result =
+                  if truncated_bytes > 0 do
+                    case truncate_and_sync(path, consumed) do
+                      :ok ->
+                        Logger.warning(
+                          "Smalt.Storage.JournalSink: truncated #{truncated_bytes} torn trailing bytes from #{path} (kept #{consumed} bytes)"
+                        )
+
+                        :ok
+
+                      {:error, reason} ->
+                        {:error, {:truncate, path, reason}}
+                    end
+                  else
+                    :ok
+                  end
+
+                case trunc_result do
+                  :ok ->
+                    next_seq = if max_seq == nil, do: fallback_seq, else: max(fallback_seq, max_seq + 1)
+                    {:ok, path, consumed, frames, next_seq}
+
+                  {:error, _} = err ->
+                    err
+                end
 
               {:error, reason} ->
                 {:error, {:read, path, reason}}
@@ -964,8 +989,25 @@ defmodule Smalt.Storage.JournalSink do
     end
   end
 
+  defp truncate_and_sync(path, offset) do
+    with {:ok, io} <- :file.open(path, [:read, :write, :raw, :binary]) do
+      res =
+        with {:ok, ^offset} <- :file.position(io, offset),
+             :ok <- :file.truncate(io) do
+          :file.sync(io)
+        end
+
+      close_res = :file.close(io)
+
+      case res do
+        :ok -> close_res
+        {:error, _} = err -> err
+      end
+    end
+  end
+
   defp sync_dir(dir) do
-    case :file.open(String.to_charlist(dir), [:read, :raw]) do
+    case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
       {:ok, fd} ->
         case :file.sync(fd) do
           :ok ->

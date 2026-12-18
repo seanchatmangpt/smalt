@@ -1,3 +1,3 @@
 # OCEL Gap Report
 
-No gaps found. All systems functional.
+No verified gap audit recorded in this report (static placeholder; run court verification).

@@ -1,4 +1,4 @@
-# GENERATED FILE — regenerate with:
+# GENERATED FILE — Do not edit directly. Canonical regeneration: `ggen sync` (or regenerate with:
 #   mix ggen_igniter.sync \
 #     --ontology lib/smalt/ocel/revops/gen/revops_surface.ttl \
 #     --query resources=lib/smalt/ocel/revops/gen/revops_resources.rq \

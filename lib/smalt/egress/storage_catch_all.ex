@@ -38,6 +38,7 @@ defmodule Smalt.Egress.StorageCatchAll do
       here and a double definition would silently accumulate.
   """
   use Plug.Router
+  require Logger
 
   # The shared egress helpers stay single-truth in the front router (the
   # delegator pattern: lib/smalt/egress/KvRoutes.ex et al. import + the
