@@ -34,6 +34,8 @@ defmodule ExposureLens.WireCodec do
     end
   end
 
+  def encode_pccf_v2(_), do: {:error, {0xE501, :invalid_pccf_payload}}
+
   @doc "Verify a 768-byte PccfV2 envelope digest."
   @spec verify_pccf_v2(binary()) :: {:ok, binary()} | {:error, {non_neg_integer(), atom()}}
   def verify_pccf_v2(
@@ -57,7 +59,9 @@ defmodule ExposureLens.WireCodec do
 
   @doc "Build a fixed 4,800-byte AOD2 footer over the serialized WAL digest."
   @spec encode_aod2_footer(binary(), non_neg_integer()) :: <<_::38400>>
-  def encode_aod2_footer(wal_bytes, epoch) when is_binary(wal_bytes) and is_integer(epoch) do
+  def encode_aod2_footer(wal_bytes, epoch)
+      when is_binary(wal_bytes) and is_integer(epoch) and epoch >= 0 and
+             epoch <= 0xFFFFFFFFFFFFFFFF do
     digest = :crypto.hash(:sha512, wal_bytes)
     header = @aod2_magic <> <<epoch::unsigned-big-64>> <> digest
     pad = :binary.copy(<<0>>, @aod2_size - byte_size(header))
@@ -122,7 +126,7 @@ defmodule ExposureLens.WireCodec do
   @doc "Validate a canonical 100-char `ni:///sha-512;` URI (`0xE882`)."
   @spec validate_ni_sha512(term()) :: :ok | {:error, {non_neg_integer(), atom()}}
   def validate_ni_sha512(<<"ni:///sha-512;", b64::binary-size(86)>>) do
-    if String.match?(b64, ~r/^[A-Za-z0-9_-]{86}$/) do
+    if String.match?(b64, ~r/\A[A-Za-z0-9_-]{86}\z/) do
       :ok
     else
       {:error, {0xE882, :invalid_ni_sha512_chars}}
@@ -132,8 +136,15 @@ defmodule ExposureLens.WireCodec do
   def validate_ni_sha512(_), do: {:error, {0xE882, :invalid_ni_sha512_length}}
 
   # ── Core Deterministic CBOR primitives ──────────────────────────────────────
-  defp do_encode(n) when is_integer(n) and n >= 0, do: encode_head(0, n)
-  defp do_encode(n) when is_integer(n) and n < 0, do: encode_head(1, -1 - n)
+  defp do_encode(n) when is_integer(n) and n >= 0 and n <= 0xFFFFFFFFFFFFFFFF,
+    do: encode_head(0, n)
+
+  defp do_encode(n) when is_integer(n) and n < 0 and n >= -0x10000000000000000,
+    do: encode_head(1, -1 - n)
+
+  defp do_encode(n) when is_integer(n),
+    do: throw({:refusal, 0xE501, :cbor_integer_out_of_range})
+
   defp do_encode(f) when is_float(f), do: throw({:refusal, 0xE896, :binary_float_forbidden})
   defp do_encode(b) when is_binary(b), do: encode_head(3, byte_size(b)) <> b
   defp do_encode(true), do: <<0xF5>>
@@ -143,21 +154,37 @@ defmodule ExposureLens.WireCodec do
   defp do_encode(a) when is_atom(a), do: do_encode(Atom.to_string(a))
 
   defp do_encode(list) when is_list(list) do
-    body = list |> Enum.map(&do_encode/1) |> IO.iodata_to_binary()
-    encode_head(4, length(list)) <> body
+    {count, body} = encode_list(list, 0, [])
+    encode_head(4, count) <> IO.iodata_to_binary(body)
   end
 
   defp do_encode(map) when is_map(map) do
+    # RFC 8949 §4.2.1 Core Deterministic Encoding: bytewise lexicographic order
+    # of encoded keys, with no duplicate encoded keys permitted.
     entries =
       map
       |> Enum.map(fn {k, v} -> {do_encode(k), do_encode(v)} end)
-      |> Enum.sort_by(fn {ek, _} -> {byte_size(ek), ek} end)
+      |> Enum.sort_by(fn {ek, _} -> ek end)
 
+    ensure_unique_keys!(entries)
     body = entries |> Enum.map(fn {ek, ev} -> ek <> ev end) |> IO.iodata_to_binary()
     encode_head(5, map_size(map)) <> body
   end
 
   defp do_encode(_), do: throw({:refusal, 0xE501, :unsupported_cbor_term})
+
+  defp encode_list([], count, acc), do: {count, Enum.reverse(acc)}
+
+  defp encode_list([head | tail], count, acc) when is_list(tail),
+    do: encode_list(tail, count + 1, [do_encode(head) | acc])
+
+  defp encode_list(_, _, _), do: throw({:refusal, 0xE501, :unsupported_cbor_term})
+
+  defp ensure_unique_keys!([]), do: :ok
+  defp ensure_unique_keys!([_]), do: :ok
+  defp ensure_unique_keys!([{k, _}, {k, _} | _]),
+    do: throw({:refusal, 0xE501, :duplicate_cbor_map_key})
+  defp ensure_unique_keys!([_ | rest]), do: ensure_unique_keys!(rest)
 
   defp encode_head(major, n) when n < 24, do: <<major::3, n::5>>
   defp encode_head(major, n) when n <= 0xFF, do: <<major::3, 24::5, n::8>>

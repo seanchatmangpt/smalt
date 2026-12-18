@@ -9,14 +9,28 @@ WHERE object_datatype IN (
     'http://www.w3.org/2001/XMLSchema#double'
 );
 
--- 0xE881: Forbid private HTTP/HTTPS ontology IRIs
+-- 0xE881: Forbid private HTTP/HTTPS ontology IRIs in subject, predicate, or object
 SELECT subject, predicate, object
 FROM rdf_quads
-WHERE (subject LIKE 'http://%' OR subject LIKE 'https://%')
-  AND subject NOT LIKE 'http://www.w3.org/%'
-  AND subject NOT LIKE 'http://purl.org/%'
-  AND subject NOT LIKE 'http://spdx.org/%'
-  AND subject NOT LIKE 'http://qudt.org/%';
+WHERE (
+    (subject LIKE 'http://%' OR subject LIKE 'https://%')
+    AND subject NOT LIKE 'http://www.w3.org/%'
+    AND subject NOT LIKE 'http://purl.org/%'
+    AND subject NOT LIKE 'http://spdx.org/%'
+    AND subject NOT LIKE 'http://qudt.org/%'
+) OR (
+    (predicate LIKE 'http://%' OR predicate LIKE 'https://%')
+    AND predicate NOT LIKE 'http://www.w3.org/%'
+    AND predicate NOT LIKE 'http://purl.org/%'
+    AND predicate NOT LIKE 'http://spdx.org/%'
+    AND predicate NOT LIKE 'http://qudt.org/%'
+) OR (
+    (object LIKE 'http://%' OR object LIKE 'https://%')
+    AND object NOT LIKE 'http://www.w3.org/%'
+    AND object NOT LIKE 'http://purl.org/%'
+    AND object NOT LIKE 'http://spdx.org/%'
+    AND object NOT LIKE 'http://qudt.org/%'
+);
 
 -- 0xE896: Maturity conservation check (short_12m + long_gt12m = total)
 SELECT dossier_id, short_12m_minor, long_gt12m_minor, total_minor

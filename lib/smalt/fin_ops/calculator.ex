@@ -97,11 +97,21 @@ defmodule Smalt.FinOps.Calculator do
   Uses exact integer micro-USD arithmetic (zero IEEE-754 floats).
   """
   @spec avoided_tariff_cents(resource_type() | atom(), non_neg_integer(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :unknown_resource | :unknown_region | :binary_float_forbidden}
+          {:ok, non_neg_integer()}
+          | {:error,
+             :unknown_resource
+             | :unknown_region
+             | :binary_float_forbidden
+             | :invalid_quantity
+             | :invalid_hours}
   def avoided_tariff_cents(resource_type, quantity, opts \\ [])
 
   def avoided_tariff_cents(_resource_type, quantity, _opts) when is_float(quantity),
     do: {:error, :binary_float_forbidden}
+
+  def avoided_tariff_cents(_resource_type, quantity, _opts)
+      when not is_integer(quantity) or quantity < 0,
+      do: {:error, :invalid_quantity}
 
   def avoided_tariff_cents(resource_type, quantity, opts) when is_integer(quantity) and quantity >= 0 do
     region = Keyword.get(opts, :region, :eastus)
@@ -110,6 +120,9 @@ defmodule Smalt.FinOps.Calculator do
     cond do
       is_float(hours) ->
         {:error, :binary_float_forbidden}
+
+      not is_integer(hours) or hours < 0 ->
+        {:error, :invalid_hours}
 
       not is_map_key(@retail_tariffs, resource_type) ->
         {:error, :unknown_resource}
@@ -153,7 +166,13 @@ defmodule Smalt.FinOps.Calculator do
   micro-USD arithmetic (`durations_ms` / `3_600_000` and `/730` combined in one denominator).
   """
   @spec avoided_spend_cents([%{type: atom(), count: non_neg_integer()}], keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :unknown_resource | :binary_float_forbidden}
+          {:ok, non_neg_integer()}
+          | {:error,
+             :unknown_resource
+             | :binary_float_forbidden
+             | :invalid_cycles
+             | :invalid_durations_ms
+             | :invalid_count}
   def avoided_spend_cents(resources, opts \\ []) when is_list(resources) do
     cycles = Keyword.get(opts, :cycles, 1)
     durations_ms = Keyword.get(opts, :durations_ms, 0)
@@ -162,6 +181,15 @@ defmodule Smalt.FinOps.Calculator do
     cond do
       is_float(cycles) or is_float(durations_ms) or Enum.any?(resources, &is_float(&1.count)) ->
         {:error, :binary_float_forbidden}
+
+      not is_integer(cycles) or cycles < 0 ->
+        {:error, :invalid_cycles}
+
+      not is_integer(durations_ms) or durations_ms < 0 ->
+        {:error, :invalid_durations_ms}
+
+      Enum.any?(resources, &(not is_integer(&1.count) or &1.count < 0)) ->
+        {:error, :invalid_count}
 
       Enum.any?(types, &(!is_map_key(@retail_tariffs, &1))) ->
         {:error, :unknown_resource}
@@ -184,7 +212,8 @@ defmodule Smalt.FinOps.Calculator do
     end
   end
 
-  defp div_round_half_up(num, den) when is_integer(num) and is_integer(den) and den > 0 do
+  defp div_round_half_up(num, den)
+       when is_integer(num) and num >= 0 and is_integer(den) and den > 0 do
     div(num + div(den, 2), den)
   end
 end

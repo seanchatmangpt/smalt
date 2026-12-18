@@ -28,8 +28,29 @@ defmodule ExposureLens.PolicyLoader do
 
   @spec compute_ttl_ni_sha512(Path.t()) ::
           {:ok, String.t()} | {:error, {non_neg_integer(), atom()}}
-  def compute_ttl_ni_sha512(ttl_path) do
-    case System.cmd("/opt/homebrew/bin/rapper", ["-i", "turtle", "-o", "ntriples", ttl_path],
+  def compute_ttl_ni_sha512(ttl_path) when is_binary(ttl_path) do
+    with {:ok, rapper_bin} <- find_rapper() do
+      run_rapper(rapper_bin, ttl_path)
+    end
+  end
+
+  def compute_ttl_ni_sha512(_), do: {:error, {0xE811, :ttl_parse_failed}}
+
+  defp find_rapper do
+    cond do
+      File.exists?("/opt/homebrew/bin/rapper") ->
+        {:ok, "/opt/homebrew/bin/rapper"}
+
+      bin = System.find_executable("rapper") ->
+        {:ok, bin}
+
+      true ->
+        {:error, {0xE811, :ttl_parse_failed}}
+    end
+  end
+
+  defp run_rapper(rapper_bin, ttl_path) do
+    case System.cmd(rapper_bin, ["-i", "turtle", "-o", "ntriples", ttl_path],
            stderr_to_stdout: false
          ) do
       {nt, 0} ->
@@ -56,6 +77,8 @@ defmodule ExposureLens.PolicyLoader do
       _ ->
         {:error, {0xE811, :ttl_parse_failed}}
     end
+  rescue
+    ErlangError -> {:error, {0xE811, :ttl_parse_failed}}
   end
 
   defp read_file(path) do
@@ -97,7 +120,14 @@ defmodule ExposureLens.PolicyLoader do
 
           String.contains?(trimmed, "=") ->
             [k, v] = String.split(trimmed, "=", parts: 2)
-            Map.put(acc, String.trim(k), parse_toml_value(String.trim(v)))
+            key = String.trim(k)
+
+            if key == "" do
+              acc
+            else
+              val = v |> strip_inline_comment() |> String.trim()
+              Map.put(acc, key, parse_toml_value(val))
+            end
 
           true ->
             acc
@@ -107,19 +137,39 @@ defmodule ExposureLens.PolicyLoader do
     {:ok, map}
   end
 
+  defp strip_inline_comment(binary), do: do_strip_comment(binary, false, false, [])
+
+  defp do_strip_comment(<<>>, _in_quote, _escaped, acc),
+    do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp do_strip_comment(<<"\\", c::utf8, rest::binary>>, true, false, acc),
+    do: do_strip_comment(rest, true, false, [<<c::utf8>>, "\\" | acc])
+
+  defp do_strip_comment(<<"\"", rest::binary>>, in_quote, false, acc),
+    do: do_strip_comment(rest, not in_quote, false, ["\"" | acc])
+
+  defp do_strip_comment(<<"#", _::binary>>, false, false, acc),
+    do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp do_strip_comment(<<c::utf8, rest::binary>>, in_quote, _escaped, acc),
+    do: do_strip_comment(rest, in_quote, false, [<<c::utf8>> | acc])
+
   defp parse_toml_value("true"), do: true
   defp parse_toml_value("false"), do: false
 
   defp parse_toml_value(<<"\"", rest::binary>>) do
-    String.trim_trailing(rest, "\"")
+    parse_quoted_string(rest, [])
   end
 
   defp parse_toml_value(<<"[", _::binary>> = list_str) do
-    list_str
-    |> String.trim_leading("[")
-    |> String.trim_trailing("]")
-    |> String.split(",", trim: true)
-    |> Enum.map(&(&1 |> String.trim() |> String.trim("\"")))
+    inner =
+      list_str
+      |> String.trim_leading("[")
+      |> String.trim_trailing("]")
+
+    inner
+    |> split_toml_list()
+    |> Enum.map(&(&1 |> String.trim() |> parse_toml_value()))
   end
 
   defp parse_toml_value(raw) do
@@ -128,4 +178,42 @@ defmodule ExposureLens.PolicyLoader do
       _ -> raw
     end
   end
+
+  defp parse_quoted_string(<<"\"">>, acc),
+    do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp parse_quoted_string(<<"\\\"", rest::binary>>, acc),
+    do: parse_quoted_string(rest, ["\"" | acc])
+
+  defp parse_quoted_string(<<"\\\\", rest::binary>>, acc),
+    do: parse_quoted_string(rest, ["\\" | acc])
+
+  defp parse_quoted_string(<<c::utf8, rest::binary>>, acc),
+    do: parse_quoted_string(rest, [<<c::utf8>> | acc])
+
+  defp parse_quoted_string(<<>>, acc),
+    do: "\"" <> (acc |> Enum.reverse() |> IO.iodata_to_binary())
+
+  defp split_toml_list(""), do: []
+  defp split_toml_list(str), do: do_split_list(str, false, [], [])
+
+  defp do_split_list(<<>>, _in_quote, cur, acc) do
+    item = cur |> Enum.reverse() |> IO.iodata_to_binary()
+    parts = [item | acc] |> Enum.reverse()
+    Enum.reject(parts, &(String.trim(&1) == ""))
+  end
+
+  defp do_split_list(<<"\\", c::utf8, rest::binary>>, true, cur, acc),
+    do: do_split_list(rest, true, [<<c::utf8>>, "\\" | cur], acc)
+
+  defp do_split_list(<<"\"", rest::binary>>, in_quote, cur, acc),
+    do: do_split_list(rest, not in_quote, ["\"" | cur], acc)
+
+  defp do_split_list(<<",", rest::binary>>, false, cur, acc) do
+    item = cur |> Enum.reverse() |> IO.iodata_to_binary()
+    do_split_list(rest, false, [], [item | acc])
+  end
+
+  defp do_split_list(<<c::utf8, rest::binary>>, in_quote, cur, acc),
+    do: do_split_list(rest, in_quote, [<<c::utf8>> | cur], acc)
 end

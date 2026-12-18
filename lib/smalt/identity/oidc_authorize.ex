@@ -186,8 +186,15 @@ defmodule Smalt.Identity.OidcAuthorize do
 
   defp require_challenge(params) do
     case params["code_challenge"] do
-      v when is_binary(v) and v != "" -> :ok
-      _ -> {:error, {400, "invalid_request", "code_challenge required (PKCE)"}}
+      v when is_binary(v) ->
+        if String.trim(v) != "" do
+          :ok
+        else
+          {:error, {400, "invalid_request", "code_challenge required (PKCE)"}}
+        end
+
+      _ ->
+        {:error, {400, "invalid_request", "code_challenge required (PKCE)"}}
     end
   end
 

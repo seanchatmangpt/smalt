@@ -9,10 +9,11 @@ defmodule ExposureLens.RoleFence do
   def validate_three_roles(original_signatory, reviewing_executive, assurance_principal)
       when is_binary(original_signatory) and is_binary(reviewing_executive) and
              is_binary(assurance_principal) do
-    ids = [original_signatory, reviewing_executive, assurance_principal]
+    ids =
+      Enum.map([original_signatory, reviewing_executive, assurance_principal], &String.trim/1)
 
     cond do
-      Enum.any?(ids, &(String.trim(&1) == "")) ->
+      Enum.any?(ids, &(&1 == "")) ->
         {:error, {0xE541, :missing_principal_identity}}
 
       length(Enum.uniq(ids)) != 3 ->
@@ -29,10 +30,18 @@ defmodule ExposureLens.RoleFence do
   @spec check_waiver(String.t(), String.t()) :: :ok | {:error, {non_neg_integer(), atom()}}
   def check_waiver(original_signatory, waiving_principal)
       when is_binary(original_signatory) and is_binary(waiving_principal) do
-    if original_signatory == waiving_principal do
-      {:error, {0xEA08, :self_waiver_forbidden}}
-    else
-      :ok
+    orig = String.trim(original_signatory)
+    waiver = String.trim(waiving_principal)
+
+    cond do
+      orig == "" or waiver == "" ->
+        {:error, {0xE541, :invalid_waiver_principal}}
+
+      orig == waiver ->
+        {:error, {0xEA08, :self_waiver_forbidden}}
+
+      true ->
+        :ok
     end
   end
 
@@ -52,8 +61,13 @@ defmodule ExposureLens.RoleFence do
         human_counsel_approved: true,
         counsel_principal_id: id
       })
-      when is_binary(id) and byte_size(id) > 0,
-      do: :ok
+      when is_binary(id) do
+    if String.trim(id) == "" do
+      {:error, {0xEA0A, :missing_counsel_principal}}
+    else
+      :ok
+    end
+  end
 
   def check_human_opinion(%{claims_certified_opinion: true}),
     do: {:error, {0xEA0A, :missing_counsel_principal}}

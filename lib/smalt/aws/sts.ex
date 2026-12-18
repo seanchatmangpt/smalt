@@ -62,9 +62,10 @@ defmodule Smalt.AWS.STS do
      resp("GetCallerIdentity", "<Arn>#{esc(id.arn)}</Arn><UserId>#{esc(id.user_id)}</UserId><Account>#{esc(id.account)}</Account>")}
   end
 
-  def verify_session_token(akid, provided_token) when is_binary(akid) and is_binary(provided_token) do
+  def verify_session_token(akid, provided_token)
+      when is_binary(akid) and akid != "" and is_binary(provided_token) and provided_token != "" do
     case Store.get(@table, {:aws_sts, akid}) do
-      {:ok, %{token: expected, expires: e}} ->
+      {:ok, %{token: expected, expires: e}} when is_binary(expected) and expected != "" ->
         if e > System.os_time(:second) and byte_size(expected) == byte_size(provided_token) and
              Plug.Crypto.secure_compare(expected, provided_token) do
           :ok
@@ -72,10 +73,12 @@ defmodule Smalt.AWS.STS do
           :error
         end
 
-      :error ->
+      _ ->
         :error
     end
   end
+
+  def verify_session_token(_akid, _provided_token), do: :error
 
   defp role_allowed?(role_arn, caller_akid) do
     strict? =
@@ -84,8 +87,13 @@ defmodule Smalt.AWS.STS do
         Application.get_env(:smalt, :strict_sts, false)
 
     if strict? do
-      allowed = Application.get_env(:smalt, :aws_sts_trust_policies, %{})
-      caller_akid in Map.get(allowed, role_arn, [])
+      with true <- is_binary(caller_akid) and caller_akid != "",
+           allowed when is_map(allowed) <- Application.get_env(:smalt, :aws_sts_trust_policies, %{}),
+           principals when is_list(principals) <- Map.get(allowed, role_arn, []) do
+        caller_akid in principals
+      else
+        _ -> false
+      end
     else
       true
     end

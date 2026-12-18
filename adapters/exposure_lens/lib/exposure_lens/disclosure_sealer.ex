@@ -6,6 +6,7 @@ defmodule ExposureLens.DisclosureSealer do
   alias ExposureLens.WireCodec
 
   @vault_keys [:raw_private_key, :api_secret, :hsm_pin, :session_token, :vault_secret]
+  @vault_key_strings Enum.map(@vault_keys, &Atom.to_string/1)
 
   @doc "Ensure board, earnings, and filing outputs share one canonical `source_graph_sha512`."
   @spec verify_cross_channel_lock([map()]) ::
@@ -13,7 +14,11 @@ defmodule ExposureLens.DisclosureSealer do
   def verify_cross_channel_lock([]), do: {:error, {0xEA07, :empty_channel_list}}
 
   def verify_cross_channel_lock(channels) when is_list(channels) do
-    digests = Enum.map(channels, &Map.get(&1, :source_graph_sha512))
+    digests =
+      Enum.map(channels, fn
+        c when is_map(c) -> Map.get(c, :source_graph_sha512)
+        _ -> nil
+      end)
 
     cond do
       Enum.any?(digests, &(WireCodec.validate_ni_sha512(&1) != :ok)) ->
@@ -27,18 +32,35 @@ defmodule ExposureLens.DisclosureSealer do
     end
   end
 
+  def verify_cross_channel_lock(_), do: {:error, {0xEA07, :invalid_channel_list}}
+
   @doc "Refuse payloads leaking `G_VAULT` secret keys (`0xE549`)."
   @spec verify_no_vault_leak(map()) :: :ok | {:error, {non_neg_integer(), atom()}}
   def verify_no_vault_leak(payload) when is_map(payload) do
-    leaked =
-      payload
-      |> Map.keys()
-      |> Enum.find(fn k -> k in @vault_keys end)
-
-    if leaked do
+    if has_vault_leak?(payload) do
       {:error, {0xE549, :g_vault_leak_detected}}
     else
       :ok
     end
   end
+
+  def verify_no_vault_leak(_), do: {:error, {0xE549, :invalid_disclosure_payload}}
+
+  defp has_vault_leak?(map) when is_map(map) do
+    Enum.any?(map, fn {k, v} -> vault_key?(k) or has_vault_leak?(v) end)
+  end
+
+  defp has_vault_leak?(list) when is_list(list) do
+    Enum.any?(list, &has_vault_leak?/1)
+  end
+
+  defp has_vault_leak?(tuple) when is_tuple(tuple) do
+    tuple |> Tuple.to_list() |> Enum.any?(&has_vault_leak?/1)
+  end
+
+  defp has_vault_leak?(_), do: false
+
+  defp vault_key?(k) when is_atom(k), do: k in @vault_keys
+  defp vault_key?(k) when is_binary(k), do: String.trim(k) in @vault_key_strings
+  defp vault_key?(_), do: false
 end

@@ -46,8 +46,8 @@ defmodule Smalt.AWS.S3 do
         modified: opts[:now] || now(),
         content_type: opts[:content_type] || "binary/octet-stream",
         meta: opts[:meta] || %{},
-        legal_hold: Map.get(opts, :legal_hold, cur && cur[:legal_hold] || false),
-        retain_until: Map.get(opts, :retain_until, cur && cur[:retain_until])
+        legal_hold: merge_legal_hold(cur, opts),
+        retain_until: merge_retain_until(cur, opts)
       }
       {:ok, put_in(st.objects[{b, k}], o), o}
     end
@@ -63,8 +63,43 @@ defmodule Smalt.AWS.S3 do
 
   def put_object_retention(st, b, k, %DateTime{} = retain_until) do
     with {:ok, o} <- get_object(st, b, k) do
-      o2 = Map.put(o, :retain_until, retain_until)
-      {:ok, put_in(st.objects[{b, k}], o2), o2}
+      case Map.get(o, :retain_until) do
+        %DateTime{} = existing ->
+          if DateTime.compare(retain_until, existing) == :lt do
+            err(403, "AccessDenied", "Object WORM retention period cannot be shortened.")
+          else
+            o2 = Map.put(o, :retain_until, retain_until)
+            {:ok, put_in(st.objects[{b, k}], o2), o2}
+          end
+
+        _ ->
+          o2 = Map.put(o, :retain_until, retain_until)
+          {:ok, put_in(st.objects[{b, k}], o2), o2}
+      end
+    end
+  end
+
+  defp merge_legal_hold(cur, opts) do
+    cur_hold = (cur && Map.get(cur, :legal_hold, false)) == true
+    cur_hold or Map.get(opts, :legal_hold, false) in [true, :ON]
+  end
+
+  defp merge_retain_until(cur, opts) do
+    cur_ret = cur && Map.get(cur, :retain_until)
+    opt_ret = Map.get(opts, :retain_until)
+
+    case {cur_ret, opt_ret} do
+      {%DateTime{} = c, %DateTime{} = n} ->
+        if DateTime.compare(n, c) == :gt, do: n, else: c
+
+      {%DateTime{} = c, _} ->
+        c
+
+      {_, %DateTime{} = n} ->
+        n
+
+      _ ->
+        nil
     end
   end
 
@@ -174,11 +209,24 @@ defmodule Smalt.AWS.S3 do
           Enum.any?(parts, fn {n, e} -> u.parts[n] == nil or etag(u.parts[n]) != e end) -> err(400, "InvalidPart", "One or more of the specified parts could not be found.")
           Enum.any?(Enum.drop(ns, -1), fn n -> byte_size(u.parts[n]) < min_part end) -> err(400, "EntityTooSmall", "Your proposed upload is smaller than the minimum allowed object size.")
           true ->
-            body = Enum.map_join(ns, "", &u.parts[&1])
-            digest = ns |> Enum.map(fn n -> :crypto.hash(:md5, u.parts[n]) end) |> IO.iodata_to_binary() |> then(&:crypto.hash(:md5, &1)) |> Base.encode16(case: :lower)
-            o = %{body: body, etag: "\"#{digest}-#{length(ns)}\"", size: byte_size(body), modified: now(),
-                  content_type: u.opts[:content_type] || "binary/octet-stream", meta: %{}}
-            {:ok, %{st | objects: Map.put(st.objects, {u.b, u.k}, o), uploads: Map.delete(st.uploads, id)}, o}
+            cur = st.objects[{u.b, u.k}]
+
+            with :ok <- worm_guard(cur, opts[:now], :overwrite) do
+              merged_opts = Map.merge(u.opts, opts)
+              body = Enum.map_join(ns, "", &u.parts[&1])
+              digest = ns |> Enum.map(fn n -> :crypto.hash(:md5, u.parts[n]) end) |> IO.iodata_to_binary() |> then(&:crypto.hash(:md5, &1)) |> Base.encode16(case: :lower)
+              o = %{
+                body: body,
+                etag: "\"#{digest}-#{length(ns)}\"",
+                size: byte_size(body),
+                modified: opts[:now] || now(),
+                content_type: u.opts[:content_type] || "binary/octet-stream",
+                meta: %{},
+                legal_hold: merge_legal_hold(cur, merged_opts),
+                retain_until: merge_retain_until(cur, merged_opts)
+              }
+              {:ok, %{st | objects: Map.put(st.objects, {u.b, u.k}, o), uploads: Map.delete(st.uploads, id)}, o}
+            end
         end
     end
   end

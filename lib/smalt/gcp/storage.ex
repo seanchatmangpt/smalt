@@ -68,8 +68,12 @@ defmodule Smalt.GCP.Storage do
          :ok <- valid_name(name),
          cur = st.objects[{bucket, name}],
          :ok <- check_worm(cur, pre["now"]),
-         :ok <- check_pre(cur, pre) do
+         :ok <- check_pre(cur, pre),
+         {:ok, next_retention} <- resolve_retention(cur, meta) do
       {st, g} = bump(st)
+      cur_temp = (cur && Map.get(cur, :temporary_hold, false)) || false
+      cur_event = (cur && Map.get(cur, :event_based_hold, false)) || false
+
       obj = %{
         bucket: bucket, name: name, data: data, generation: g,
         metageneration: 1,
@@ -77,9 +81,9 @@ defmodule Smalt.GCP.Storage do
         metadata: Map.get(meta, "metadata", %{}),
         md5: Base.encode64(:crypto.hash(:md5, data)),
         crc32c: Base.encode64(<<:erlang.crc32(data)::32>>),
-        temporary_hold: Map.get(meta, "temporaryHold", cur && cur[:temporary_hold] || false),
-        event_based_hold: Map.get(meta, "eventBasedHold", cur && cur[:event_based_hold] || false),
-        retention_expiration: Map.get(meta, "retentionExpirationTime", cur && cur[:retention_expiration]),
+        temporary_hold: cur_temp or Map.get(meta, "temporaryHold") == true,
+        event_based_hold: cur_event or Map.get(meta, "eventBasedHold") == true,
+        retention_expiration: next_retention,
         updated: now_iso()
       }
       {:ok, put_in(st.objects[{bucket, name}], obj), obj}
@@ -98,15 +102,75 @@ defmodule Smalt.GCP.Storage do
   end
 
   def set_object_retention(st, bucket, name, retention_iso) when is_binary(retention_iso) do
-    with {:ok, obj} <- get_object(st, bucket, name) do
+    with {:ok, obj} <- get_object(st, bucket, name),
+         :ok <- validate_retention_update(Map.get(obj, :retention_expiration), retention_iso) do
       obj2 = Map.put(obj, :retention_expiration, retention_iso)
       {:ok, put_in(st.objects[{bucket, name}], obj2), obj2}
     end
   end
 
+  defp resolve_retention(cur, meta) do
+    cur_ret = cur && Map.get(cur, :retention_expiration)
+
+    if Map.has_key?(meta, "retentionExpirationTime") do
+      new_ret = Map.get(meta, "retentionExpirationTime")
+
+      with :ok <- validate_retention_update(cur_ret, new_ret) do
+        {:ok, new_ret}
+      end
+    else
+      {:ok, cur_ret}
+    end
+  end
+
+  defp validate_retention_update(nil, nil), do: :ok
+
+  defp validate_retention_update(_cur_iso, nil) do
+    err(403, "forbidden", "Cannot clear an existing retentionExpirationTime.")
+  end
+
+  defp validate_retention_update(cur_iso, new_iso) do
+    with {:ok, new_dt} <- parse_iso8601(new_iso) do
+      if is_nil(cur_iso) do
+        :ok
+      else
+        case parse_iso8601(cur_iso) do
+          {:ok, cur_dt} ->
+            if DateTime.compare(new_dt, cur_dt) == :lt do
+              err(403, "forbidden", "Cannot shorten existing retentionExpirationTime from #{cur_iso} to #{new_iso}.")
+            else
+              :ok
+            end
+
+          :error ->
+            err(403, "forbidden", "Object has invalid retentionExpirationTime and cannot be modified.")
+        end
+      end
+    else
+      :error ->
+        err(403, "forbidden", "Invalid retentionExpirationTime: must be a valid ISO8601 timestamp.")
+    end
+  end
+
+  defp parse_iso8601(iso) when is_binary(iso) do
+    case DateTime.from_iso8601(iso) do
+      {:ok, dt, _} -> {:ok, dt}
+      _ -> :error
+    end
+  end
+
+  defp parse_iso8601(_), do: :error
+
+  defp parse_now(nil), do: {:ok, DateTime.utc_now()}
+  defp parse_now(%DateTime{} = dt), do: {:ok, dt}
+  defp parse_now(iso) when is_binary(iso), do: parse_iso8601(iso)
+  defp parse_now(_), do: :error
+
   defp check_worm(nil, _now_opt), do: :ok
 
   defp check_worm(obj, now_opt) do
+    retention = Map.get(obj, :retention_expiration)
+
     cond do
       Map.get(obj, :temporary_hold, false) == true ->
         err(403, "forbidden", "Object is under temporaryHold and cannot be modified or deleted.")
@@ -114,19 +178,17 @@ defmodule Smalt.GCP.Storage do
       Map.get(obj, :event_based_hold, false) == true ->
         err(403, "forbidden", "Object is under eventBasedHold and cannot be modified or deleted.")
 
-      is_binary(Map.get(obj, :retention_expiration)) ->
-        now_dt = now_opt || DateTime.utc_now()
-
-        case DateTime.from_iso8601(obj.retention_expiration) do
-          {:ok, ret_dt, _} ->
-            if DateTime.compare(ret_dt, now_dt) == :gt do
-              err(403, "forbidden", "Object is under retention policy until #{obj.retention_expiration}.")
-            else
-              :ok
-            end
-
-          _ ->
+      not is_nil(retention) ->
+        with {:ok, ret_dt} <- parse_iso8601(retention),
+             {:ok, now_dt} <- parse_now(now_opt) do
+          if DateTime.compare(ret_dt, now_dt) == :gt do
+            err(403, "forbidden", "Object is under retention policy until #{retention}.")
+          else
             :ok
+          end
+        else
+          :error ->
+            err(403, "forbidden", "Object has invalid retentionExpirationTime or clock value and cannot be modified or deleted.")
         end
 
       true ->
@@ -182,18 +244,21 @@ defmodule Smalt.GCP.Storage do
       sources == [] -> err(400, "invalid", "You must provide at least one source component.")
       length(sources) > 32 -> err(400, "invalid", "The number of source components provided (#{length(sources)}) exceeds the maximum (32)")
       true ->
-        sources
-        |> Enum.reduce_while({:ok, []}, fn s, {:ok, acc} ->
-          name = s["name"]
-          spre = if s["generation"], do: %{"ifGenerationMatch" => to_string(s["generation"])}, else: %{}
-          case get_object(st, bucket, name, spre) do
-            {:ok, o} -> {:cont, {:ok, [o.data | acc]}}
-            e -> {:halt, e}
+        with {:ok, _} <- get_bucket(st, bucket),
+             :ok <- check_worm(st.objects[{bucket, dest}], pre["now"]) do
+          sources
+          |> Enum.reduce_while({:ok, []}, fn s, {:ok, acc} ->
+            name = s["name"]
+            spre = if s["generation"], do: %{"ifGenerationMatch" => to_string(s["generation"])}, else: %{}
+            case get_object(st, bucket, name, spre) do
+              {:ok, o} -> {:cont, {:ok, [o.data | acc]}}
+              e -> {:halt, e}
+            end
+          end)
+          |> case do
+            {:ok, parts} -> put_object(st, bucket, dest, parts |> Enum.reverse() |> IO.iodata_to_binary(), meta, pre)
+            e -> e
           end
-        end)
-        |> case do
-          {:ok, parts} -> put_object(st, bucket, dest, parts |> Enum.reverse() |> IO.iodata_to_binary(), meta, pre)
-          e -> e
         end
     end
   end

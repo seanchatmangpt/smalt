@@ -32,6 +32,6 @@ defmodule ExposureLens.ClockPort do
 
   @spec days_between(t(), t()) :: integer()
   def days_between(%__MODULE__{unix_seconds: from_s}, %__MODULE__{unix_seconds: to_s}) do
-    div(to_s - from_s, 86_400)
+    Integer.floor_div(to_s - from_s, 86_400)
   end
 end

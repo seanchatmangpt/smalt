@@ -10,6 +10,7 @@ defmodule ExposureLens.CleanRoomLedger do
     spec_digest = Map.get(adapter, :clean_room_spec_digest)
     benchmark_publish = Map.get(adapter, :publish_restricted_benchmark, false)
     trademark_clone = Map.get(adapter, :trademark_ui_clone, false)
+    adapter_id = Map.get(adapter, :adapter_id)
 
     cond do
       WireCodec.validate_ni_sha512(spec_digest) != :ok ->
@@ -21,10 +22,13 @@ defmodule ExposureLens.CleanRoomLedger do
       trademark_clone == true ->
         {:error, {0xEA0B, :trademark_ui_clone_forbidden}}
 
+      is_nil(adapter_id) or (is_binary(adapter_id) and String.trim(adapter_id) == "") ->
+        {:error, {0xEA0B, :missing_adapter_id}}
+
       true ->
         {:ok,
          %{
-           adapter_id: Map.fetch!(adapter, :adapter_id),
+           adapter_id: adapter_id,
            clean_room_spec_digest: spec_digest,
            public_spec_url: Map.get(adapter, :public_spec_url),
            status: :CLEAN_ROOM_VERIFIED

@@ -6,11 +6,19 @@ defmodule Smalt.Erp.Money do
   def to_cents(n) when is_float(n), do: {:error, :binary_float_forbidden}
   def to_cents(nil), do: {:ok, 0}
 
+  @max_amount_bytes 64
+
   def to_cents(s) when is_binary(s) do
-    case Regex.run(~r/^(-)?(\d+)(?:\.(\d{1,2}))?$/, String.trim(s)) do
-      [_, sign, whole, frac] -> {:ok, signed(sign, whole, frac)}
-      [_, sign, whole] -> {:ok, signed(sign, whole, "")}
-      _ -> {:error, :bad_amount}
+    trimmed = String.trim(s)
+
+    if byte_size(trimmed) > @max_amount_bytes do
+      {:error, :bad_amount}
+    else
+      case Regex.run(~r/\A(-)?(\d+)(?:\.(\d{1,2}))?\z/, trimmed) do
+        [_, sign, whole, frac] -> {:ok, signed(sign, whole, frac)}
+        [_, sign, whole] -> {:ok, signed(sign, whole, "")}
+        _ -> {:error, :bad_amount}
+      end
     end
   end
 

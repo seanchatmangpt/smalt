@@ -86,30 +86,72 @@ defmodule Smalt.Identity.EntraSaml do
   @doc false
   def child_spec(opts) when is_list(opts) do
     port = Keyword.get(opts, :port, Application.get_env(:smalt, :entra_saml_port, 9447))
-    default_scheme =
-      if Application.get_env(:smalt, :env) == :prod or
-           Application.get_env(:smalt, :cluster) == true,
-         do: :https,
-         else: :http
+    scheme = Keyword.get(opts, :scheme, Application.get_env(:smalt, :entra_saml_scheme, default_scheme()))
 
-    scheme = Keyword.get(opts, :scheme, Application.get_env(:smalt, :entra_saml_scheme, default_scheme))
+    bandit_opts = [
+      plug: {__MODULE__, []},
+      scheme: scheme,
+      port: port,
+      ip: bind_ip()
+    ]
+
+    bandit_opts =
+      if scheme == :https do
+        cert =
+          Keyword.get(opts, :certfile) ||
+            Keyword.get(saml_config(), :certfile) ||
+            Application.get_env(:smalt, :entra_saml_cert_path) ||
+            Application.get_env(:smalt, :tls_certfile) ||
+            ".smalt/tls/dev-cert.pem"
+
+        key =
+          Keyword.get(opts, :keyfile) ||
+            Keyword.get(saml_config(), :keyfile) ||
+            Application.get_env(:smalt, :entra_saml_key_path) ||
+            Application.get_env(:smalt, :tls_keyfile) ||
+            ".smalt/tls/dev-key.pem"
+
+        bandit_opts
+        |> Keyword.put(:certfile, cert)
+        |> Keyword.put(:keyfile, key)
+      else
+        bandit_opts
+      end
 
     %{
       id: {__MODULE__, port},
-      start:
-        {Bandit, :start_link,
-         [
-           [
-             plug: {__MODULE__, []},
-             scheme: scheme,
-             port: port,
-             ip: Smalt.Config.bind_ip() || {127, 0, 0, 1}
-           ]
-         ]},
+      start: {Bandit, :start_link, [bandit_opts]},
       type: :worker,
       restart: :permanent,
       shutdown: 10_000
     }
+  end
+
+  defp default_scheme do
+    if Application.get_env(:smalt, :env) == :prod or
+         Application.get_env(:smalt, :cluster) == true,
+       do: :https,
+       else: :http
+  end
+
+  @spec bind_ip() :: :inet.ip_address()
+  defp bind_ip do
+    case Smalt.Config.bind_ip() do
+      nil ->
+        {127, 0, 0, 1}
+
+      "loopback" ->
+        {127, 0, 0, 1}
+
+      str when is_binary(str) ->
+        case :inet.parse_address(String.to_charlist(str)) do
+          {:ok, ip} -> ip
+          {:error, _} -> raise ArgumentError, "SMALT_BIND_IP=#{str} is not a valid IPv4/IPv6 address"
+        end
+
+      ip when is_tuple(ip) ->
+        ip
+    end
   end
 
   # ------------------------------------------------------------------
@@ -131,9 +173,10 @@ defmodule Smalt.Identity.EntraSaml do
   def base_url do
     case saml_config() |> Keyword.get(:base_url) do
       nil ->
-        port = Application.get_env(:smalt, :entra_saml_port, 9446)
+        port = Application.get_env(:smalt, :entra_saml_port, 9447)
+        scheme = Application.get_env(:smalt, :entra_saml_scheme, default_scheme())
         ip = Smalt.Config.bind_ip() || {127, 0, 0, 1}
-        "http://" <> host_str(ip) <> ":#{port}"
+        "#{scheme}://" <> host_str(ip) <> ":#{port}"
 
       url when is_binary(url) ->
         url
@@ -363,15 +406,16 @@ defmodule Smalt.Identity.EntraSaml do
   # ------------------------------------------------------------------
 
   defp auto_submit_form(acs, saml_field_b64, relay_state, field_name \\ "SAMLResponse") do
-    relay_state_attr =
+    relay_state_input =
       case relay_state do
         nil -> ""
-        rs -> ~s( name="RelayState" value="#{xml_attr_escape(rs)}")
+        rs -> ~s(<input type="hidden" name="RelayState" value="#{xml_attr_escape(rs)}"/>)
       end
 
     "<!DOCTYPE html><html><body onload=\"document.forms[0].submit()\">" <>
       ~s(<form method="POST" action="#{xml_attr_escape(acs)}">) <>
-      ~s(<input type="hidden" name="#{field_name}" value="#{xml_attr_escape(saml_field_b64)}"#{relay_state_attr}/>) <>
+      ~s(<input type="hidden" name="#{field_name}" value="#{xml_attr_escape(saml_field_b64)}"/>) <>
+      relay_state_input <>
       ~s(<noscript><input type="submit"/></noscript></form></body></html>)
   end
 

@@ -145,7 +145,8 @@ defmodule ExposureLens.DossierServer do
     end
   end
 
-  def handle_call({:review, attrs}, _from, %__MODULE__{phase: :OPEN} = state) do
+  def handle_call({:review, attrs}, _from, %__MODULE__{phase: :OPEN} = state)
+      when is_map(attrs) do
     with :ok <-
            RoleFence.validate_three_roles(
              state.original_signatory,
@@ -155,10 +156,14 @@ defmodule ExposureLens.DossierServer do
          :ok <- ExposureGate.check_ias_ordering(attrs),
          {:ok, _} <-
            ExposureGate.route_lease_classification(
-             Map.fetch!(attrs, :lease_class),
-             Map.fetch!(attrs, :accounting_standard)
+             Map.get(attrs, :lease_class),
+             Map.get(attrs, :accounting_standard)
            ),
-         :ok <- ExposureGate.check_eu_switching_fee(attrs.now_utc, attrs.eu_switching_fee_minor),
+         :ok <-
+           ExposureGate.check_eu_switching_fee(
+             Map.get(attrs, :now_utc),
+             Map.get(attrs, :eu_switching_fee_minor)
+           ),
          :ok <- ExposureGate.check_bundle_exit_completeness(attrs),
          :ok <- ExposureGate.check_tax_and_credits(attrs) do
       next =
@@ -181,10 +186,14 @@ defmodule ExposureLens.DossierServer do
     end
   end
 
+  def handle_call({:review, _}, _from, %__MODULE__{phase: :OPEN} = state),
+    do: {:reply, {:error, {0xE541, :invalid_review_attrs}}, state}
+
   def handle_call({:review, _}, _from, state),
     do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
 
-  def handle_call({:seal, channels}, _from, %__MODULE__{phase: :REVIEWED} = state) do
+  def handle_call({:seal, channels}, _from, %__MODULE__{phase: :REVIEWED} = state)
+      when is_list(channels) do
     with :ok <-
            Enum.reduce_while(channels, :ok, fn c, :ok ->
              case DisclosureSealer.verify_no_vault_leak(c) do
@@ -205,6 +214,9 @@ defmodule ExposureLens.DossierServer do
       {:error, _} = err -> {:reply, err, state}
     end
   end
+
+  def handle_call({:seal, _}, _from, %__MODULE__{phase: :REVIEWED} = state),
+    do: {:reply, {:error, {0xEA07, :invalid_channel_list}}, state}
 
   def handle_call({:seal, _}, _from, state),
     do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
@@ -237,15 +249,28 @@ defmodule ExposureLens.DossierServer do
 
   defp persist_wal(%__MODULE__{wal_path: wal_path, aod2_path: aod2_path, lease_epoch: epoch} = s) do
     bin = :erlang.term_to_binary(%{s | wal_path: nil, aod2_path: nil})
-    File.mkdir_p!(Path.dirname(wal_path))
-    File.write!(wal_path, bin)
+    atomic_write!(wal_path, bin)
 
     if aod2_path do
       footer = WireCodec.encode_aod2_footer(bin, epoch)
-      File.write!(aod2_path, footer)
+      atomic_write!(aod2_path, footer)
     end
 
     :ok
+  end
+
+  defp atomic_write!(path, bin) do
+    File.mkdir_p!(Path.dirname(path))
+    tmp = "#{path}.tmp.#{:erlang.unique_integer([:positive, :monotonic])}"
+
+    try do
+      File.write!(tmp, bin)
+      File.rename!(tmp, path)
+    rescue
+      e ->
+        _ = File.rm(tmp)
+        reraise e, __STACKTRACE__
+    end
   end
 
   defp recover_from_wal(nil), do: :none

@@ -44,10 +44,11 @@ defmodule Smalt.Cluster do
 
       %{
         enabled: boolean(),
+        verdict: :disabled | :joining | :degraded | :ready,
         self: node(),
         nodes: [node()],      # connected members
         joined: count,        # |nodes|
-        dns_name: binary(),
+        dns_name: binary() | nil,
         port: integer(),
         exhausted: [address()],
         last_error: term() | nil
@@ -65,6 +66,7 @@ defmodule Smalt.Cluster do
   defp not_running do
     %{
       enabled: false,
+      verdict: :disabled,
       self: node(),
       nodes: [],
       joined: 0,
@@ -154,12 +156,17 @@ defmodule Smalt.Cluster do
 
   defp status_map(state) do
     members = Node.list(:connected)
-    exhausted = Map.keys(state.attempts)
+
+    exhausted =
+      for {addr, count} <- state.attempts,
+          count >= state.cfg.max_retries,
+          do: addr
 
     verdict =
       cond do
         not state.cfg.enabled -> :disabled
         exhausted != [] or not is_nil(state.last_error) -> :degraded
+        members == [] -> :joining
         true -> :ready
       end
 
@@ -233,9 +240,11 @@ defmodule Smalt.Cluster do
       attempts |> Enum.filter(fn {a, _} -> MapSet.member?(addr_set, a) end) |> Map.new()
 
     last_error =
-      case dns_error do
-        nil -> connect_last_error || prev_last_error
-        err -> err
+      cond do
+        not is_nil(dns_error) -> dns_error
+        not is_nil(connect_last_error) -> connect_last_error
+        attempts == %{} -> nil
+        true -> prev_last_error
       end
 
     {attempts, last_error}

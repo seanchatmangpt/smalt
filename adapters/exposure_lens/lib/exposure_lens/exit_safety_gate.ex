@@ -10,13 +10,13 @@ defmodule ExposureLens.ExitSafetyGate do
   @spec check_teardown(map()) :: :ok | {:error, {non_neg_integer(), atom()}}
   def check_teardown(state) when is_map(state) do
     cond do
-      Map.get(state, :preservation_hold_active, false) ->
+      Map.get(state, :preservation_hold_active, false) !== false ->
         {:error, {0xEA12, :preservation_hold_active}}
 
-      not Map.get(state, :worm_parity_verified, false) ->
+      Map.get(state, :worm_parity_verified) !== true ->
         {:error, {0xEA11, :worm_parity_unverified}}
 
-      not Map.get(state, :gdpr_art28_receipt_verified, false) ->
+      Map.get(state, :gdpr_art28_receipt_verified) !== true ->
         {:error, {0xEA11, :missing_gdpr_art28_receipt}}
 
       true ->
@@ -24,13 +24,15 @@ defmodule ExposureLens.ExitSafetyGate do
     end
   end
 
+  def check_teardown(_), do: {:error, {0xEA11, :invalid_teardown_state}}
+
   @spec check_cutover(map()) :: :ok | {:error, {non_neg_integer(), atom()}}
   def check_cutover(state) when is_map(state) do
     cond do
-      not Map.get(state, :key_exportable_verified, false) ->
+      Map.get(state, :key_exportable_verified) !== true ->
         {:error, {0xEA13, :non_exportable_keys}}
 
-      not Map.get(state, :idp_fallback_tested, false) ->
+      Map.get(state, :idp_fallback_tested) !== true ->
         {:error, {0xEA13, :idp_fallback_untested}}
 
       true ->
@@ -38,9 +40,16 @@ defmodule ExposureLens.ExitSafetyGate do
     end
   end
 
-  @spec check_destructive_op(map()) :: :ok | {:error, {non_neg_integer(), atom()}}
-  def check_destructive_op(%{preservation_hold_active: true}),
-    do: {:error, {0xEA12, :preservation_hold_active}}
+  def check_cutover(_), do: {:error, {0xEA13, :invalid_cutover_state}}
 
-  def check_destructive_op(_), do: :ok
+  @spec check_destructive_op(map()) :: :ok | {:error, {non_neg_integer(), atom()}}
+  def check_destructive_op(state) when is_map(state) do
+    if Map.get(state, :preservation_hold_active, false) !== false do
+      {:error, {0xEA12, :preservation_hold_active}}
+    else
+      :ok
+    end
+  end
+
+  def check_destructive_op(_), do: {:error, {0xEA12, :preservation_hold_active}}
 end

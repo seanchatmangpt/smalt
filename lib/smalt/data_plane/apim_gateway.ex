@@ -550,16 +550,16 @@ defmodule Smalt.DataPlane.ApimGateway do
         (api["properties"] || %{})["serviceUrl"]
 
     case backend do
-      nil ->
+      backend when is_binary(backend) and backend != "" ->
+        forward(conn, backend, rest)
+
+      _ ->
         arm_error(
           conn,
           502,
           "BackendUnavailable",
           "No backend is configured for operation '#{op["name"]}' (set properties.serviceUrl on the api, or backendUrl on the operation)."
         )
-
-      _backend ->
-        forward(conn, backend, rest)
     end
   end
 
@@ -607,13 +607,22 @@ defmodule Smalt.DataPlane.ApimGateway do
 
   # V2611: egress guard, default ON (fail-closed; explicit `config :smalt, :egress_guard, false` opts out).
   defp egress_check(url) do
-    if Application.get_env(:smalt, :egress_guard, true) do
-      case Smalt.EgressRouter.Peers.guard(url) do
-        :ok -> :ok
-        {:refused, reason} -> {:error, "backend egress refused: #{reason}"}
-      end
-    else
+    if Application.get_env(:smalt, :egress_guard, true) == false do
       :ok
+    else
+      if is_binary(url) and url != "" do
+        try do
+          case Smalt.EgressRouter.Peers.guard(url) do
+            :ok -> :ok
+            {:refused, reason} -> {:error, "backend egress refused: #{reason}"}
+            _other -> {:error, "backend egress refused: R_missing_authority"}
+          end
+        rescue
+          _ -> {:error, "backend egress refused: malformed url"}
+        end
+      else
+        {:error, "backend egress refused: invalid url"}
+      end
     end
   end
 

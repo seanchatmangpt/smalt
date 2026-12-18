@@ -67,7 +67,8 @@ defmodule Smalt.Telemetry.SealedLog do
   Seal the log: flush boundary. Writes the sentinel frame and returns
   `{:ok, persisted_count}`. Post-seal emits are ignored by the sink.
   """
-  @spec seal(GenServer.server()) :: {:ok, non_neg_integer()}
+  @spec seal(GenServer.server()) ::
+          {:ok, non_neg_integer()} | {:error, {:seal_digest_failed, File.posix()}}
   def seal(server \\ __MODULE__), do: GenServer.call(server, :seal, 30_000)
 
   @doc "Sink-side persisted event count (excludes the sentinel)."
@@ -147,22 +148,25 @@ defmodule Smalt.Telemetry.SealedLog do
   def handle_call(:seal, _from, %{sealed?: true} = st), do: {:reply, {:ok, st.count}, st}
 
   def handle_call(:seal, _from, %{fd: fd, count: count, sealed?: false} = st) do
-    stamp = DateTime.utc_now() |> DateTime.to_iso8601()
-    digest_hex =
-      case File.read(st.path) do
-        {:ok, bytes} -> :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
-        _ -> "unavailable"
-      end
-
-    line = "#{@magic}#{stamp} events=#{count} sha256=#{digest_hex}"
-
-    frame =
-      <<byte_size(line)::unsigned-integer-size(32), :erlang.crc32(line)::unsigned-integer-size(32),
-        line::binary>>
-
-    :ok = :file.write(fd, frame)
     :ok = :file.sync(fd)
-    {:reply, {:ok, count}, %{st | sealed?: true}}
+
+    case File.read(st.path) do
+      {:ok, bytes} ->
+        stamp = DateTime.utc_now() |> DateTime.to_iso8601()
+        digest_hex = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+        line = "#{@magic}#{stamp} events=#{count} sha256=#{digest_hex}"
+
+        frame =
+          <<byte_size(line)::unsigned-integer-size(32), :erlang.crc32(line)::unsigned-integer-size(32),
+            line::binary>>
+
+        :ok = :file.write(fd, frame)
+        :ok = :file.sync(fd)
+        {:reply, {:ok, count}, %{st | sealed?: true}}
+
+      {:error, reason} ->
+        {:reply, {:error, {:seal_digest_failed, reason}}, st}
+    end
   end
 
   def handle_call(:persisted, _from, st), do: {:reply, st.count, st}

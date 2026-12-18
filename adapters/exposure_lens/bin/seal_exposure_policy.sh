@@ -24,7 +24,7 @@ done
 
 # 0. Verify pinned ggen 26.11.5 (reject older Homebrew builds)
 GGEN_VER="$("$GGEN_BIN" --version 2>&1 | head -n 1 || true)"
-if ! echo "$GGEN_VER" | grep -q '26.11.5'; then
+if ! echo "$GGEN_VER" | grep -qF '26.11.5'; then
   echo "[0xE605] REFUSED: expected ggen 26.11.5, got: $GGEN_VER" >&2
   exit 1
 fi
@@ -45,8 +45,11 @@ fi
 echo "PASS [0xE880]: 0 blank nodes in $TTL"
 
 # 2. Zero private HTTP/HTTPS ontology IRIs (0xE881)
-PRIVATE_HTTP="$(grep -E '<https?://' "$NT_TMP" \
-  | grep -vE '<http://(www\.w3\.org|purl\.org|spdx\.org|qudt\.org)/' \
+# Extract every <http(s)://...> IRI token before filtering the allowlist so an
+# allowlisted predicate (e.g. rdf:type, rdfs:seeAlso) cannot mask a private IRI
+# in subject or object position, and anchor the prefix match with ^.../.
+PRIVATE_HTTP="$(grep -oE '<https?://[^>]*>' "$NT_TMP" \
+  | grep -vE '^<http://(www\.w3\.org|purl\.org|spdx\.org|qudt\.org)/' \
   | wc -l | tr -d ' ' || true)"
 PRIVATE_HTTP="${PRIVATE_HTTP:-0}"
 if [ "$PRIVATE_HTTP" -ne 0 ]; then

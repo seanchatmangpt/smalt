@@ -568,12 +568,12 @@ defmodule Smalt.TrustProfile do
         :missing ->
           pair =
             case Application.get_env(:smalt, :receipt_signing_key) do
-              %{private: priv_pem, public: pub_pem} ->
+              %{private: priv_pem, public: pub_pem}
+              when is_binary(priv_pem) and is_binary(pub_pem) ->
                 {pem_decode(priv_pem), pem_decode(pub_pem)}
 
-              _ ->
-                if Application.get_env(:smalt, :env) == :prod or
-                     Application.get_env(:smalt, :cluster) == true do
+              nil ->
+                if prod_or_cluster?() do
                   raise """
                   Smalt.TrustProfile refused to generate an ephemeral RSA-2048 key
                   in :prod/:cluster mode. Configure :smalt, :receipt_signing_key with
@@ -583,6 +583,11 @@ defmodule Smalt.TrustProfile do
 
                 priv = :public_key.generate_key({:rsa, 2048, 65_537})
                 {priv, derive_public(priv)}
+
+              other ->
+                raise ArgumentError,
+                      "Smalt.TrustProfile received malformed :receipt_signing_key config: " <>
+                        "expected %{private: priv_pem, public: pub_pem} with binary PEMs, got: #{inspect(other)}"
             end
 
           :persistent_term.put(@key_ref, pair)
@@ -593,6 +598,18 @@ defmodule Smalt.TrustProfile do
       end
     end)
   end
+
+  defp prod_or_cluster? do
+    env = Application.get_env(:smalt, :env)
+    cluster = Application.get_env(:smalt, :cluster)
+
+    env in [:prod, "prod"] or
+      (function_exported?(Mix, :env, 0) and Mix.env() == :prod) or
+      truthy_cluster?(cluster)
+  end
+
+  defp truthy_cluster?(val) when val in [nil, false, "false", "0", ""], do: false
+  defp truthy_cluster?(_val), do: true
 
   defp derive_public(key) when is_tuple(key) and elem(key, 0) == :RSAPrivateKey do
     :public_key.der_encode(:RSAPublicKey, {:RSAPublicKey, elem(key, 2), elem(key, 3)})

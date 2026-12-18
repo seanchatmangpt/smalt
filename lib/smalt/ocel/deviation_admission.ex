@@ -45,39 +45,55 @@ defmodule Smalt.Ocel.DeviationAdmission do
   def admit(%{conforms: false, deviations: []}, _opts), do: {:error, :no_deviation}
 
   def admit(%{conforms: false, deviations: [[log_side, model_side] | _]} = result, opts) do
-    timestamp =
-      case Keyword.get(opts, :timestamp) do
-        ts when is_binary(ts) and ts != "" -> ts
-        _ -> DateTime.utc_now() |> DateTime.to_iso8601()
+    with {:ok, timestamp} <- resolve_timestamp(opts) do
+      deviating_move = "#{log_side}/#{model_side}"
+      reference = Keyword.get(opts, :reference_trace_id, "reference")
+      candidate = Keyword.get(opts, :candidate_trace_id, "candidate")
+
+      record_id =
+        "ocel_deviation_" <>
+          (:crypto.hash(:sha256, reference <> candidate <> deviating_move <> timestamp)
+           |> Base.encode16(case: :lower)
+           |> binary_part(0, 16))
+
+      record = %{
+        "id" => record_id,
+        "referenceTraceId" => reference,
+        "candidateTraceId" => candidate,
+        "deviatingMove" => deviating_move,
+        "fitness" => Map.get(result, :fitness),
+        "trace" => Keyword.get(opts, :trace),
+        "timestamp" => timestamp,
+        "status" => "observed"
+      }
+
+      path = Keyword.get(opts, :path, @default_path)
+
+      with :ok <- File.mkdir_p(Path.dirname(path)),
+           :ok <- File.write(path, Jason.encode!(record) <> "\n", [:append]) do
+        {:ok, record_id}
+      else
+        {:error, reason} -> {:error, {:write_failed, reason}}
       end
-    deviating_move = "#{log_side}/#{model_side}"
-    reference = Keyword.get(opts, :reference_trace_id, "reference")
-    candidate = Keyword.get(opts, :candidate_trace_id, "candidate")
+    end
+  end
 
-    record_id =
-      "ocel_deviation_" <>
-        (:crypto.hash(:sha256, reference <> candidate <> deviating_move <> timestamp)
-         |> Base.encode16(case: :lower)
-         |> binary_part(0, 16))
+  defp resolve_timestamp(opts) do
+    case Keyword.fetch(opts, :timestamp) do
+      :error ->
+        {:ok, DateTime.utc_now() |> DateTime.to_iso8601()}
 
-    record = %{
-      "id" => record_id,
-      "referenceTraceId" => reference,
-      "candidateTraceId" => candidate,
-      "deviatingMove" => deviating_move,
-      "fitness" => Map.get(result, :fitness),
-      "trace" => Keyword.get(opts, :trace),
-      "timestamp" => timestamp,
-      "status" => "observed"
-    }
+      {:ok, nil} ->
+        {:ok, DateTime.utc_now() |> DateTime.to_iso8601()}
 
-    path = Keyword.get(opts, :path, @default_path)
+      {:ok, ts} when is_binary(ts) ->
+        case DateTime.from_iso8601(ts) do
+          {:ok, dt, _offset} -> {:ok, DateTime.to_iso8601(dt)}
+          {:error, _} -> {:error, :invalid_timestamp}
+        end
 
-    with :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- File.write(path, Jason.encode!(record) <> "\n", [:append]) do
-      {:ok, record_id}
-    else
-      {:error, reason} -> {:error, {:write_failed, reason}}
+      {:ok, _} ->
+        {:error, :invalid_timestamp}
     end
   end
 

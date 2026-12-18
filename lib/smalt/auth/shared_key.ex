@@ -58,19 +58,27 @@ defmodule Smalt.Auth.SharedKey do
 
   # Prod/cluster refuses deterministic dev derivation (`smalt-dev-sb`).
   defp lookup_account_key(account) do
-    configured = Application.get_env(:smalt, :storage_account_keys, %{})
-
-    case Map.get(configured, account) do
-      key when is_binary(key) and key != "" ->
-        {:ok, key}
-
-      _ ->
-        if Application.get_env(:smalt, :env) == :prod or
-             Application.get_env(:smalt, :cluster) == true do
-          {:refuse, "AuthenticationFailed", "AccountKeyNotConfigured"}
-        else
-          EgressRouter.account_key(account)
+    case Application.get_env(:smalt, :storage_account_keys, %{}) do
+      map when is_map(map) ->
+        case Map.get(map, account) do
+          key when is_binary(key) and key != "" -> {:ok, key}
+          _ -> missing_account_key(account)
         end
+
+      nil ->
+        missing_account_key(account)
+
+      _invalid ->
+        {:refuse, "AuthenticationFailed", "AccountKeyNotConfigured"}
+    end
+  end
+
+  defp missing_account_key(account) do
+    if Application.get_env(:smalt, :env) == :prod or
+         Application.get_env(:smalt, :cluster) == true do
+      {:refuse, "AuthenticationFailed", "AccountKeyNotConfigured"}
+    else
+      EgressRouter.account_key(account)
     end
   end
 

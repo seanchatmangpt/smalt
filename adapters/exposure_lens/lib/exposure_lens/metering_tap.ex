@@ -32,11 +32,16 @@ defmodule ExposureLens.MeteringTap do
   def record_call(commitment_id, origin_class, count \\ 1, table \\ @table)
 
   def record_call(commitment_id, origin_class, count, table)
-      when origin_class in @valid_origins and is_integer(count) and count >= 0 do
+      when origin_class in @valid_origins and is_integer(count) and count >= 0 and is_atom(table) do
     start_table(table)
     key = {commitment_id, origin_class}
     new_total = :ets.update_counter(table, key, {2, count}, {key, 0})
     {:ok, new_total}
+  end
+
+  def record_call(_commitment_id, origin_class, _invalid_count, _table)
+      when origin_class in @valid_origins do
+    {:error, {0xE896, :invalid_call_count}}
   end
 
   def record_call(_commitment_id, _missing_or_invalid, _count, _table) do
@@ -92,16 +97,19 @@ defmodule ExposureLens.MeteringTap do
   def handle_telemetry_event(_event, measurements, metadata, %{
         commitment_id: cid,
         table: table
-      }) do
+      })
+      when is_map(measurements) and is_map(metadata) do
     origin = Map.get(metadata, :origin_class, :DIRECT)
     count = Map.get(measurements, :count, 1)
 
-    if origin in @valid_origins and is_integer(count) and count > 0 do
+    if origin in @valid_origins and is_integer(count) and count > 0 and is_atom(table) do
       _ = record_call(cid, origin, count, table)
     end
 
     :ok
   end
+
+  def handle_telemetry_event(_event, _measurements, _metadata, _config), do: :ok
 
   defp lookup_count(table, key) do
     case :ets.lookup(table, key) do

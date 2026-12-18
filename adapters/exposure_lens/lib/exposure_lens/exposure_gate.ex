@@ -15,7 +15,7 @@ defmodule ExposureLens.ExposureGate do
     {:ok, div(observed * 100_000, baseline)}
   end
 
-  def traffic_bps(observed, _baseline) when is_float(observed),
+  def traffic_bps(observed, baseline) when is_float(observed) or is_float(baseline),
     do: {:error, {0xE896, :binary_float_forbidden}}
 
   def traffic_bps(_, _), do: {:error, {0xE896, :invalid_integer_ratio}}
@@ -60,10 +60,15 @@ defmodule ExposureLens.ExposureGate do
           :ok | {:error, {non_neg_integer(), atom()}}
   def check_maturity_sum(short_12m, long_gt12m, total)
       when is_integer(short_12m) and is_integer(long_gt12m) and is_integer(total) do
-    if short_12m + long_gt12m == total do
-      :ok
-    else
-      {:error, {0xE896, :maturity_sum_mismatch}}
+    cond do
+      short_12m < 0 or long_gt12m < 0 or total < 0 ->
+        {:error, {0xE896, :invalid_maturity_amount}}
+
+      short_12m + long_gt12m == total ->
+        :ok
+
+      true ->
+        {:error, {0xE896, :maturity_sum_mismatch}}
     end
   end
 
@@ -75,22 +80,36 @@ defmodule ExposureLens.ExposureGate do
   def check_eu_switching_fee(now_utc, fee_minor, opts \\ [])
 
   def check_eu_switching_fee(now_utc, fee_minor, opts)
-      when is_binary(now_utc) and is_integer(fee_minor) do
-    with {:ok, now} <- ClockPort.from_iso8601(now_utc),
-         {:ok, cutoff} <- ClockPort.from_iso8601(ExposureLens.eu_data_act_cutoff_utc()) do
-      cond do
-        ClockPort.compare(now, cutoff) in [:eq, :gt] and fee_minor > 0 ->
-          {:error, {0xEA09, :eu_switching_fee_forbidden_post_cutoff}}
+      when is_binary(now_utc) and is_integer(fee_minor) and fee_minor >= 0 do
+    penalty = Keyword.get(opts, :early_termination_penalty_minor, 0)
 
-        Keyword.get(opts, :early_termination_penalty_minor, 0) > 0 and
-            not Keyword.get(opts, :recital_89_proportionality_verified, false) ->
-          {:error, {0xEA09, :missing_recital_89_proportionality_review}}
+    cond do
+      is_float(penalty) ->
+        {:error, {0xE896, :binary_float_forbidden}}
 
-        true ->
-          :ok
-      end
+      not is_integer(penalty) or penalty < 0 ->
+        {:error, {0xE896, :invalid_penalty_amount}}
+
+      true ->
+        with {:ok, now} <- ClockPort.from_iso8601(now_utc),
+             {:ok, cutoff} <- ClockPort.from_iso8601(ExposureLens.eu_data_act_cutoff_utc()) do
+          cond do
+            ClockPort.compare(now, cutoff) in [:eq, :gt] and fee_minor > 0 ->
+              {:error, {0xEA09, :eu_switching_fee_forbidden_post_cutoff}}
+
+            penalty > 0 and
+                not Keyword.get(opts, :recital_89_proportionality_verified, false) ->
+              {:error, {0xEA09, :missing_recital_89_proportionality_review}}
+
+            true ->
+              :ok
+          end
+        end
     end
   end
+
+  def check_eu_switching_fee(_now_utc, fee_minor, _opts) when is_float(fee_minor),
+    do: {:error, {0xE896, :binary_float_forbidden}}
 
   def check_eu_switching_fee(_, _, _), do: {:error, {0xE896, :invalid_fee_amount}}
 
@@ -101,7 +120,8 @@ defmodule ExposureLens.ExposureGate do
         renewal_cutoff_utc: cutoff_utc,
         auto_renewal_notice_days: notice_days,
         operator_acknowledged: acked
-      }) do
+      })
+      when is_integer(notice_days) and notice_days >= 0 and is_boolean(acked) do
     with {:ok, now} <- ClockPort.from_iso8601(now_utc),
          {:ok, cutoff} <- ClockPort.from_iso8601(cutoff_utc) do
       days_left = ClockPort.days_between(now, cutoff)
@@ -113,6 +133,10 @@ defmodule ExposureLens.ExposureGate do
       end
     end
   end
+
+  def check_auto_renewal_notice(%{auto_renewal_notice_days: notice_days})
+      when is_float(notice_days),
+      do: {:error, {0xE896, :binary_float_forbidden}}
 
   def check_auto_renewal_notice(_), do: {:error, {0xEA0D, :invalid_notice_record}}
 
@@ -144,13 +168,20 @@ defmodule ExposureLens.ExposureGate do
   def check_tax_and_credits(%{execution_moved_local: true, tax_nexus_reviewed: false}),
     do: {:error, {0xEA0F, :tax_nexus_review_required}}
 
+  def check_tax_and_credits(%{prepaid_credit_remaining_minor: rem}) when is_float(rem),
+    do: {:error, {0xE896, :binary_float_forbidden}}
+
+  def check_tax_and_credits(%{prepaid_credit_remaining_minor: rem})
+      when is_integer(rem) and rem < 0,
+      do: {:error, {0xE896, :invalid_credit_amount}}
+
   def check_tax_and_credits(%{
         prepaid_credit_remaining_minor: rem,
         prepaid_credit_expiry_utc: expiry_utc,
         now_utc: now_utc,
         credit_forfeiture_flagged: flagged
       })
-      when is_integer(rem) and rem > 0 do
+      when is_integer(rem) and rem > 0 and is_boolean(flagged) do
     with {:ok, now} <- ClockPort.from_iso8601(now_utc),
          {:ok, expiry} <- ClockPort.from_iso8601(expiry_utc) do
       if ClockPort.days_between(now, expiry) <= 90 and not flagged do
@@ -160,6 +191,13 @@ defmodule ExposureLens.ExposureGate do
       end
     end
   end
+
+  def check_tax_and_credits(%{
+        prepaid_credit_remaining_minor: rem,
+        credit_forfeiture_flagged: flagged
+      })
+      when is_integer(rem) and rem > 0 and not is_boolean(flagged),
+      do: {:error, {0xEA0F, :invalid_credit_record}}
 
   def check_tax_and_credits(_), do: :ok
 

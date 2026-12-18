@@ -31,9 +31,13 @@ defmodule Smalt.Identity.Scim do
 
   def ensure_tables do
     Enum.each([@users_table, @groups_table], fn t ->
-      case :ets.whereis(t) do
-        :undefined -> :ets.new(t, [:named_table, :public, :set, {:write_concurrency, true}])
-        _ -> :ok
+      if :ets.whereis(t) == :undefined do
+        try do
+          :ets.new(t, [:named_table, :public, :set, {:write_concurrency, true}])
+        rescue
+          e in ArgumentError ->
+            if :ets.whereis(t) == :undefined, do: reraise(e, __STACKTRACE__), else: :ok
+        end
       end
     end)
   end
@@ -44,12 +48,21 @@ defmodule Smalt.Identity.Scim do
     cond do
       is_binary(expected) and expected != "" ->
         case get_req_header(conn, "authorization") do
-          ["Bearer " <> token] ->
-            if byte_size(token) == byte_size(expected) and
-                 Plug.Crypto.secure_compare(token, expected) do
-              :ok
-            else
-              {:error, 401, "Invalid SCIM bearer token."}
+          [header] ->
+            case extract_bearer_token(header) do
+              {:ok, token} ->
+                if byte_size(token) == byte_size(expected) and
+                     Plug.Crypto.secure_compare(token, expected) do
+                  :ok
+                else
+                  {:error, 401, "Invalid SCIM bearer token."}
+                end
+
+              :empty ->
+                {:error, 401, "Missing Bearer token."}
+
+              :missing ->
+                {:error, 401, "Missing Bearer authorization header."}
             end
 
           _ ->
@@ -62,6 +75,21 @@ defmodule Smalt.Identity.Scim do
 
       true ->
         :ok
+    end
+  end
+
+  defp extract_bearer_token(header) when is_binary(header) do
+    case String.split(header, " ", parts: 2) do
+      [scheme, rest] ->
+        if String.downcase(scheme) == "bearer" do
+          token = String.trim(rest)
+          if token != "", do: {:ok, token}, else: :empty
+        else
+          :missing
+        end
+
+      _ ->
+        :missing
     end
   end
 
@@ -97,8 +125,7 @@ defmodule Smalt.Identity.Scim do
   end
 
   defp dispatch(conn, "DELETE", ["scim", "v2", "Users", id]) do
-    :ets.delete(@users_table, id)
-    send_resp(conn, 204, "")
+    delete_resource(conn, @users_table, id)
   end
 
   defp dispatch(conn, "GET", ["scim", "v2", "Groups"]) do
@@ -114,8 +141,7 @@ defmodule Smalt.Identity.Scim do
   end
 
   defp dispatch(conn, "DELETE", ["scim", "v2", "Groups", id]) do
-    :ets.delete(@groups_table, id)
-    send_resp(conn, 204, "")
+    delete_resource(conn, @groups_table, id)
   end
 
   defp dispatch(conn, _method, _path) do
@@ -141,16 +167,65 @@ defmodule Smalt.Identity.Scim do
     end
   end
 
+  defp delete_resource(conn, table, id) do
+    case :ets.take(table, id) do
+      [_] -> send_resp(conn, 204, "")
+      [] -> send_scim_error(conn, 404, "Resource #{id} not found.")
+    end
+  end
+
   defp create_resource(conn, table, schema) do
     with {:ok, raw, conn} <- read_body(conn),
          {:ok, body} <- Jason.decode(raw),
-         true <- is_map(body) do
-      id = body["id"] || Base.encode16(:crypto.strong_rand_bytes(12), case: :lower)
+         true <- is_map(body),
+         :ok <- validate_required_fields(body, schema),
+         {:ok, id} <- resolve_resource_id(body) do
       resource = body |> Map.put("id", id) |> Map.put_new("schemas", [schema])
       :ets.insert(table, {id, resource})
       send_scim_json(conn, 201, resource)
     else
+      {:error, detail} when is_binary(detail) -> send_scim_error(conn, 400, detail)
       _ -> send_scim_error(conn, 400, "Invalid SCIM JSON payload.")
+    end
+  end
+
+  defp validate_required_fields(body, "urn:ietf:params:scim:schemas:core:2.0:User") do
+    require_non_empty_string(body, "userName")
+  end
+
+  defp validate_required_fields(body, "urn:ietf:params:scim:schemas:core:2.0:Group") do
+    require_non_empty_string(body, "displayName")
+  end
+
+  defp validate_required_fields(_body, _schema), do: :ok
+
+  defp require_non_empty_string(body, field) do
+    case Map.get(body, field) do
+      val when is_binary(val) ->
+        if String.trim(val) != "",
+          do: :ok,
+          else: {:error, "Field '#{field}' must be a non-empty string."}
+
+      _ ->
+        {:error, "Missing or invalid required field '#{field}'."}
+    end
+  end
+
+  defp resolve_resource_id(body) do
+    case Map.fetch(body, "id") do
+      :error ->
+        {:ok, Base.encode16(:crypto.strong_rand_bytes(12), case: :lower)}
+
+      {:ok, nil} ->
+        {:ok, Base.encode16(:crypto.strong_rand_bytes(12), case: :lower)}
+
+      {:ok, id} when is_binary(id) ->
+        if String.trim(id) != "",
+          do: {:ok, id},
+          else: {:error, "Field 'id' must be a non-empty string."}
+
+      {:ok, _} ->
+        {:error, "Field 'id' must be a non-empty string."}
     end
   end
 

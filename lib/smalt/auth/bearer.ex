@@ -542,17 +542,28 @@ defmodule Smalt.Auth.Bearer do
   defp check_cosmos_rbac(claims, conn) do
     if String.starts_with?(conn.request_path, "/dbs") do
       case get_req_header(conn, "x-ms-cosmos-account") do
-        [account | _] when is_binary(account) and account != "" ->
-          principal_id = claims["oid"] || claims["sub"]
+        [raw] when is_binary(raw) ->
+          case String.trim(raw) do
+            "" ->
+              {:forbidden, "Forbidden",
+               "Missing required 'x-ms-cosmos-account' header for Cosmos RBAC authorization."}
 
-          if Smalt.Auth.CosmosRbac.authorized?(account, principal_id) do
-            :ok
-          else
-            {:forbidden, "Forbidden",
-             "Principal '#{principal_id}' does not have an assigned Cosmos sqlRoleAssignment on account '#{account}'."}
+            account ->
+              principal_id = claims["oid"] || claims["sub"]
+
+              if Smalt.Auth.CosmosRbac.authorized?(account, principal_id) do
+                :ok
+              else
+                {:forbidden, "Forbidden",
+                 "Principal '#{principal_id}' does not have an assigned Cosmos sqlRoleAssignment on account '#{account}'."}
+              end
           end
 
-        _ ->
+        [_, _ | _] ->
+          {:forbidden, "Forbidden",
+           "Ambiguous multiple 'x-ms-cosmos-account' headers for Cosmos RBAC authorization."}
+
+        [] ->
           if Application.get_env(:smalt, :env) == :prod or
                Application.get_env(:smalt, :cluster) == true or
                Application.get_env(:smalt, :strict_cosmos_rbac, false) do
@@ -561,6 +572,10 @@ defmodule Smalt.Auth.Bearer do
           else
             :ok
           end
+
+        _ ->
+          {:forbidden, "Forbidden",
+           "Missing required 'x-ms-cosmos-account' header for Cosmos RBAC authorization."}
       end
     else
       :ok
