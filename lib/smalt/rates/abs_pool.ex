@@ -70,12 +70,12 @@ defmodule Smalt.Rates.AbsPool do
            "tranche" => name,
            "principal_cents" => amt,
            "coupon_bps" => coupon,
-           "monthly_interest_cents" => div(amt * coupon, 10_000 * 12)
+           "monthly_interest_cents" => Integer.floor_div(amt * coupon, 10_000 * 12)
          }, acc + amt}
       end)
 
     pool_interest =
-      div(Enum.sum(for r <- rows, do: r["principal_cents"] * r["coupon_bps"]), 10_000 * 12)
+      Integer.floor_div(Enum.sum(for r <- rows, do: r["principal_cents"] * r["coupon_bps"]), 10_000 * 12)
 
     {init, [final]} = Enum.split(rows, -1)
     assigned = Enum.sum(for r <- init, do: r["monthly_interest_cents"])

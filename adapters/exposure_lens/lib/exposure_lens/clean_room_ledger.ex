@@ -22,7 +22,7 @@ defmodule ExposureLens.CleanRoomLedger do
       trademark_clone == true ->
         {:error, {0xEA0B, :trademark_ui_clone_forbidden}}
 
-      is_nil(adapter_id) or (is_binary(adapter_id) and String.trim(adapter_id) == "") ->
+      not is_binary(adapter_id) or String.trim(adapter_id) == "" ->
         {:error, {0xEA0B, :missing_adapter_id}}
 
       true ->

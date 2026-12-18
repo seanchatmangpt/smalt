@@ -82,8 +82,9 @@ defmodule Smalt.Treasury.Iso20022 do
     |> Enum.reduce_while({:ok, []}, fn [_, n], {:ok, acc} ->
       with {:ok, a} <- attr_amt(n, "Amt"),
            {:ok, ind} <- tag(n, "CdtDbtInd"),
+           {:ok, dir} <- parse_direction(ind),
            {:ok, e2e} <- tag(n, "EndToEndId") do
-        e = %{amount_cents: a, direction: if(ind == "CRDT", do: :credit, else: :debit), end_to_end_id: e2e}
+        e = %{amount_cents: a, direction: dir, end_to_end_id: e2e}
         {:cont, {:ok, [e | acc]}}
       else
         {:error, reason} -> {:halt, {:error, reason}}
@@ -96,6 +97,10 @@ defmodule Smalt.Treasury.Iso20022 do
   end
 
   def parse_camt053(_), do: {:error, :invalid_xml}
+
+  defp parse_direction("CRDT"), do: {:ok, :credit}
+  defp parse_direction("DBIT"), do: {:ok, :debit}
+  defp parse_direction(_), do: {:error, {:invalid, "CdtDbtInd"}}
 
   defp inner(xml, t) do
     case Regex.run(~r{<#{t}>(.*?)</#{t}>}s, xml) do

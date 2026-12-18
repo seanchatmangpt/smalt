@@ -10,12 +10,12 @@ defmodule Smalt.TaxSanctions.W8BenE do
   def validate(%{} = f) do
     errs =
       Enum.flat_map(@required, fn k -> if Map.get(f, k) in [nil, ""], do: [{:missing, k}], else: [] end) ++
-        status(f) ++ us(f) ++ treaty(f)
+        status(f) ++ us(f) ++ signed_on(f) ++ treaty(f)
 
     if errs == [], do: :ok, else: {:error, errs}
   end
 
-  defp status(%{chapter3_status: s}) when is_binary(s) and s not in @statuses,
+  defp status(%{chapter3_status: s}) when s not in [nil, ""] and (not is_binary(s) or s not in @statuses),
     do: [{:invalid, :chapter3_status}]
 
   defp status(_), do: []
@@ -24,7 +24,15 @@ defmodule Smalt.TaxSanctions.W8BenE do
     if String.upcase(String.trim(c)) in ["US", "USA"], do: [{:invalid, :us_entity_must_use_w9}], else: []
   end
 
+  defp us(%{country_of_incorporation: c}) when c not in [nil, ""],
+    do: [{:invalid, :country_of_incorporation}]
+
   defp us(_), do: []
+
+  defp signed_on(%{signed_on: %Date{}}), do: []
+  defp signed_on(%{signed_on: s}) when s in [nil, ""], do: []
+  defp signed_on(%{signed_on: _}), do: [{:invalid, :signed_on}]
+  defp signed_on(_), do: []
 
   defp treaty(%{treaty_country: c} = f) when not is_nil(c) and c != "" do
     cond do

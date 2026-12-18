@@ -141,25 +141,25 @@ defmodule ExposureLensTest do
 
     test "RW-ERRC-02 (0xEA0B): enforces clean-room spec digest and ToS flags" do
       assert {:error, {0xEA0B, :missing_clean_room_spec_digest}} ==
-               CleanRoomLedger.register_adapter(%{adapter_id: :a1, clean_room_spec_digest: "bad"})
+               CleanRoomLedger.register_adapter(%{adapter_id: "adapter-a1", clean_room_spec_digest: "bad"})
 
       assert {:error, {0xEA0B, :restricted_benchmark_publication}} ==
                CleanRoomLedger.register_adapter(%{
-                 adapter_id: :a1,
+                 adapter_id: "adapter-a1",
                  clean_room_spec_digest: @valid_digest,
                  publish_restricted_benchmark: true
                })
 
       assert {:error, {0xEA0B, :trademark_ui_clone_forbidden}} ==
                CleanRoomLedger.register_adapter(%{
-                 adapter_id: :a1,
+                 adapter_id: "adapter-a1",
                  clean_room_spec_digest: @valid_digest,
                  trademark_ui_clone: true
                })
 
       assert {:ok, %{status: :CLEAN_ROOM_VERIFIED}} =
                CleanRoomLedger.register_adapter(%{
-                 adapter_id: :a1,
+                 adapter_id: "adapter-a1",
                  clean_room_spec_digest: @valid_digest
                })
     end

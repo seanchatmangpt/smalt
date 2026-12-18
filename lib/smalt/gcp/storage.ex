@@ -91,17 +91,27 @@ defmodule Smalt.GCP.Storage do
   end
 
   def set_object_hold(st, bucket, name, opts) when is_map(opts) do
-    with {:ok, obj} <- get_object(st, bucket, name) do
+    with {:ok, obj} <- get_object(st, bucket, name),
+         {:ok, next_temp} <- resolve_hold_flag(opts, :temporary_hold, Map.get(obj, :temporary_hold, false)),
+         {:ok, next_event} <- resolve_hold_flag(opts, :event_based_hold, Map.get(obj, :event_based_hold, false)) do
       obj2 =
         obj
-        |> Map.put(:temporary_hold, Map.get(opts, :temporary_hold, Map.get(obj, :temporary_hold, false)))
-        |> Map.put(:event_based_hold, Map.get(opts, :event_based_hold, Map.get(obj, :event_based_hold, false)))
+        |> Map.put(:temporary_hold, next_temp)
+        |> Map.put(:event_based_hold, next_event)
 
       {:ok, put_in(st.objects[{bucket, name}], obj2), obj2}
     end
   end
 
-  def set_object_retention(st, bucket, name, retention_iso) when is_binary(retention_iso) or is_nil(retention_iso) do
+  defp resolve_hold_flag(opts, key, default) do
+    case Map.fetch(opts, key) do
+      :error -> {:ok, default}
+      {:ok, v} when is_boolean(v) -> {:ok, v}
+      {:ok, _} -> err(400, "invalid", "Invalid #{key}: must be a boolean.")
+    end
+  end
+
+  def set_object_retention(st, bucket, name, retention_iso) do
     with {:ok, obj} <- get_object(st, bucket, name),
          :ok <- validate_retention_update(Map.get(obj, :retention_expiration), retention_iso) do
       obj2 = Map.put(obj, :retention_expiration, retention_iso)

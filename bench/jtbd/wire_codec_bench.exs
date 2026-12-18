@@ -36,35 +36,61 @@ defmodule JtbdBench do
     :ok
   end
 
-  def measure(name, iterations, warmup, fun) do
-    for _ <- 1..warmup, do: fun.()
-
-    t_start = :erlang.monotonic_time(:nanosecond)
-
-    samples =
-      for _ <- 1..iterations do
+  def clock_probe(samples \\ 500) do
+    deltas =
+      for _ <- 1..samples do
         t0 = :erlang.monotonic_time(:nanosecond)
-        _ = fun.()
         t1 = :erlang.monotonic_time(:nanosecond)
         t1 - t0
       end
 
-    t_end = :erlang.monotonic_time(:nanosecond)
-    total_ns = max(t_end - t_start, 1)
-    ops_sec = iterations * 1_000_000_000.0 / total_ns
+    sorted = Enum.sort(deltas)
+    non_zero = Enum.filter(sorted, &(&1 > 0))
+    tick_ns = if non_zero == [], do: 0, else: hd(non_zero)
+    %{tick_ns: tick_ns, call_p50_ns: percentile(sorted, samples, 0.50)}
+  end
 
-    sorted = Enum.sort(samples)
-    p50_us = percentile(sorted, iterations, 0.50) / 1_000.0
-    p95_us = percentile(sorted, iterations, 0.95) / 1_000.0
-    p99_us = percentile(sorted, iterations, 0.99) / 1_000.0
+  def measure_noop(batches, batch_size, warmup_batches) do
+    measure("noop baseline (loop + fn call)", batches, batch_size, warmup_batches, 0.0, fn ->
+      :ok
+    end)
+  end
+
+  def measure(name, batches, batch_size, warmup_batches, noop_ns_per_op, fun) do
+    for _ <- 1..(warmup_batches * batch_size), do: fun.()
+
+    t_start = :erlang.monotonic_time(:nanosecond)
+
+    samples_ns_per_op =
+      for _ <- 1..batches do
+        t0 = :erlang.monotonic_time(:nanosecond)
+        for _ <- 1..batch_size, do: fun.()
+        t1 = :erlang.monotonic_time(:nanosecond)
+        (t1 - t0) / batch_size
+      end
+
+    t_end = :erlang.monotonic_time(:nanosecond)
+    total_ops = batches * batch_size
+    total_ns = max(t_end - t_start, 1)
+    ops_sec = total_ops * 1_000_000_000.0 / total_ns
+
+    sorted = Enum.sort(samples_ns_per_op)
+    p50_ns = percentile(sorted, batches, 0.50)
+    p95_ns = percentile(sorted, batches, 0.95)
+    p99_ns = percentile(sorted, batches, 0.99)
+    net_p50_us = max(p50_ns - noop_ns_per_op, 0.0) / 1_000.0
 
     %{
       name: name,
-      iterations: iterations,
+      batches: batches,
+      batch_size: batch_size,
+      total_ops: total_ops,
       ops_sec: ops_sec,
-      p50_us: p50_us,
-      p95_us: p95_us,
-      p99_us: p99_us
+      p50_ns: p50_ns,
+      p50_us: p50_ns / 1_000.0,
+      p95_us: p95_ns / 1_000.0,
+      p99_us: p99_ns / 1_000.0,
+      net_p50_us: net_p50_us
     }
   end
 
@@ -76,8 +102,9 @@ defmodule JtbdBench do
   def print_row(r) do
     IO.puts(
       String.pad_trailing(r.name, 42) <>
-        String.pad_leading(format_ops(r.ops_sec), 14) <>
+        String.pad_leading(format_ops(r.ops_sec), 12) <>
         String.pad_leading(:io_lib.format("~.2f", [r.p50_us]) |> IO.iodata_to_binary(), 10) <>
+        String.pad_leading(:io_lib.format("~.2f", [r.net_p50_us]) |> IO.iodata_to_binary(), 10) <>
         String.pad_leading(:io_lib.format("~.2f", [r.p95_us]) |> IO.iodata_to_binary(), 10) <>
         String.pad_leading(:io_lib.format("~.2f", [r.p99_us]) |> IO.iodata_to_binary(), 10)
     )
@@ -105,11 +132,64 @@ end
 spec_doc = "RFC 8949 + ExposureLens Phase 0 public specification v26.12.18"
 valid_ni = valid_sha512_uri.(spec_doc)
 
-# ── 1. RFC 8949 §4.2.1 Canonical CBOR assertions ──────────────────────────────
+# ── 1. RFC 8949 §4.2.1 Canonical CBOR assertions (byte-for-byte hex vectors) ──
 # Bytewise lexicographic ordering: 1000 (0x19 0x03 0xE8) < "a" (0x61 0x61)
 {:ok, ord_bytes} = WireCodec.encode_cbor(%{"a" => 1, 1000 => 2})
 expected_ord = <<0xA2, 0x19, 0x03, 0xE8, 0x02, 0x61, 0x61, 0x01>>
 JtbdBench.assert_eq(c, ord_bytes, expected_ord, "cbor_order_1000_lt_a")
+
+# RFC 8949 §4.2.1 / Appendix A exact hex vectors (shortest-length + bytewise sort)
+rfc8949_vectors = [
+  # Unsigned integer boundaries (major type 0)
+  {0, "00"},
+  {1, "01"},
+  {10, "0A"},
+  {23, "17"},
+  {24, "1818"},
+  {25, "1819"},
+  {100, "1864"},
+  {255, "18FF"},
+  {256, "190100"},
+  {1000, "1903E8"},
+  {65_535, "19FFFF"},
+  {65_536, "1A00010000"},
+  {1_000_000, "1A000F4240"},
+  {4_294_967_295, "1AFFFFFFFF"},
+  {4_294_967_296, "1B0000000100000000"},
+  {1_000_000_000_000, "1B000000E8D4A51000"},
+  # Negative integer boundaries (major type 1)
+  {-1, "20"},
+  {-10, "29"},
+  {-24, "37"},
+  {-25, "3818"},
+  {-100, "3863"},
+  {-256, "38FF"},
+  {-257, "390100"},
+  {-1000, "3903E7"},
+  {-65_536, "39FFFF"},
+  {-65_537, "3A00010000"},
+  # UTF-8 text strings (major type 3)
+  {"", "60"},
+  {"a", "6161"},
+  {"IETF", "6449455446"},
+  {"\"\\", "62225C"},
+  {"\u00FC", "62C3BC"},
+  {"\u6C34", "63E6B0B4"},
+  {"\u{10151}", "64F0908591"},
+  # Containers & RFC 8949 §4.2.1 bytewise lexicographic map key order
+  {[], "80"},
+  {%{}, "A0"},
+  {%{1 => 2, 3 => 4}, "A201020304"},
+  {%{"aa" => 1, "b" => 2}, "A261620262616101"},
+  {%{10 => 1, 24 => 2, -1 => 3, "a" => 4}, "A40A011818022003616104"},
+  {%{"a" => "A", "b" => "B", "c" => "C", "d" => "D", "e" => "E"},
+   "A56161614161626142616361436164614461656145"}
+]
+
+Enum.each(rfc8949_vectors, fn {term, expected_hex} ->
+  {:ok, encoded} = WireCodec.encode_cbor(term)
+  JtbdBench.assert_eq(c, Base.encode16(encoded), expected_hex, "rfc8949_vec_#{inspect(term)}")
+end)
 
 # Duplicate encoded key refusal (string "a" and atom :a both encode to 0x61 0x61)
 JtbdBench.assert_eq(
@@ -195,14 +275,60 @@ JtbdBench.assert_eq(
   "pccf_v2_non_binary"
 )
 
-# Tampered payload byte -> 0xE503
-<<prefix::binary-size(76), first_byte, rest::binary>> = frame_692
-tampered_frame = <<prefix::binary, Bitwise.bxor(first_byte, 0x01), rest::binary>>
+flip_bit = fn bin, offset, mask ->
+  <<pre::binary-size(^offset), b, post::binary>> = bin
+  <<pre::binary, Bitwise.bxor(b, mask), post::binary>>
+end
+
+# Short payload round-trip
+short_payload = <<1, 2, 3>>
+{:ok, frame_short} = WireCodec.encode_pccf_v2(short_payload)
+JtbdBench.assert_eq(c, byte_size(frame_short), 768, "pccf_v2_short_frame_size_768")
+JtbdBench.assert_eq(c, WireCodec.verify_pccf_v2(frame_short), {:ok, short_payload}, "pccf_v2_roundtrip_short")
+
+# Tampered payload bits: first (76), middle (422), and last (767) -> 0xE503
+tampered_frame = flip_bit.(frame_692, 76, 0x01)
 JtbdBench.assert_eq(
   c,
   WireCodec.verify_pccf_v2(tampered_frame),
   {:error, {0xE503, :pccf_digest_mismatch}},
-  "pccf_v2_tamper_refusal"
+  "pccf_v2_tamper_payload_first_refusal"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 76 + 346, 0x80)),
+  {:error, {0xE503, :pccf_digest_mismatch}},
+  "pccf_v2_tamper_payload_mid_refusal"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 767, 0x01)),
+  {:error, {0xE503, :pccf_digest_mismatch}},
+  "pccf_v2_tamper_payload_last_refusal"
+)
+
+# Tampered SHA-512 digest bits: first (8), middle (40), and last (71) -> 0xE503
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 8, 0x01)),
+  {:error, {0xE503, :pccf_digest_mismatch}},
+  "pccf_v2_tamper_digest_first_refusal"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 40, 0x40)),
+  {:error, {0xE503, :pccf_digest_mismatch}},
+  "pccf_v2_tamper_digest_mid_refusal"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 71, 0x80)),
+  {:error, {0xE503, :pccf_digest_mismatch}},
+  "pccf_v2_tamper_digest_last_refusal"
 )
 
 # Truncated frame -> 0xE501
@@ -214,8 +340,40 @@ JtbdBench.assert_eq(
   "pccf_v2_trunc_frame_refusal"
 )
 
-# Truncated payload length header (still 768B) -> 0xE501
+# Tampered length header (still 768B)
+# 1. Bit flip 692 (0x02B4) -> 693 (0x02B5) overflow -> 0xE501
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 75, 0x01)),
+  {:error, {0xE501, :pccf_truncated_payload}},
+  "pccf_v2_tamper_len_bitflip_overflow"
+)
+
+# 2. Bit flip 692 (0x02B4) -> 688 (0x02B0) short slice -> 0xE503 digest mismatch
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 75, 0x04)),
+  {:error, {0xE503, :pccf_digest_mismatch}},
+  "pccf_v2_tamper_len_bitflip_short"
+)
+
+# 3. Explicit len=0 -> 0xE503, len=0xFFFFFFFF -> 0xE501
 <<magic_and_digest::binary-size(72), _len::32, body::binary>> = frame_692
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(<<magic_and_digest::binary, 0::unsigned-big-32, body::binary>>),
+  {:error, {0xE503, :pccf_digest_mismatch}},
+  "pccf_v2_tamper_len_zero"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(<<magic_and_digest::binary, 0xFFFFFFFF::unsigned-big-32, body::binary>>),
+  {:error, {0xE501, :pccf_truncated_payload}},
+  "pccf_v2_tamper_len_u32_max"
+)
+
+# 4. Explicit len=693 -> 0xE501
 bad_len_frame = <<magic_and_digest::binary, 693::unsigned-big-32, body::binary>>
 JtbdBench.assert_eq(
   c,
@@ -224,7 +382,21 @@ JtbdBench.assert_eq(
   "pccf_v2_trunc_payload_len_refusal"
 )
 
-# Wrong magic -> 0xE501
+# Tampered magic: single-bit flips at byte 0 and byte 7 + full replacement -> 0xE501
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 0, 0x01)),
+  {:error, {0xE501, :invalid_pccf_frame}},
+  "pccf_v2_tamper_magic_bit_0"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_692, 7, 0x01)),
+  {:error, {0xE501, :invalid_pccf_frame}},
+  "pccf_v2_tamper_magic_bit_7"
+)
+
 bad_magic = <<"BADMAG\0\0", binary_part(frame_692, 8, 760)::binary>>
 JtbdBench.assert_eq(
   c,
@@ -264,6 +436,22 @@ JtbdBench.assert_eq(
   WireCodec.validate_ni_sha512(short_ni),
   {:error, {0xE882, :invalid_ni_sha512_length}},
   "ni_sha512_short"
+)
+
+long_ni = "ni:///sha-512;" <> String.duplicate("A", 87)
+JtbdBench.assert_eq(
+  c,
+  WireCodec.validate_ni_sha512(long_ni),
+  {:error, {0xE882, :invalid_ni_sha512_length}},
+  "ni_sha512_long"
+)
+
+non_urlsafe_ni = "ni:///sha-512;" <> String.duplicate("A", 83) <> "+/="
+JtbdBench.assert_eq(
+  c,
+  WireCodec.validate_ni_sha512(non_urlsafe_ni),
+  {:error, {0xE882, :invalid_ni_sha512_chars}},
+  "ni_sha512_non_urlsafe_b64"
 )
 
 JtbdBench.assert_eq(
@@ -379,45 +567,64 @@ canonical_payload_map = %{
 {:ok, sample_pccf} = WireCodec.encode_pccf_v2(sample_cbor)
 JtbdBench.assert_true(c, byte_size(sample_cbor) <= max_body, "sample_cbor_fits_pccf_692")
 
-n = 10_000
-w = 1_000
+# Verify canonical_payload_map starts with 1000 (0x19 0x03 0xE8) < "a" (0x61 0x61)
+expected_sample_prefix = <<0xA6, 0x19, 0x03, 0xE8, 0x6D, "int-key-first", 0x61, 0x61, 0x6F, "text-key-second">>
+JtbdBench.assert_eq(
+  c,
+  binary_part(sample_cbor, 0, byte_size(expected_sample_prefix)),
+  expected_sample_prefix,
+  "sample_cbor_canonical_prefix"
+)
+
+# Hoist refused adapter outside the timed closure so we don't benchmark Map.put
+restricted_adapter = Map.put(valid_adapter, :publish_restricted_benchmark, true)
+
+# Batched measurement to amortize :erlang.monotonic_time/1 tick quantization (~41.67ns on macOS ARM64)
+clock_info = JtbdBench.clock_probe(500)
+batches = 50
+batch_size = 500
+warmup_batches = 5
+
+noop_row = JtbdBench.measure_noop(batches, batch_size, warmup_batches)
+noop_ns = noop_row.p50_ns
 
 results = [
-  JtbdBench.measure("encode_cbor (canonical map, 1000 < \"a\")", n, w, fn ->
+  noop_row,
+  JtbdBench.measure("encode_cbor (canonical map, 1000 < \"a\")", batches, batch_size, warmup_batches, noop_ns, fn ->
     {:ok, _} = WireCodec.encode_cbor(canonical_payload_map)
   end),
-  JtbdBench.measure("encode_cbor (refuse duplicate key)", n, w, fn ->
+  JtbdBench.measure("encode_cbor (refuse duplicate key)", batches, batch_size, warmup_batches, noop_ns, fn ->
     {:error, {0xE501, :duplicate_cbor_map_key}} = WireCodec.encode_cbor(%{"a" => 1, :a => 2})
   end),
-  JtbdBench.measure("encode_cbor (refuse float 0xE896)", n, w, fn ->
+  JtbdBench.measure("encode_cbor (refuse float 0xE896)", batches, batch_size, warmup_batches, noop_ns, fn ->
     {:error, {0xE896, :binary_float_forbidden}} = WireCodec.encode_cbor(3.14)
   end),
-  JtbdBench.measure("encode_pccf_v2 (exact 692B max_body)", n, w, fn ->
+  JtbdBench.measure("encode_pccf_v2 (exact 692B max_body)", batches, batch_size, warmup_batches, noop_ns, fn ->
     {:ok, _} = WireCodec.encode_pccf_v2(payload_692)
   end),
-  JtbdBench.measure("verify_pccf_v2 (valid 768B round-trip)", n, w, fn ->
+  JtbdBench.measure("verify_pccf_v2 (valid 768B round-trip)", batches, batch_size, warmup_batches, noop_ns, fn ->
     {:ok, _} = WireCodec.verify_pccf_v2(frame_692)
   end),
-  JtbdBench.measure("verify_pccf_v2 (tamper refusal 0xE503)", n, w, fn ->
+  JtbdBench.measure("verify_pccf_v2 (tamper refusal 0xE503)", batches, batch_size, warmup_batches, noop_ns, fn ->
     {:error, {0xE503, :pccf_digest_mismatch}} = WireCodec.verify_pccf_v2(tampered_frame)
   end),
-  JtbdBench.measure("encode_aod2_footer (4,800B SHA-512)", n, w, fn ->
+  JtbdBench.measure("encode_aod2_footer (4,800B SHA-512)", batches, div(batch_size, 5), warmup_batches, noop_ns, fn ->
     _ = WireCodec.encode_aod2_footer(wal_bytes, 42)
   end),
-  JtbdBench.measure("validate_ni_sha512 (valid 100-char)", n, w, fn ->
+  JtbdBench.measure("validate_ni_sha512 (valid 100-char)", batches, batch_size, warmup_batches, noop_ns, fn ->
     :ok = WireCodec.validate_ni_sha512(valid_ni)
   end),
-  JtbdBench.measure("ClockPort.days_between (neg sub-day)", n, w, fn ->
+  JtbdBench.measure("ClockPort.days_between (neg sub-day)", batches, batch_size * 4, warmup_batches, noop_ns, fn ->
     -1 = ClockPort.days_between(t0, t_minus_1s)
   end),
-  JtbdBench.measure("CleanRoomLedger.register_adapter (ok)", n, w, fn ->
+  JtbdBench.measure("CleanRoomLedger.register_adapter (ok)", batches, batch_size, warmup_batches, noop_ns, fn ->
     {:ok, _} = CleanRoomLedger.register_adapter(valid_adapter)
   end),
-  JtbdBench.measure("CleanRoomLedger.register_adapter (0xEA0B)", n, w, fn ->
+  JtbdBench.measure("CleanRoomLedger.register_adapter (0xEA0B)", batches, batch_size, warmup_batches, noop_ns, fn ->
     {:error, {0xEA0B, :restricted_benchmark_publication}} =
-      CleanRoomLedger.register_adapter(Map.put(valid_adapter, :publish_restricted_benchmark, true))
+      CleanRoomLedger.register_adapter(restricted_adapter)
   end),
-  JtbdBench.measure("Cross-product E2E (Reg+CBOR+PCCF+AOD2+Clk)", div(n, 2), div(w, 2), fn ->
+  JtbdBench.measure("Cross-product E2E (Reg+CBOR+PCCF+AOD2+Clk)", batches, div(batch_size, 5), warmup_batches, noop_ns, fn ->
     {:ok, _reg} = CleanRoomLedger.register_adapter(valid_adapter)
     -1 = ClockPort.days_between(t0, t_minus_1s)
     {:ok, cbor} = WireCodec.encode_cbor(canonical_payload_map)
@@ -429,16 +636,18 @@ results = [
 
 IO.puts("=== JTBD-Armstrong-08: Wire Framing × ClockPort × Clean-Room Benchmark ===")
 IO.puts("Elixir: #{System.version()} | OTP: #{:erlang.system_info(:otp_release)} | Assertions passed: #{JtbdBench.count(c)}")
+IO.puts("Clock probe: min non-zero tick=#{clock_info.tick_ns}ns | back-to-back call p50=#{clock_info.call_p50_ns}ns | noop loop p50=#{Float.round(noop_ns, 1)}ns/op")
 IO.puts("Sample canonical CBOR bytes: #{byte_size(sample_cbor)} / 692 max_body | PccfV2: #{byte_size(sample_pccf)}B | AOD2: #{byte_size(aod2_footer)}B")
 IO.puts("")
 IO.puts(
   String.pad_trailing("Benchmark", 42) <>
-    String.pad_leading("ops/sec", 14) <>
+    String.pad_leading("ops/sec", 12) <>
     String.pad_leading("p50 µs", 10) <>
+    String.pad_leading("net µs", 10) <>
     String.pad_leading("p95 µs", 10) <>
     String.pad_leading("p99 µs", 10)
 )
-IO.puts(String.duplicate("-", 86))
+IO.puts(String.duplicate("-", 94))
 Enum.each(results, &JtbdBench.print_row/1)
-IO.puts(String.duplicate("-", 86))
+IO.puts(String.duplicate("-", 94))
 IO.puts("PASS (#{JtbdBench.count(c)} assertions, 0 failures)")

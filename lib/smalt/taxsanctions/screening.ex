@@ -36,7 +36,7 @@ defmodule Smalt.TaxSanctions.Screening do
 
   defp tokens(s) when is_binary(s) do
     s |> String.normalize(:nfd) |> String.replace(~r/\p{Mn}/u, "") |> String.upcase()
-    |> String.replace(~r/[^A-Z0-9 ]/, " ") |> String.split(" ", trim: true)
+    |> String.replace(~r/[^\p{L}\p{N} ]/u, " ") |> String.split(" ", trim: true)
   end
 
   defp tokens(_), do: []

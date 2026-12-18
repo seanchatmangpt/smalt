@@ -49,8 +49,85 @@ defmodule BenchStats do
     Enum.at(sorted, idx)
   end
 
+  def median(sorted) when is_list(sorted) and sorted != [] do
+    n = length(sorted)
+    mid = div(n, 2)
+    if rem(n, 2) == 1, do: Enum.at(sorted, mid), else: (Enum.at(sorted, mid - 1) + Enum.at(sorted, mid)) / 2.0
+  end
+
   def fmt_us(ns), do: :io_lib.format("~.2f", [ns / 1000.0]) |> IO.iodata_to_binary()
+  def fmt_ns(ns), do: :io_lib.format("~.1f", [ns * 1.0]) |> IO.iodata_to_binary()
   def fmt_rate(ops), do: ops |> round() |> Integer.to_string()
+end
+
+defmodule IndependentOracle do
+  @moduledoc """
+  Independent input-only reference calculation for AbsPool.price/3.
+  Never reads AbsPool.price's output maps to derive expected values.
+  Uses Integer.floor_div/2 to match the documented floor(...) rule for all signs.
+  """
+  @denom 120_000
+
+  def verify_price!(c, pool_id, principal_cents, tranches, rate_bps, rows) do
+    BenchAssert.assert_eq(c, length(rows), length(tranches), "row count #{pool_id}")
+
+    n = length(tranches)
+
+    # Compute expected tranche principal allocations from raw inputs only
+    {expected_items, total_alloc, total_num} =
+      tranches
+      |> Enum.with_index()
+      |> Enum.reduce({[], 0, 0}, fn {{name, share, spread}, idx}, {acc, allocated, num_sum} ->
+        amt =
+          if idx == n - 1 do
+            principal_cents - allocated
+          else
+            div(principal_cents * share, 10_000)
+          end
+
+        coupon = rate_bps + spread
+        num = amt * coupon
+        {[{name, amt, coupon, num} | acc], allocated + amt, num_sum + num}
+      end)
+
+    expected_items = Enum.reverse(expected_items)
+    BenchAssert.assert_eq(c, total_alloc, principal_cents, "input principal allocation sum #{pool_id}")
+
+    expected_pool_interest = Integer.floor_div(total_num, @denom)
+
+    # Verify exact floor-rounding invariant: 0 <= total_num - floor_div * 120_000 < 120_000
+    floor_rem = total_num - expected_pool_interest * @denom
+    BenchAssert.assert_true(c, floor_rem >= 0 and floor_rem < @denom, "floor remainder bounds #{pool_id} (rem=#{floor_rem})")
+
+    # Verify each non-final tranche individually against raw inputs, and final tranche gets exact remainder
+    non_final_expected_interest =
+      expected_items
+      |> Enum.take(n - 1)
+      |> Enum.reduce(0, fn {_name, _amt, _coupon, num}, s -> s + Integer.floor_div(num, @denom) end)
+
+    Enum.zip(rows, expected_items)
+    |> Enum.with_index()
+    |> Enum.each(fn {{row, {exp_name, exp_amt, exp_coupon, exp_num}}, idx} ->
+      BenchAssert.assert_eq(c, row["tranche"], exp_name, "tranche name #{pool_id}[#{idx}]")
+      BenchAssert.assert_true(c, is_integer(row["principal_cents"]) and row["principal_cents"] >= 0, "tranche principal non-neg int #{pool_id}[#{idx}]")
+      BenchAssert.assert_eq(c, row["principal_cents"], exp_amt, "tranche principal #{pool_id}/#{exp_name}")
+      BenchAssert.assert_eq(c, row["coupon_bps"], exp_coupon, "coupon_bps #{pool_id}/#{exp_name}")
+      BenchAssert.assert_true(c, is_integer(row["monthly_interest_cents"]), "tranche interest int #{pool_id}[#{idx}]")
+
+      exp_interest =
+        if idx == n - 1 do
+          expected_pool_interest - non_final_expected_interest
+        else
+          Integer.floor_div(exp_num, @denom)
+        end
+
+      BenchAssert.assert_eq(c, row["monthly_interest_cents"], exp_interest, "tranche interest #{pool_id}/#{exp_name}")
+    end)
+
+    # Also verify total principal & total interest against input-derived totals
+    BenchAssert.assert_eq(c, Enum.sum(for r <- rows, do: r["principal_cents"]), principal_cents, "principal reconciliation #{pool_id}")
+    BenchAssert.assert_eq(c, Enum.sum(for r <- rows, do: r["monthly_interest_cents"]), expected_pool_interest, "interest reconciliation #{pool_id}")
+  end
 end
 
 c = BenchAssert.init()
@@ -131,6 +208,7 @@ for {label, bad_tranches} <- [
       {"empty tranches", []},
       {"float share", [{"A", 5_000.0, 100}, {"B", 5_000, 200}]},
       {"float spread", [{"A", 5_000, 100.5}, {"B", 5_000, 200}]},
+      {"whole float spread 100.0", [{"A", 5_000, 100.0}, {"B", 5_000, 200}]},
       {"malformed tuple", [{"A", 10_000}]}
     ] do
   BenchAssert.assert_raises(
@@ -146,6 +224,50 @@ BenchAssert.assert_true(c, AbsPool.balanced?(valid_pool), "valid pool is balance
 BenchAssert.assert_true(c, not AbsPool.balanced?(%{"principal_cents" => 100, "receivables" => [%{"principal_cents" => 99}]}), "unbalanced pool rejected")
 BenchAssert.assert_true(c, not AbsPool.balanced?(%{"principal_cents" => 100.0, "receivables" => []}), "float principal balanced? false")
 BenchAssert.assert_true(c, not AbsPool.balanced?(nil), "nil balanced? false")
+
+# ---------------------------------------------------------------------------
+# 2b. Adversarial edge-case verification (independent oracle)
+# ---------------------------------------------------------------------------
+# Edge 1: principal = 1 cent across 5 equal tranches
+one_cent_pool = AbsPool.pool("ONE-CENT", 1, 5)
+BenchAssert.assert_true(c, AbsPool.balanced?(one_cent_pool), "1-cent 5-receivable pool is balanced")
+BenchAssert.assert_eq(c, Enum.map(one_cent_pool["receivables"], & &1["principal_cents"]), [1, 0, 0, 0, 0], "1-cent 5-receivable split")
+one_cent_tranches = [{"A1", 2_000, 100}, {"A2", 2_000, 150}, {"A3", 2_000, 200}, {"A4", 2_000, 250}, {"EQ", 2_000, 300}]
+one_cent_rows = AbsPool.price(one_cent_pool, one_cent_tranches, sofr_bps)
+IndependentOracle.verify_price!(c, "ONE-CENT", 1, one_cent_tranches, sofr_bps, one_cent_rows)
+BenchAssert.assert_eq(c, Enum.map(one_cent_rows, & &1["principal_cents"]), [0, 0, 0, 0, 1], "1-cent goes entirely to final tranche")
+
+# Edge 2: extreme spreads & negative coupons (exposes div/2 vs Integer.floor_div/2)
+neg_coupon_pool = %{"principal_cents" => 100}
+neg_coupon_tranches = [{"A", 5_000, -431}, {"B", 5_000, 100}]
+neg_coupon_rows = AbsPool.price(neg_coupon_pool, neg_coupon_tranches, 430)
+IndependentOracle.verify_price!(c, "NEG-COUPON-1", 100, neg_coupon_tranches, 430, neg_coupon_rows)
+# First tranche has amt*coupon = 50 * (-1) = -50; floor(-50 / 120_000) == -1 (NOT div == 0)
+BenchAssert.assert_eq(c, hd(neg_coupon_rows)["monthly_interest_cents"], -1, "floor(-50/120000) must be -1 for negative coupon")
+
+all_neg_tranches = [{"A", 5_000, -500}, {"B", 5_000, -500}]
+all_neg_rows = AbsPool.price(neg_coupon_pool, all_neg_tranches, 430)
+IndependentOracle.verify_price!(c, "ALL-NEG-COUPON", 100, all_neg_tranches, 430, all_neg_rows)
+BenchAssert.assert_eq(c, Enum.map(all_neg_rows, & &1["monthly_interest_cents"]), [-1, 0], "all-neg floor split sums to pool floor(-7000/120000) == -1")
+
+extreme_spread_tranches = [{"A", 4_000, -10_000}, {"B", 4_000, 100_000}, {"C", 2_000, -430}]
+extreme_spread_rows = AbsPool.price(valid_pool, extreme_spread_tranches, 430)
+IndependentOracle.verify_price!(c, "EXTREME-SPREAD", valid_pool["principal_cents"], extreme_spread_tranches, 430, extreme_spread_rows)
+
+neg_sofr_rows = AbsPool.price(valid_pool, valid_tranches, -500)
+IndependentOracle.verify_price!(c, "NEG-SOFR", valid_pool["principal_cents"], valid_tranches, -500, neg_sofr_rows)
+
+# Edge 3: duplicate tranche names (currently accepted as distinct positional rows)
+dup_tranches = [{"AAA", 5_000, 100}, {"AAA", 5_000, 200}]
+dup_rows = AbsPool.price(%{"principal_cents" => 1_000}, dup_tranches, 430)
+IndependentOracle.verify_price!(c, "DUP-NAMES", 1_000, dup_tranches, 430, dup_rows)
+
+# Edge 4: huge institutional pools (arbitrary-precision integer math, $100T and 10^20 cents)
+for {label, huge_p} <- [{"HUGE-100T", 10_000_000_000_000_000}, {"HUGE-1E20", 100_000_000_000_000_000_000}] do
+  huge_tranches = [{"AAA", 7_000, 110}, {"BBB", 2_000, 240}, {"EQ", 1_000, 600}]
+  huge_rows = AbsPool.price(%{"principal_cents" => huge_p}, huge_tranches, sofr_bps)
+  IndependentOracle.verify_price!(c, label, huge_p, huge_tranches, sofr_bps, huge_rows)
+end
 
 # ---------------------------------------------------------------------------
 # 3. Build 2,500-case ABS Pool x Reference Rates workload
@@ -193,33 +315,16 @@ for {pool, tranches, rate} <- Enum.take(workloads, 200) do
   _ = AbsPool.price(pool, tranches, rate)
 end
 
-# Timed waterfall pricing + exact reconciliation loop
+# Timed waterfall pricing + independent input-only reconciliation loop
 t_start = :erlang.monotonic_time(:nanosecond)
 
-latencies_ns =
+checked_latencies_ns =
   for {pool, tranches, rate} <- workloads do
     t0 = :erlang.monotonic_time(:nanosecond)
     rows = AbsPool.price(pool, tranches, rate)
     t1 = :erlang.monotonic_time(:nanosecond)
 
-    p = pool["principal_cents"]
-    principal_sum = Enum.sum(for r <- rows, do: r["principal_cents"])
-    BenchAssert.assert_eq(c, principal_sum, p, "principal reconciliation #{pool["pool_id"]}")
-
-    expected_pool_interest =
-      div(Enum.sum(for r <- rows, do: r["principal_cents"] * r["coupon_bps"]), 120_000)
-
-    interest_sum = Enum.sum(for r <- rows, do: r["monthly_interest_cents"])
-    BenchAssert.assert_eq(c, interest_sum, expected_pool_interest, "interest reconciliation #{pool["pool_id"]}")
-
-    # Verify coupon math & non-negative integer principal
-    Enum.zip(rows, tranches)
-    |> Enum.each(fn {r, {name, _share, spread}} ->
-      BenchAssert.assert_eq(c, r["tranche"], name, "tranche name #{pool["pool_id"]}")
-      BenchAssert.assert_true(c, is_integer(r["principal_cents"]) and r["principal_cents"] >= 0, "tranche principal non-neg int")
-      BenchAssert.assert_true(c, is_integer(r["monthly_interest_cents"]), "tranche interest int")
-      BenchAssert.assert_eq(c, r["coupon_bps"], rate + spread, "coupon_bps #{pool["pool_id"]}/#{name}")
-    end)
+    IndependentOracle.verify_price!(c, pool["pool_id"], pool["principal_cents"], tranches, rate, rows)
 
     t1 - t0
   end
@@ -231,9 +336,32 @@ default_rows = AbsPool.price(valid_pool, valid_tranches)
 explicit_rows = AbsPool.price(valid_pool, valid_tranches, NyFed.latest_bps(:sofr))
 BenchAssert.assert_eq(c, default_rows, explicit_rows, "default sofr_bps uses NyFed.latest_bps(:sofr)")
 
-# Pure pricing throughput (without assertion overhead inside timed window)
-t_pure_start = :erlang.monotonic_time(:nanosecond)
+# Measure monotonic clock overhead & minimum positive tick
+clock_probes =
+  for _ <- 1..1_000 do
+    t0 = :erlang.monotonic_time(:nanosecond)
+    :erlang.monotonic_time(:nanosecond) - t0
+  end
 
+clock_overhead_ns = clock_probes |> Enum.sort() |> BenchStats.median()
+min_pos_tick_ns = clock_probes |> Enum.filter(&(&1 > 0)) |> Enum.min()
+
+# Batch-timed pure pricing throughput (NO per-call clock reads, NO list allocation inside timed region)
+n_batches = 20
+
+batch_ops_per_sec =
+  for _ <- 1..n_batches do
+    t0 = :erlang.monotonic_time(:nanosecond)
+    Enum.each(workloads, fn {pool, tranches, rate} -> AbsPool.price(pool, tranches, rate) end)
+    elapsed_ns = :erlang.monotonic_time(:nanosecond) - t0
+    n_runs / (elapsed_ns / 1_000_000_000.0)
+  end
+
+sorted_batch_ops = Enum.sort(batch_ops_per_sec)
+median_batch_ops = BenchStats.median(sorted_batch_ops)
+mean_ns_per_call = 1_000_000_000.0 / median_batch_ops
+
+# Single-call sampled latency (explicitly labeled as INCLUDING per-call timer overhead)
 pure_latencies_ns =
   for {pool, tranches, rate} <- workloads do
     t0 = :erlang.monotonic_time(:nanosecond)
@@ -241,39 +369,35 @@ pure_latencies_ns =
     :erlang.monotonic_time(:nanosecond) - t0
   end
 
-t_pure_end = :erlang.monotonic_time(:nanosecond)
-
-# Compute stats
 sorted_pure = Enum.sort(pure_latencies_ns)
-total_pure_ns = Enum.sum(pure_latencies_ns)
-wall_pure_s = (t_pure_end - t_pure_start) / 1_000_000_000.0
-ops_per_sec_pure = n_runs / wall_pure_s
-
-sorted_checked = Enum.sort(latencies_ns)
+sorted_checked = Enum.sort(checked_latencies_ns)
 wall_checked_s = (t_end - t_start) / 1_000_000_000.0
 ops_per_sec_checked = n_runs / wall_checked_s
 
 IO.puts("=================================================================")
 IO.puts("JTBD-Armstrong-07: ABS Pool x Reference Rates Benchmark")
 IO.puts("=================================================================")
-IO.puts("Runs (waterfall pricing):   #{n_runs}")
+IO.puts("Runs (waterfall pricing):   #{n_runs} (batch: #{n_batches}x#{n_runs} = #{n_batches * n_runs} calls)")
 IO.puts("NyFed.latest_bps(:sofr):    #{sofr_bps} bps")
 IO.puts("NyFed.latest_bps(:effr):    #{effr_bps} bps")
 IO.puts("Total assertions passed:    #{BenchAssert.count(c)}")
+IO.puts("Timer probe (back-to-back): median #{BenchStats.fmt_ns(clock_overhead_ns)} ns, min positive tick #{min_pos_tick_ns} ns")
 IO.puts("-----------------------------------------------------------------")
-IO.puts("Pure AbsPool.price/3 (timed, no per-run assertions):")
-IO.puts("  Wall time:  #{:io_lib.format("~.3f", [wall_pure_s * 1000.0])} ms (sum call time: #{BenchStats.fmt_us(total_pure_ns)} us)")
-IO.puts("  Throughput: #{BenchStats.fmt_rate(ops_per_sec_pure)} ops/sec")
+IO.puts("Batch-timed pure AbsPool.price/3 (no per-call timer, no list build):")
+IO.puts("  Median throughput: #{BenchStats.fmt_rate(median_batch_ops)} ops/sec (#{BenchStats.fmt_ns(mean_ns_per_call)} ns/call)")
+IO.puts("  Min batch ops/sec: #{BenchStats.fmt_rate(hd(sorted_batch_ops))} ops/sec")
+IO.puts("  Max batch ops/sec: #{BenchStats.fmt_rate(List.last(sorted_batch_ops))} ops/sec")
+IO.puts("-----------------------------------------------------------------")
+IO.puts("Single-call sampled latency (INCLUDES ~#{BenchStats.fmt_ns(clock_overhead_ns)} ns timer overhead):")
 IO.puts("  min:        #{BenchStats.fmt_us(hd(sorted_pure))} us")
 IO.puts("  p50:        #{BenchStats.fmt_us(BenchStats.percentile(sorted_pure, 50))} us")
 IO.puts("  p95:        #{BenchStats.fmt_us(BenchStats.percentile(sorted_pure, 95))} us")
 IO.puts("  p99:        #{BenchStats.fmt_us(BenchStats.percentile(sorted_pure, 99))} us")
 IO.puts("  max:        #{BenchStats.fmt_us(List.last(sorted_pure))} us")
 IO.puts("-----------------------------------------------------------------")
-IO.puts("AbsPool.price/3 (call latency inside full reconciliation pass):")
-IO.puts("  Wall time:  #{:io_lib.format("~.3f", [wall_checked_s * 1000.0])} ms (incl. assertions)")
-IO.puts("  Throughput: #{BenchStats.fmt_rate(ops_per_sec_checked)} ops/sec (incl. assertions)")
-IO.puts("  p50:        #{BenchStats.fmt_us(BenchStats.percentile(sorted_checked, 50))} us")
-IO.puts("  p95:        #{BenchStats.fmt_us(BenchStats.percentile(sorted_checked, 95))} us")
-IO.puts("  p99:        #{BenchStats.fmt_us(BenchStats.percentile(sorted_checked, 99))} us")
+IO.puts("Full reconciliation pass (incl. IndependentOracle assertions):")
+IO.puts("  Wall time:  #{:io_lib.format("~.3f", [wall_checked_s * 1000.0])} ms")
+IO.puts("  Throughput: #{BenchStats.fmt_rate(ops_per_sec_checked)} ops/sec")
+IO.puts("  Inner price/3 call (incl. timer overhead): p50 #{BenchStats.fmt_us(BenchStats.percentile(sorted_checked, 50))} us, p95 #{BenchStats.fmt_us(BenchStats.percentile(sorted_checked, 95))} us, p99 #{BenchStats.fmt_us(BenchStats.percentile(sorted_checked, 99))} us")
+IO.puts("Note: duplicate tranche names are currently accepted by AbsPool.price/3 as positional rows.")
 IO.puts("=================================================================")

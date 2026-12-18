@@ -59,29 +59,39 @@ defmodule ExposureLens.DossierServer do
     aod2_path = Keyword.get(opts, :aod2_path)
 
     state =
-      case recover_from_wal(wal_path) do
+      case recover_from_wal(wal_path, aod2_path) do
         {:ok, recovered} ->
-          %{recovered | wal_path: wal_path, aod2_path: aod2_path}
+          {:ok, %{recovered | wal_path: wal_path, aod2_path: aod2_path}}
 
         :none ->
-          %__MODULE__{
-            dossier_id: Keyword.fetch!(opts, :dossier_id),
-            original_signatory: Keyword.fetch!(opts, :original_signatory),
-            reviewing_executive: Keyword.get(opts, :reviewing_executive),
-            assurance_principal: Keyword.get(opts, :assurance_principal),
-            preservation_hold_active: Keyword.get(opts, :preservation_hold_active, false),
-            worm_parity_verified: Keyword.get(opts, :worm_parity_verified, false),
-            gdpr_art28_receipt_verified: Keyword.get(opts, :gdpr_art28_receipt_verified, false),
-            key_exportable_verified: Keyword.get(opts, :key_exportable_verified, false),
-            idp_fallback_tested: Keyword.get(opts, :idp_fallback_tested, false),
-            source_graph_sha512: Keyword.get(opts, :source_graph_sha512),
-            wal_path: wal_path,
-            aod2_path: aod2_path
-          }
+          {:ok,
+           %__MODULE__{
+             dossier_id: Keyword.fetch!(opts, :dossier_id),
+             original_signatory: Keyword.fetch!(opts, :original_signatory),
+             reviewing_executive: Keyword.get(opts, :reviewing_executive),
+             assurance_principal: Keyword.get(opts, :assurance_principal),
+             preservation_hold_active: Keyword.get(opts, :preservation_hold_active, false),
+             worm_parity_verified: Keyword.get(opts, :worm_parity_verified, false),
+             gdpr_art28_receipt_verified: Keyword.get(opts, :gdpr_art28_receipt_verified, false),
+             key_exportable_verified: Keyword.get(opts, :key_exportable_verified, false),
+             idp_fallback_tested: Keyword.get(opts, :idp_fallback_tested, false),
+             source_graph_sha512: Keyword.get(opts, :source_graph_sha512),
+             wal_path: wal_path,
+             aod2_path: aod2_path
+           }}
+
+        {:error, _} = err ->
+          err
       end
 
-    persist_wal(state)
-    {:ok, state}
+    case state do
+      {:ok, s} ->
+        persist_wal(s)
+        {:ok, s}
+
+      {:error, reason} ->
+        {:stop, reason}
+    end
   end
 
   @impl true
@@ -273,12 +283,53 @@ defmodule ExposureLens.DossierServer do
     end
   end
 
-  defp recover_from_wal(nil), do: :none
+  defp recover_from_wal(nil, _aod2_path), do: :none
 
-  defp recover_from_wal(path) do
-    case File.read(path) do
-      {:ok, bin} -> {:ok, :erlang.binary_to_term(bin, [:safe])}
-      {:error, _} -> :none
+  defp recover_from_wal(wal_path, aod2_path) do
+    case File.read(wal_path) do
+      {:ok, bin} ->
+        with :ok <- verify_aod2_if_present(bin, aod2_path),
+             {:ok, term} <- safe_decode_wal(bin) do
+          {:ok, term}
+        end
+
+      {:error, :enoent} ->
+        :none
+
+      {:error, _reason} ->
+        {:error, {0xE503, :corrupt_wal}}
+    end
+  end
+
+  defp safe_decode_wal(bin) do
+    case :erlang.binary_to_term(bin, [:safe]) do
+      %__MODULE__{} = state -> {:ok, state}
+      _ -> {:error, {0xE503, :corrupt_wal}}
+    end
+  rescue
+    ArgumentError -> {:error, {0xE503, :corrupt_wal}}
+  end
+
+  defp verify_aod2_if_present(_wal_bin, nil), do: :ok
+
+  defp verify_aod2_if_present(wal_bin, aod2_path) do
+    case File.read(aod2_path) do
+      {:ok, <<"AOD2\0\0\0\0", _epoch::unsigned-big-64, digest::binary-size(64), _pad::binary>> = footer}
+      when byte_size(footer) == 4_800 ->
+        if :crypto.hash(:sha512, wal_bin) == digest do
+          :ok
+        else
+          {:error, {0xE503, :wal_aod2_digest_mismatch}}
+        end
+
+      {:ok, _bad_footer} ->
+        {:error, {0xE503, :wal_aod2_digest_mismatch}}
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, _reason} ->
+        {:error, {0xE503, :wal_aod2_digest_mismatch}}
     end
   end
 end

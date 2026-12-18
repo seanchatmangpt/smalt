@@ -8,9 +8,9 @@ unless Code.ensure_loaded?(Plug.Conn) do
   defmodule Plug.Conn do
     defstruct method: "GET", request_path: "/", query_string: "", req_headers: []
 
-    def get_req_header(%__MODULE__{req_headers: headers}, key) do
-      down = String.downcase(key)
-      for {k, v} <- headers, String.downcase(k) == down, do: v
+    # Match real Plug.Conn.get_req_header/2: exact case-sensitive binary match.
+    def get_req_header(%__MODULE__{req_headers: headers}, key) when is_binary(key) do
+      for {^key, value} <- headers, do: value
     end
   end
 end
@@ -315,7 +315,35 @@ defmodule SigV4Bench do
 
     # UNSIGNED-PAYLOAD & STREAMING-* payload headers accepted
     c_unsigned = make_conn("PUT", "/obj", "", "anything", "s3", include_payload_hash: true, payload_hash: "UNSIGNED-PAYLOAD")
-    n = assert_eq!(SigV4.verify(c_unsigned, "anything", @creds, now: @now), {:ok, @akid}, "UNSIGNED-PAYLOAD accepted", n)
+    n = assert_eq!(SigV4.verify(c_unsigned, "different-body", @creds, now: @now), {:ok, @akid}, "UNSIGNED-PAYLOAD accepts different body", n)
+    tampered_unsigned_hdrs =
+      Enum.map(c_unsigned.req_headers, fn
+        {"authorization", auth} -> {"authorization", String.slice(auth, 0..-2//1) <> flip_hex(String.last(auth))}
+        pair -> pair
+      end)
+    n = assert_eq!(SigV4.verify(%{c_unsigned | req_headers: tampered_unsigned_hdrs}, "different-body", @creds, now: @now), {:error, :mismatch}, "UNSIGNED-PAYLOAD tampered sig refused", n)
+    hdrs_no_ph = [{"host", "localhost"}, {"x-amz-date", @amz_date}]
+    auth_unsigned_no_hdr =
+      SigV4.sign(%{
+        method: "PUT",
+        path: "/obj",
+        query: "",
+        headers: hdrs_no_ph,
+        body: "anything",
+        payload_hash: "UNSIGNED-PAYLOAD",
+        access_key_id: @akid,
+        secret: @secret,
+        region: @region,
+        service: "s3",
+        amz_date: @amz_date
+      })
+    c_unsigned_no_hdr = %Plug.Conn{
+      method: "PUT",
+      request_path: "/obj",
+      query_string: "",
+      req_headers: hdrs_no_ph ++ [{"authorization", auth_unsigned_no_hdr}]
+    }
+    n = assert_eq!(SigV4.verify(c_unsigned_no_hdr, "anything", @creds, now: @now), {:error, :mismatch}, "UNSIGNED-PAYLOAD w/o header refused", n)
     c_stream = make_conn("PUT", "/obj", "", "chunked", "s3", include_payload_hash: true, payload_hash: "STREAMING-AWS4-HMAC-SHA256-PAYLOAD")
     n = assert_eq!(SigV4.verify(c_stream, "chunked", @creds, now: @now), {:ok, @akid}, "STREAMING-* accepted", n)
 
@@ -332,12 +360,12 @@ defmodule SigV4Bench do
     # 5. Short credential date prefix refusal
     n = assert_eq!(build_short_date_fn().(), {:error, :mismatch}, "short credential date prefix refused", n)
 
-    # 6. Clock-skew refusal (boundary 900 ok, 901 refused, -901 refused, custom max_skew)
+    # 6. Clock-skew refusal (boundary 900 ok, expired/future 901s refused, custom max_skew)
     c_skew = make_conn("GET", "/item", "", "", "s3")
-    n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now + 900), {:ok, @akid}, "clock-skew +900s accepted", n)
-    n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now - 900), {:ok, @akid}, "clock-skew -900s accepted", n)
-    n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now + 901), {:error, :mismatch}, "clock-skew +901s refused", n)
-    n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now - 901), {:error, :mismatch}, "clock-skew -901s refused", n)
+    n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now + 900), {:ok, @akid}, "clock-skew expired +900s accepted", n)
+    n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now - 900), {:ok, @akid}, "clock-skew future -900s accepted", n)
+    n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now + 901), {:error, :mismatch}, "clock-skew expired (now=@now+901) refused", n)
+    n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now - 901), {:error, :mismatch}, "clock-skew future x-amz-date (+901s ahead of now) refused", n)
     n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now + 61, max_skew: 60), {:error, :mismatch}, "custom max_skew refused", n)
     n = assert_eq!(SigV4.verify(c_skew, "", @creds, now: @now + 999_999, max_skew: :infinity), {:ok, @akid}, "infinity max_skew accepted", n)
 
@@ -345,6 +373,45 @@ defmodule SigV4Bench do
     n = assert_eq!(SigV4.verify(%Plug.Conn{method: "GET", request_path: "/"}, "", @creds, now: @now), {:error, :missing}, "missing auth refused", n)
     n = assert_eq!(SigV4.verify(c_skew, "", %{}, now: @now), {:error, :unknown_key}, "unknown key refused", n)
     n = assert_eq!(SigV4.verify(%Plug.Conn{method: "GET", request_path: "/", req_headers: [{"authorization", "Bearer foo"}]}, "", @creds, now: @now), {:error, :malformed}, "malformed auth refused", n)
+
+    # 8. Real Plug.Conn case-sensitivity & duplicate header refusal
+    auth_skew = c_skew.req_headers |> List.keyfind("authorization", 0) |> elem(1)
+    c_mixed = %Plug.Conn{
+      method: "GET",
+      request_path: "/item",
+      query_string: "",
+      req_headers: [{"Host", "localhost"}, {"X-Amz-Date", @amz_date}, {"Authorization", auth_skew}]
+    }
+    n = assert_eq!(SigV4.verify(c_mixed, "", @creds, now: @now), {:error, :missing}, "mixed-case headers refused (real Plug.Conn semantics)", n)
+    n = assert_eq!(SigV4.verify(%{c_skew | req_headers: c_skew.req_headers ++ [{"authorization", auth_skew}]}, "", @creds, now: @now), {:error, :malformed}, "duplicate authorization refused", n)
+    n = assert_eq!(SigV4.verify(%{c_skew | req_headers: c_skew.req_headers ++ [{"x-amz-date", @amz_date}]}, "", @creds, now: @now), {:error, :malformed}, "duplicate x-amz-date refused", n)
+    ph_hello = SigV4.sha256_hex("hello")
+    c_dup_ph_base = make_conn("PUT", "/item", "", "hello", "s3", include_payload_hash: true, payload_hash: ph_hello)
+    c_dup_ph = %{c_dup_ph_base | req_headers: c_dup_ph_base.req_headers ++ [{"x-amz-content-sha256", "UNSIGNED-PAYLOAD"}]}
+    n = assert_eq!(SigV4.verify(c_dup_ph, "hello", @creds, now: @now), {:error, :malformed}, "duplicate x-amz-content-sha256 refused", n)
+
+    # 9. Duplicate query params & percent-encoding (+, ~, %7E, %2F, %2B, %20)
+    n = assert_eq!(SigV4.canonical_query("a=2&a=1&b=3&a=0"), "a=0&a=1&a=2&b=3", "duplicate query params sorted by key then value", n)
+    n = assert_eq!(SigV4.canonical_query("a=&a=1"), "a=&a=1", "duplicate query param empty value sorts first", n)
+    n = assert_eq!(SigV4.canonical_query("k=a+b&m=~&n=%7E&p=%2F&q=%2B"), "k=a%20b&m=~&n=~&p=%2F&q=%2B", "query percent-encoding + ~ %7E %2F %2B", n)
+    cr_s3_pct = SigV4.canonical_request("GET", "/a%2Fb/c~d/e+f/g%20h", "", [{"host", "h"}], ["host"], empty_sha, "s3")
+    cr_sqs_pct = SigV4.canonical_request("GET", "/a%2Fb/c~d/e+f/g%20h", "", [{"host", "h"}], ["host"], empty_sha, "sqs")
+    n = assert_eq!(Enum.at(String.split(cr_s3_pct, "\n"), 1), "/a%2Fb/c~d/e%2Bf/g%20h", "s3 path %2F ~ + %20", n)
+    n = assert_eq!(Enum.at(String.split(cr_sqs_pct, "\n"), 1), "/a%252Fb/c~d/e%252Bf/g%2520h", "sqs path %2F ~ + %20 double-encoded", n)
+
+    # 10. Wrong region / service / access key refused
+    replace_auth = fn conn, from, to ->
+      hdrs =
+        Enum.map(conn.req_headers, fn
+          {"authorization", a} -> {"authorization", String.replace(a, from, to)}
+          pair -> pair
+        end)
+      %{conn | req_headers: hdrs}
+    end
+    n = assert_eq!(SigV4.verify(replace_auth.(c_skew, "/us-east-1/", "/eu-west-1/"), "", @creds, now: @now), {:error, :mismatch}, "wrong region refused", n)
+    n = assert_eq!(SigV4.verify(replace_auth.(c_skew, "/s3/", "/sqs/"), "", @creds, now: @now), {:error, :mismatch}, "wrong service refused", n)
+    n = assert_eq!(SigV4.verify(replace_auth.(c_skew, @akid <> "/", "OTHERKEY/"), "", @creds, now: @now), {:error, :unknown_key}, "wrong access key (unknown) refused", n)
+    n = assert_eq!(SigV4.verify(replace_auth.(c_skew, @akid <> "/", "OTHERKEY/"), "", Map.put(@creds, "OTHERKEY", "otherSecret"), now: @now), {:error, :mismatch}, "wrong access key (known, wrong secret) refused", n)
 
     n
   end

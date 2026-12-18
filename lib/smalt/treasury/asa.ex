@@ -28,6 +28,11 @@ defmodule Smalt.Treasury.Asa do
     %{"token" => auth["token"], "result" => result, "reasons" => if(over, do: ["TIMEOUT" | reasons], else: reasons), "elapsed_us" => el}
   end
 
+  def decide(auth, _rule) do
+    token = if is_map(auth), do: auth["token"], else: nil
+    %{"token" => token, "result" => "DECLINED", "reasons" => ["INVALID_INPUT"], "elapsed_us" => 0}
+  end
+
   defp merchant_country(%{"merchant" => %{} = m}), do: m["country"]
   defp merchant_country(_), do: nil
 

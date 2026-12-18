@@ -34,27 +34,42 @@ defmodule TreasuryBench do
     Enum.at(sorted, idx)
   end
 
+  defp tight_loop(0, _fun), do: :ok
+  defp tight_loop(i, fun) do
+    fun.(i)
+    tight_loop(i - 1, fun)
+  end
+
   def run_bench(name, warmup, iterations, fun) do
-    for i <- 1..warmup, do: fun.(i)
+    tight_loop(warmup, fun)
+    :erlang.garbage_collect()
 
-    {t_total_start, samples_ns} =
-      {System.monotonic_time(:nanosecond),
-       for i <- 1..iterations do
-         t0 = System.monotonic_time(:nanosecond)
-         fun.(i)
-         System.monotonic_time(:nanosecond) - t0
-       end}
+    # Pass 1: clean wall-clock throughput (no per-op clock calls, no sample list consing)
+    t_wall_start = System.monotonic_time(:nanosecond)
+    tight_loop(iterations, fun)
+    wall_ns = System.monotonic_time(:nanosecond) - t_wall_start
+    wall_s = wall_ns / 1_000_000_000
+    ops_sec = iterations / wall_s
+    avg_us = wall_ns / iterations / 1000
 
-    total_ns = System.monotonic_time(:nanosecond) - t_total_start
-    total_s = total_ns / 1_000_000_000
-    ops_sec = iterations / total_s
+    # Pass 2: per-op latency distribution (separate from wall-clock throughput)
+    :erlang.garbage_collect()
+
+    samples_ns =
+      for i <- 1..iterations do
+        t0 = System.monotonic_time(:nanosecond)
+        fun.(i)
+        System.monotonic_time(:nanosecond) - t0
+      end
+
     sorted = Enum.sort(samples_ns)
 
     stats = %{
       name: name,
       iterations: iterations,
-      total_ms: total_ns / 1_000_000,
+      total_ms: wall_ns / 1_000_000,
       ops_sec: ops_sec,
+      avg_us: avg_us,
       p50_us: percentile(sorted, 50) / 1000,
       p95_us: percentile(sorted, 95) / 1000,
       p99_us: percentile(sorted, 99) / 1000,
@@ -69,8 +84,8 @@ defmodule TreasuryBench do
   def print_stats(s) do
     IO.puts(
       :io_lib.format(
-        "~-42s | ~7B ops | ~9.1f ops/s | p50=~7.2f us | p95=~7.2f us | p99=~7.2f us | max=~8.2f us",
-        [s.name, s.iterations, s.ops_sec, s.p50_us, s.p95_us, s.p99_us, s.max_us]
+        "~-40s | ~6B ops | ~10.1f ops/s | avg=~6.2f us | p50=~6.2f us | p95=~6.2f us | p99=~6.2f us | max=~8.2f us",
+        [s.name, s.iterations, s.ops_sec, s.avg_us, s.p50_us, s.p95_us, s.p99_us, s.max_us]
       )
       |> IO.iodata_to_binary()
     )
@@ -227,16 +242,75 @@ defmodule TreasuryBench do
       eq!(parsed.debtor_routing, p.debtor.routing, "pacs008.debtor_routing")
       eq!(parsed.creditor_routing, p.creditor.routing, "pacs008.creditor_routing")
 
-      # Verify raw XML escaped special chars in debtor/creditor names
-      check!(String.contains?(xml, "<Nm>#{Iso20022.esc(p.debtor.name)}</Nm>"), "pacs008 raw XML escaped debtor name")
-      check!(String.contains?(xml, "<Nm>#{Iso20022.esc(p.creditor.name)}</Nm>"), "pacs008 raw XML escaped creditor name")
-      check!(String.contains?(xml, ~s(Ccy="#{Iso20022.esc(p.currency)}")), "pacs008 raw XML escaped currency")
+      # Verify raw XML escaped special chars with independent literal expectations (not Iso20022.esc)
+      check!(not Regex.match?(~r/&(?!(amp|lt|gt|quot|apos);)/, xml), "pacs008 no unescaped &")
 
       # Verify esc/unesc roundtrip on remittance strings
       esc_rem = Iso20022.esc(p.remittance)
       check!(not Regex.match?(~r/&(?!(amp|lt|gt|quot|apos);)/, esc_rem), "remittance raw & escaped")
       eq!(Iso20022.unesc(esc_rem), p.remittance, "remittance roundtrip")
     end
+
+    # Adversarial XML escaping & roundtrip: nested tags, CDATA, <script>, quotes, newlines, huge (>2^64) amount
+    adv_p = %{
+      msg_id: "MSG-ADV-1",
+      created_at: "2026-12-18T12:30:00Z",
+      end_to_end_id: ~s(E2E-"1"'2'<script>&<![CDATA[x]]>),
+      amount_cents: 12_345_678_901_234_567_890_123,
+      currency: "USD",
+      debtor: %{name: "<script>alert(\"x\")</script> <![CDATA[boom]]> <Nm>Nested</Nm>\nLine2", account: "A1", routing: "021000021"},
+      creditor: %{name: "O'Reilly \"Co\" & <Tag>inner</Tag>\nLineB", account: "A2", routing: "011000015"}
+    }
+
+    adv_xml = Iso20022.pacs008(adv_p)
+    # Independent literal assertions (never calling Iso20022.esc as its own oracle)
+    check!(String.contains?(adv_xml, "<Nm>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &lt;![CDATA[boom]]&gt; &lt;Nm&gt;Nested&lt;/Nm&gt;\nLine2</Nm>"), "adversarial debtor literal escape")
+    check!(String.contains?(adv_xml, "<Nm>O&apos;Reilly &quot;Co&quot; &amp; &lt;Tag&gt;inner&lt;/Tag&gt;\nLineB</Nm>"), "adversarial creditor literal escape")
+    check!(String.contains?(adv_xml, "<EndToEndId>E2E-&quot;1&quot;&apos;2&apos;&lt;script&gt;&amp;&lt;![CDATA[x]]&gt;</EndToEndId>"), "adversarial e2e literal escape")
+    check!(String.contains?(adv_xml, ~s(<IntrBkSttlmAmt Ccy="USD">123456789012345678901.23</IntrBkSttlmAmt>)), "adversarial huge amount exact decimal")
+    check!(not String.contains?(adv_xml, "<script>"), "no raw <script> in XML")
+    check!(not String.contains?(adv_xml, "<![CDATA["), "no raw CDATA in XML")
+
+    {:ok, adv_parsed} = Iso20022.parse_pacs008(adv_xml)
+    eq!(adv_parsed.debtor_name, adv_p.debtor.name, "adversarial debtor roundtrip")
+    eq!(adv_parsed.creditor_name, adv_p.creditor.name, "adversarial creditor roundtrip")
+    eq!(adv_parsed.end_to_end_id, adv_p.end_to_end_id, "adversarial e2e roundtrip")
+    eq!(adv_parsed.amount_cents, adv_p.amount_cents, "adversarial huge amount exact integer")
+
+    # Multi-line pretty-printed XML must parse cleanly
+    ml_xml = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Document>
+      <GrpHdr>
+        <MsgId>ML-1</MsgId>
+      </GrpHdr>
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>ML-E2E</EndToEndId>
+        </PmtId>
+        <IntrBkSttlmAmt Ccy="USD">42.50</IntrBkSttlmAmt>
+        <Dbtr>
+          <Nm>Multi
+    Line</Nm>
+        </Dbtr>
+        <DbtrAgt><MmbId>021000021</MmbId></DbtrAgt>
+        <CdtrAgt><MmbId>011000015</MmbId></CdtrAgt>
+        <Cdtr>
+          <Nm>Beta</Nm>
+        </Cdtr>
+      </CdtTrfTxInf>
+    </Document>
+    """
+
+    {:ok, ml_parsed} = Iso20022.parse_pacs008(ml_xml)
+    eq!(ml_parsed.msg_id, "ML-1", "multiline msg_id")
+    eq!(ml_parsed.amount_cents, 4250, "multiline amount_cents")
+    eq!(ml_parsed.debtor_name, "Multi\nLine", "multiline debtor_name")
+
+    # Raw untrusted XML with nested tags, CDATA, and <script> must be rejected
+    eq!(Iso20022.parse_pacs008("<MsgId>1</MsgId><EndToEndId>2</EndToEndId><IntrBkSttlmAmt Ccy=\"USD\">1.00</IntrBkSttlmAmt><Dbtr><Nm><![CDATA[Acme]]></Nm></Dbtr><Cdtr><Nm>B</Nm></Cdtr><DbtrAgt><MmbId>1</MmbId></DbtrAgt><CdtrAgt><MmbId>2</MmbId></CdtrAgt>"), {:error, {:missing, "Nm"}}, "raw CDATA rejected")
+    eq!(Iso20022.parse_pacs008("<MsgId>1</MsgId><EndToEndId>2</EndToEndId><IntrBkSttlmAmt Ccy=\"USD\">1.00</IntrBkSttlmAmt><Dbtr><Nm>a<b>c</b></Nm></Dbtr><Cdtr><Nm>B</Nm></Cdtr><DbtrAgt><MmbId>1</MmbId></DbtrAgt><CdtrAgt><MmbId>2</MmbId></CdtrAgt>"), {:error, {:missing, "Nm"}}, "raw nested tag rejected")
+    eq!(Iso20022.parse_pacs008("<MsgId>1</MsgId><EndToEndId>2</EndToEndId><IntrBkSttlmAmt Ccy=\"USD\">1.00</IntrBkSttlmAmt><Dbtr><Nm><script>alert(1)</script></Nm></Dbtr><Cdtr><Nm>B</Nm></Cdtr><DbtrAgt><MmbId>1</MmbId></DbtrAgt><CdtrAgt><MmbId>2</MmbId></CdtrAgt>"), {:error, {:missing, "Nm"}}, "raw script tag rejected")
 
     # Malicious currency attribute injection must be escaped on build and rejected on parse
     evil_p = Map.put(hd(payment_vectors()), :currency, ~s(USD" evil="1))
@@ -266,6 +340,8 @@ defmodule TreasuryBench do
     # Negative closing balance (overdraft) check: 100 - 250 = -150 -> "1.50" DBIT
     od_xml = Iso20022.camt053(%{rep | opening_cents: 100, entries: [%{amount_cents: 250, direction: :debit, end_to_end_id: "OD-1", booked: "2026-12-18"}]})
     check!(String.contains?(od_xml, "<Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy=\"USD\">1.50</Amt><CdtDbtInd>DBIT</CdtDbtInd>"), "camt053 closing DBIT overdraft")
+    # Bogus CdtDbtInd must be rejected instead of silently defaulting to :debit
+    eq!(Iso20022.parse_camt053("<Ntry><Amt Ccy=\"USD\">1.00</Amt><CdtDbtInd>BOGUS</CdtDbtInd><EndToEndId>E1</EndToEndId></Ntry>"), {:error, {:invalid, "CdtDbtInd"}}, "camt053 rejects bogus CdtDbtInd")
     eq!(Iso20022.parse_camt053(:bad), {:error, :invalid_xml}, "parse_camt053 rejects non-binary")
 
     # Exact integer parse_amt checks
@@ -288,9 +364,25 @@ defmodule TreasuryBench do
       eq!(d["result"], exp_result, "asa:#{label}.result")
       eq!(d["reasons"], exp_reasons, "asa:#{label}.reasons")
       eq!(d["token"], auth["token"], "asa:#{label}.token")
-      check!(is_integer(d["elapsed_us"]) and d["elapsed_us"] >= 0, "asa:#{label}.elapsed_us")
+      check!(is_integer(d["elapsed_us"]) and d["elapsed_us"] >= 0 and d["elapsed_us"] <= 100_000, "asa:#{label}.elapsed_us_within_budget")
+      check!("TIMEOUT" not in d["reasons"], "asa:#{label}.no_timeout_within_budget")
       resp = Asa.response(d)
       eq!(resp, %{"result" => exp_result, "token" => auth["token"]}, "asa:#{label}.response")
+    end
+
+    # Non-map inputs must fail closed instead of raising FunctionClauseError
+    base_rule = %{mccs: ["5411"], max_amount_cents: 50_000, countries: ["USA"]}
+    for {bad_auth, bad_rule, label} <- [
+          {nil, base_rule, "nil_auth"},
+          {"bad", base_rule, "string_auth"},
+          {[], base_rule, "list_auth"},
+          {%{"token" => "tok-bad"}, nil, "nil_rule"},
+          {%{"token" => "tok-bad"}, :bad, "atom_rule"}
+        ] do
+      d = Asa.decide(bad_auth, bad_rule)
+      eq!(d["result"], "DECLINED", "asa:non_map:#{label}.result")
+      eq!(d["reasons"], ["INVALID_INPUT"], "asa:non_map:#{label}.reasons")
+      check!(is_integer(d["elapsed_us"]) and d["elapsed_us"] >= 0, "asa:non_map:#{label}.elapsed_us")
     end
 
     a_asa = assertion_count() - a_iso - a_camt - a_rails
@@ -311,9 +403,20 @@ defmodule TreasuryBench do
         {:ok, rail} = Rails.select(%{amount_cents: parsed.amount_cents, speed: sp})
         auth = %{"token" => parsed.msg_id, "mcc" => "5411", "amount" => parsed.amount_cents, "merchant" => %{"country" => "USA"}}
         d = Asa.decide(auth, rule)
-        exp = if is_integer(rule[:max_amount_cents]) and parsed.amount_cents <= rule[:max_amount_cents], do: "APPROVED", else: "DECLINED"
+        exp_rail =
+          case {sp, parsed.amount_cents <= 100_000_000} do
+            {:instant, true} -> :fednow
+            {:same_day, true} -> :same_day_ach
+            {:standard, true} -> :ach
+            _ -> :fedwire
+          end
+
+        exp_ok = is_integer(rule[:max_amount_cents]) and parsed.amount_cents <= rule[:max_amount_cents]
+        exp = if exp_ok, do: "APPROVED", else: "DECLINED"
+        exp_reasons = if exp_ok, do: [], else: ["AMOUNT_MISMATCH"]
         eq!(d["result"], exp, "cross:#{p.msg_id}:#{sp}")
-        check!(rail in [:fednow, :rtp, :same_day_ach, :ach, :fedwire], "cross:valid_rail")
+        eq!(d["reasons"], exp_reasons, "cross:#{p.msg_id}:#{sp}.reasons")
+        eq!(rail, exp_rail, "cross:#{p.msg_id}:#{sp}.exact_rail")
         {parsed.msg_id, sp, rail, d["result"]}
       end
 
@@ -353,13 +456,13 @@ p_vec = hd(TreasuryBench.payment_vectors())
 p_xml = Iso20022.pacs008(p_vec)
 camt_vec = TreasuryBench.camt_report_vector()
 camt_xml = Iso20022.camt053(camt_vec)
-rails_in = TreasuryBench.rail_matrix() |> Enum.map(&elem(&1, 0))
-rails_n = length(rails_in)
-asa_in = TreasuryBench.asa_matrix() |> Enum.map(fn {a, r, _, _, _} -> {a, r} end)
-asa_n = length(asa_in)
+rails_in = TreasuryBench.rail_matrix() |> Enum.map(&elem(&1, 0)) |> List.to_tuple()
+rails_n = tuple_size(rails_in)
+asa_in = TreasuryBench.asa_matrix() |> Enum.map(fn {a, r, _, _, _} -> {a, r} end) |> List.to_tuple()
+asa_n = tuple_size(asa_in)
 e2e_rule = %{mccs: ["5411"], max_amount_cents: 100_000_000, countries: ["USA"]}
-e2e_payments = Enum.filter(TreasuryBench.payment_vectors(), &(&1.amount_cents > 0))
-e2e_n = length(e2e_payments)
+e2e_payments = TreasuryBench.payment_vectors() |> Enum.filter(&(&1.amount_cents > 0)) |> List.to_tuple()
+e2e_n = tuple_size(e2e_payments)
 
 TreasuryBench.run_bench("pacs.008 build (XML + escape)", 500, 10_000, fn _ ->
   Iso20022.pacs008(p_vec)
@@ -378,17 +481,17 @@ TreasuryBench.run_bench("camt.053 parse (3 entries)", 500, 10_000, fn _ ->
 end)
 
 TreasuryBench.run_bench("Rails.select (matrix cycle)", 1_000, 50_000, fn i ->
-  Rails.select(Enum.at(rails_in, rem(i, rails_n)))
+  Rails.select(elem(rails_in, rem(i, rails_n)))
 end)
 
 TreasuryBench.run_bench("Asa.decide + response (matrix cycle)", 1_000, 50_000, fn i ->
-  {auth, rule} = Enum.at(asa_in, rem(i, asa_n))
+  {auth, rule} = elem(asa_in, rem(i, asa_n))
   d = Asa.decide(auth, rule)
   Asa.response(d)
 end)
 
 TreasuryBench.run_bench("E2E JTBD: pacs008->parse->rail->ASA", 500, 10_000, fn i ->
-  p = Enum.at(e2e_payments, rem(i, e2e_n))
+  p = elem(e2e_payments, rem(i, e2e_n))
   xml = Iso20022.pacs008(p)
   {:ok, parsed} = Iso20022.parse_pacs008(xml)
   {:ok, _rail} = Rails.select(%{amount_cents: parsed.amount_cents, speed: :instant})

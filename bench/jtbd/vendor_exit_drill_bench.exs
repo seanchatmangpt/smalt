@@ -38,6 +38,7 @@ extra_files = all_ex_files -- loaded_files
 Enum.each(extra_files, &Code.compile_file/1)
 
 alias ExposureLens.{
+  CleanRoomLedger,
   DisclosureSealer,
   DossierServer,
   ExitSafetyGate,
@@ -131,19 +132,26 @@ defmodule VendorExitDrillBench do
     end
   end
 
+  def assert_mailboxes_empty!(server_pid, label) do
+    assert_eq!(Process.info(server_pid, :message_queue_len), {:message_queue_len, 0}, "#{label}: server mailbox empty")
+    assert_eq!(Process.info(self(), :messages), {:messages, []}, "#{label}: caller mailbox empty")
+    :ok
+  end
+
   def format_row(r) do
     :io_lib.format(
-      "~-38s | ~8B | ~11.1f | ~8.2f | ~8.2f | ~8.2f | ~7.2f",
+      "~-38s | ~8B | ~11.1f | ~10.2f | ~10.2f | ~10.2f | ~10.2f",
       [r.name, r.iterations, r.ops_sec, r.p50_us, r.p95_us, r.p99_us, r.total_ms]
     )
     |> IO.iodata_to_binary()
   end
 
   def run do
-    IO.puts("======================================================================================================")
+    IO.puts("================================================================================================================")
     IO.puts("  SMALT Vendor-Exit Drill Cross-Product JTBD Benchmark (Elixir #{System.version()} / OTP #{System.otp_release()})")
     IO.puts("  Modules loaded directly from /Users/sac/smalt/adapters/exposure_lens/lib/**/*.ex")
-    IO.puts("======================================================================================================")
+    IO.puts("  Timing: warmup excluded; ops/sec = full batch-rounds/sec including inline exact assertions")
+    IO.puts("================================================================================================================")
 
     digest_a = make_ni_sha512("vendor-exit-drill-canonical-graph-v1")
     digest_b = make_ni_sha512("vendor-exit-drill-drifted-graph-v2")
@@ -197,18 +205,24 @@ defmodule VendorExitDrillBench do
 
     File.mkdir_p!(tmp_root)
 
+    tap_table = :exposure_lens_jtbd_bench_tap
+    e2e_table = :exposure_lens_jtbd_e2e_tap
+    assert_eq!(Process.info(self(), :messages), {:messages, []}, "initial caller mailbox empty")
+
     try do
       # 1. MeteringTap benchmark
-      tap_table = :exposure_lens_jtbd_bench_tap
       MeteringTap.start_table(tap_table)
       tap_iters = 5_000
 
       r_metering =
         bench("1. MeteringTap (D/P/B + 0xEA0E)", tap_iters, 200, fn i ->
           cid = "cid-bench-#{rem(i, 8)}"
-          {:ok, _} = MeteringTap.record_call(cid, :DIRECT, 1, tap_table)
-          {:ok, _} = MeteringTap.record_call(cid, :PROXIED, 2, tap_table)
-          {:ok, _} = MeteringTap.record_call(cid, :BATCH, 3, tap_table)
+          {:ok, d} = MeteringTap.record_call(cid, :DIRECT, 1, tap_table)
+          {:ok, p} = MeteringTap.record_call(cid, :PROXIED, 2, tap_table)
+          {:ok, b} = MeteringTap.record_call(cid, :BATCH, 3, tap_table)
+          assert_true!(is_integer(d) and d >= 1, "DIRECT counter >= 1")
+          assert_true!(is_integer(p) and p >= 2, "PROXIED counter >= 2")
+          assert_true!(is_integer(b) and b >= 3, "BATCH counter >= 3")
           assert_eq!(MeteringTap.record_call(cid, nil, 1, tap_table), {:error, {0xEA0E, :missing_origin_class}}, "0xEA0E nil origin")
           assert_eq!(MeteringTap.record_call(cid, :UNKNOWN, 1, tap_table), {:error, {0xEA0E, :missing_origin_class}}, "0xEA0E unknown origin")
           assert_eq!(MeteringTap.record_call(cid, :DIRECT, -1, tap_table), {:error, {0xE896, :invalid_call_count}}, "0xE896 negative count")
@@ -364,14 +378,14 @@ defmodule VendorExitDrillBench do
           assert_eq!(DossierServer.engage_preservation_hold(pid2, "hold-legal-001"), {:ok, 4}, "hold engaged epoch 4")
           assert_eq!(DossierServer.attempt_delete(pid2), {:error, {0xEA12, :preservation_hold_active}}, "delete frozen by hold")
           assert_eq!(DossierServer.get_state(pid2).lease_epoch, 4, "hold refusal leaves epoch 4")
+          assert_mailboxes_empty!(pid2, "stage6 post-refusal")
 
           hard_kill!(pid2)
-          File.rm(wal_path)
-          File.rm(aod2_path)
+          File.rm!(wal_path)
+          File.rm!(aod2_path)
         end)
 
       # 7. Full End-to-End Cross-Product JTBD
-      e2e_table = :exposure_lens_jtbd_e2e_tap
       MeteringTap.start_table(e2e_table)
 
       r_e2e =
@@ -419,29 +433,173 @@ defmodule VendorExitDrillBench do
           rec = DossierServer.get_state(pid2)
           assert_eq!(rec.phase, :CLOSED_ATTESTED, "E2E recovered phase")
           assert_eq!(rec.lease_epoch, 3, "E2E recovered epoch")
+          assert_eq!(rec.source_graph_sha512, digest_a, "E2E recovered digest")
+          assert_eq!(length(rec.history), 3, "E2E recovered history length")
+          verify_aod2!(wal_path, aod2_path, 3)
+          assert_mailboxes_empty!(pid2, "stage7 recovered")
           hard_kill!(pid2)
-          File.rm(wal_path)
-          File.rm(aod2_path)
+          File.rm!(wal_path)
+          File.rm!(aod2_path)
         end)
+
+      # ── Adversarial Probes (Lie-Hunter-01) ──────────────────────────────────
+      # Probe A: DossierServer & caller mailboxes stay empty after burst of refusals
+      probe_a_opts = [
+        dossier_id: "probe-a-mailbox",
+        original_signatory: "sig-orig-001",
+        preservation_hold_active: true,
+        wal_path: Path.join(tmp_root, "probe_a.wal"),
+        aod2_path: Path.join(tmp_root, "probe_a.aod2")
+      ]
+
+      {:ok, pa_pid} = DossierServer.start_link(probe_a_opts)
+
+      for _ <- 1..10 do
+        assert_eq!(DossierServer.attempt_waiver(pa_pid, "sig-orig-001"), {:error, {0xEA08, :self_waiver_forbidden}}, "probe A 0xEA08")
+        assert_eq!(DossierServer.attempt_delete(pa_pid), {:error, {0xEA12, :preservation_hold_active}}, "probe A 0xEA12")
+        assert_eq!(DossierServer.seal_disclosure(pa_pid, valid_channels), {:error, {0xE546, :invalid_epoch_or_phase}}, "probe A 0xE546")
+        assert_eq!(DossierServer.attest_close(pa_pid, valid_counsel), {:error, {0xE546, :invalid_epoch_or_phase}}, "probe A close 0xE546")
+      end
+
+      assert_eq!(DossierServer.get_state(pa_pid).lease_epoch, 0, "probe A epoch unchanged after 40 refusals")
+      assert_mailboxes_empty!(pa_pid, "probe A")
+      hard_kill!(pa_pid)
+
+      # Probe B: WAL corruption and WAL/AOD2 digest tamper fail closed without overwriting AOD2
+      corrupt_wal = Path.join(tmp_root, "probe_b_corrupt.wal")
+      File.write!(corrupt_wal, <<0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01>>)
+      old_trap = Process.flag(:trap_exit, true)
+
+      corrupt_res =
+        DossierServer.start_link(
+          dossier_id: "probe-b-corrupt",
+          original_signatory: "sig-orig-001",
+          wal_path: corrupt_wal
+        )
+
+      assert_eq!(corrupt_res, {:error, {0xE503, :corrupt_wal}}, "probe B corrupt WAL fails closed")
+
+      # Tampered valid Erlang term vs intact AOD2 footer
+      tamper_wal = Path.join(tmp_root, "probe_b_tamper.wal")
+      tamper_aod2 = Path.join(tmp_root, "probe_b_tamper.aod2")
+      tamper_opts = [
+        dossier_id: "probe-b-tamper",
+        original_signatory: "sig-orig-001",
+        wal_path: tamper_wal,
+        aod2_path: tamper_aod2
+      ]
+
+      {:ok, pb_pid} = DossierServer.start_link(tamper_opts)
+      assert_eq!(DossierServer.engage_preservation_hold(pb_pid, "hold-orig"), {:ok, 1}, "probe B initial hold epoch 1")
+      orig_state = DossierServer.get_state(pb_pid)
+      orig_aod2 = File.read!(tamper_aod2)
+      hard_kill!(pb_pid)
+
+      # Forge a valid struct binary with tampered lease_epoch=99 while leaving AOD2 intact
+      forged = :erlang.term_to_binary(%{orig_state | lease_epoch: 99, wal_path: nil, aod2_path: nil})
+      File.write!(tamper_wal, forged)
+      assert_eq!(DossierServer.start_link(tamper_opts), {:error, {0xE503, :wal_aod2_digest_mismatch}}, "probe B tampered WAL fails closed")
+      assert_eq!(File.read!(tamper_aod2), orig_aod2, "probe B original AOD2 evidence preserved")
+
+      # Flush any trapped EXIT messages from the killed probe servers
+      receive do
+        {:EXIT, _, _} -> :ok
+      after
+        0 -> :ok
+      end
+
+      Process.flag(:trap_exit, old_trap)
+
+      # Probe C: lease_epoch stays strictly monotonic across 16 concurrent callers
+      conc_opts = [
+        dossier_id: "probe-c-concurrent",
+        original_signatory: "sig-orig-001",
+        preservation_hold_active: true,
+        wal_path: Path.join(tmp_root, "probe_c.wal"),
+        aod2_path: Path.join(tmp_root, "probe_c.aod2")
+      ]
+
+      {:ok, pc_pid} = DossierServer.start_link(conc_opts)
+
+      tasks =
+        for idx <- 1..16 do
+          Task.async(fn ->
+            if rem(idx, 2) == 0 do
+              {:ok_op, DossierServer.attempt_waiver(pc_pid, "exec-other-#{idx}")}
+            else
+              {:refused_op, DossierServer.attempt_waiver(pc_pid, "sig-orig-001"),
+               DossierServer.attempt_delete(pc_pid)}
+            end
+          end)
+        end
+
+      outcomes = Task.await_many(tasks, 10_000)
+
+      admitted_epochs =
+        for {:ok_op, {:ok, ep}} <- outcomes, do: ep
+
+      assert_eq!(length(admitted_epochs), 8, "probe C exactly 8 valid ops admitted")
+      assert_eq!(Enum.sort(admitted_epochs), Enum.to_list(1..8), "probe C strictly unique monotonic epochs 1..8")
+
+      for {:refused_op, r1, r2} <- outcomes do
+        assert_eq!(r1, {:error, {0xEA08, :self_waiver_forbidden}}, "probe C concurrent 0xEA08")
+        assert_eq!(r2, {:error, {0xEA12, :preservation_hold_active}}, "probe C concurrent 0xEA12")
+      end
+
+      pc_state = DossierServer.get_state(pc_pid)
+      assert_eq!(pc_state.lease_epoch, 8, "probe C final lease_epoch == 8")
+      assert_eq!(length(pc_state.history), 8, "probe C history length == 8")
+      assert_eq!(pc_state.history |> Enum.map(&elem(&1, 0)) |> Enum.sort(), Enum.to_list(1..8), "probe C history epochs 1..8")
+      verify_aod2!(Path.join(tmp_root, "probe_c.wal"), Path.join(tmp_root, "probe_c.aod2"), 8)
+      assert_mailboxes_empty!(pc_pid, "probe C")
+      hard_kill!(pc_pid)
+
+      # Probe D: CleanRoomLedger rejects non-binary adapter_id values with exact 0xEA0B
+      base_adapter = %{clean_room_spec_digest: digest_a, public_spec_url: "https://example.org/spec"}
+
+      for bad_id <- [nil, "", "   ", 123, :atom_id, [], %{}, true, false] do
+        assert_eq!(
+          CleanRoomLedger.register_adapter(Map.put(base_adapter, :adapter_id, bad_id)),
+          {:error, {0xEA0B, :missing_adapter_id}},
+          "probe D reject adapter_id=#{inspect(bad_id)}"
+        )
+      end
+
+      assert_eq!(
+        CleanRoomLedger.register_adapter(Map.put(base_adapter, :adapter_id, "adapter-01")),
+        {:ok,
+         %{
+           adapter_id: "adapter-01",
+           clean_room_spec_digest: digest_a,
+           public_spec_url: "https://example.org/spec",
+           status: :CLEAN_ROOM_VERIFIED
+         }},
+        "probe D accept valid binary adapter_id"
+      )
 
       results = [r_metering, r_exposure, r_role, r_disclosure, r_exit, r_dossier, r_e2e]
 
       IO.puts("")
       IO.puts(
         :io_lib.format(
-          "~-38s | ~8s | ~11s | ~8s | ~8s | ~8s | ~7s",
+          "~-38s | ~8s | ~11s | ~10s | ~10s | ~10s | ~10s",
           ["Stage", "Iters", "ops/sec", "p50 us", "p95 us", "p99 us", "ms"]
         )
         |> IO.iodata_to_binary()
       )
 
-      IO.puts(String.duplicate("-", 102))
+      IO.puts(String.duplicate("-", 112))
       Enum.each(results, fn r -> IO.puts(format_row(r)) end)
-      IO.puts(String.duplicate("-", 102))
+      IO.puts(String.duplicate("-", 112))
       IO.puts("INVARIANTS: ALL PASSED (0 failures)")
-      IO.puts("CLEANUP: temp dir removed")
+      IO.puts("ADVERSARIAL PROBES: A (mailboxes) + B (WAL/AOD2 tamper) + C (concurrent epoch) + D (CleanRoomLedger) PASSED")
     after
-      File.rm_rf(tmp_root)
+      if :ets.whereis(tap_table) != :undefined, do: :ets.delete(tap_table)
+      if :ets.whereis(e2e_table) != :undefined, do: :ets.delete(e2e_table)
+      File.rm_rf!(tmp_root)
+      assert_true!(not File.exists?(tmp_root), "tmp_root removed")
+      assert_eq!(Process.info(self(), :messages), {:messages, []}, "final caller mailbox empty")
+      IO.puts("CLEANUP: temp dir and ETS tables verified removed; caller mailbox empty")
     end
   end
 end

@@ -159,13 +159,10 @@ defmodule Smalt.AWS.SigV4 do
          {:ok, p} <- parse_auth(auth),
          {:ok, secret} <- lookup(creds, p.akid),
          [amz_date] <- Plug.Conn.get_req_header(conn, "x-amz-date"),
-         :ok <- check_headers(p, amz_date, opts) do
+         :ok <- check_headers(p, amz_date, opts),
+         {:ok, ph} <- payload_hash_header(conn, body) do
       hdrs = for {k, v} <- conn.req_headers, do: {String.downcase(k), v}
       body = body || ""
-      ph = case Plug.Conn.get_req_header(conn, "x-amz-content-sha256") do
-        [h] -> h
-        _ -> sha256_hex(body)
-      end
       body_ok = ph == "UNSIGNED-PAYLOAD" or String.starts_with?(ph, "STREAMING-") or const_eq(ph, sha256_hex(body))
       scope = "#{p.date}/#{p.region}/#{p.service}/aws4_request"
       cr = canonical_request(conn.method, conn.request_path, conn.query_string, hdrs, p.signed, ph, p.service)
@@ -175,6 +172,14 @@ defmodule Smalt.AWS.SigV4 do
       [] -> {:error, :missing}
       {:error, _} = e -> e
       :error -> {:error, :unknown_key}
+      _ -> {:error, :malformed}
+    end
+  end
+
+  defp payload_hash_header(conn, body) do
+    case Plug.Conn.get_req_header(conn, "x-amz-content-sha256") do
+      [] -> {:ok, sha256_hex(body || "")}
+      [h] -> {:ok, h}
       _ -> {:error, :malformed}
     end
   end
