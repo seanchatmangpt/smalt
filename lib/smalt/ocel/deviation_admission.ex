@@ -45,7 +45,11 @@ defmodule Smalt.Ocel.DeviationAdmission do
   def admit(%{conforms: false, deviations: []}, _opts), do: {:error, :no_deviation}
 
   def admit(%{conforms: false, deviations: [[log_side, model_side] | _]} = result, opts) do
-    timestamp = DateTime.utc_now() |> DateTime.to_iso8601()
+    timestamp =
+      case Keyword.get(opts, :timestamp) do
+        ts when is_binary(ts) and ts != "" -> ts
+        _ -> DateTime.utc_now() |> DateTime.to_iso8601()
+      end
     deviating_move = "#{log_side}/#{model_side}"
     reference = Keyword.get(opts, :reference_trace_id, "reference")
     candidate = Keyword.get(opts, :candidate_trace_id, "candidate")

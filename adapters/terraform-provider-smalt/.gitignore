@@ -1,3 +1,5 @@
 terraform-provider-azurerm
 *.tfrc
 .terraform/
+
+*.tfstate*

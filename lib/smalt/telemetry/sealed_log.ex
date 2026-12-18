@@ -148,13 +148,20 @@ defmodule Smalt.Telemetry.SealedLog do
 
   def handle_call(:seal, _from, %{fd: fd, count: count, sealed?: false} = st) do
     stamp = DateTime.utc_now() |> DateTime.to_iso8601()
-    line = "#{@magic}#{stamp} events=#{count}"
+    digest_hex =
+      case File.read(st.path) do
+        {:ok, bytes} -> :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+        _ -> "unavailable"
+      end
+
+    line = "#{@magic}#{stamp} events=#{count} sha256=#{digest_hex}"
 
     frame =
       <<byte_size(line)::unsigned-integer-size(32), :erlang.crc32(line)::unsigned-integer-size(32),
         line::binary>>
 
     :ok = :file.write(fd, frame)
+    :ok = :file.sync(fd)
     {:reply, {:ok, count}, %{st | sealed?: true}}
   end
 

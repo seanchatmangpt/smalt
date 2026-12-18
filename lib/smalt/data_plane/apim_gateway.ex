@@ -605,9 +605,9 @@ defmodule Smalt.DataPlane.ApimGateway do
     end
   end
 
-  # V2611: egress guard, default OFF (`config :smalt, :egress_guard, true` enables).
+  # V2611: egress guard, default ON (fail-closed; explicit `config :smalt, :egress_guard, false` opts out).
   defp egress_check(url) do
-    if Application.get_env(:smalt, :egress_guard, false) do
+    if Application.get_env(:smalt, :egress_guard, true) do
       case Smalt.EgressRouter.Peers.guard(url) do
         :ok -> :ok
         {:refused, reason} -> {:error, "backend egress refused: #{reason}"}

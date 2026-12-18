@@ -1,9 +1,9 @@
 defmodule Smalt.Erp.Money do
-  @moduledoc "Amount -> integer cents. No float arithmetic on money: floats go via shortest repr."
+  @moduledoc "Amount -> integer cents. Binary floats are refused fail-closed (`0xE896`)."
 
-  @spec to_cents(term()) :: {:ok, integer()} | {:error, :bad_amount}
+  @spec to_cents(term()) :: {:ok, integer()} | {:error, :bad_amount | :binary_float_forbidden}
   def to_cents(n) when is_integer(n), do: {:ok, n * 100}
-  def to_cents(n) when is_float(n), do: to_cents(Float.to_string(n))
+  def to_cents(n) when is_float(n), do: {:error, :binary_float_forbidden}
   def to_cents(nil), do: {:ok, 0}
 
   def to_cents(s) when is_binary(s) do

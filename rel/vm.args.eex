@@ -16,3 +16,8 @@
 +sbt db
 +sbwt none
 +hms 2097152
+
+## Production Erlang distribution TLS hardening (enable when SMALT_DIST_TLS=1
+## and /etc/smalt/ssl_dist.conf is mounted):
+## -proto_dist inet_tls
+## -ssl_dist_optfile /etc/smalt/ssl_dist.conf

@@ -154,15 +154,24 @@ defmodule Smalt.Cluster do
 
   defp status_map(state) do
     members = Node.list(:connected)
+    exhausted = Map.keys(state.attempts)
+
+    verdict =
+      cond do
+        not state.cfg.enabled -> :disabled
+        exhausted != [] or not is_nil(state.last_error) -> :degraded
+        true -> :ready
+      end
 
     %{
       enabled: state.cfg.enabled,
+      verdict: verdict,
       self: node(),
       nodes: members,
       joined: length(members),
       dns_name: state.cfg.dns_name,
       port: state.cfg.port,
-      exhausted: Map.keys(state.attempts),
+      exhausted: exhausted,
       last_error: state.last_error
     }
   end

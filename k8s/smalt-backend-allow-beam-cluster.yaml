@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smalt-backend-allow-beam-cluster
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: smalt-backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: smalt-backend
+      ports:
+        - name: epmd
+          port: 4369
+          protocol: TCP
+        - name: erl-dist
+          port: 9000
+          endPort: 9009
+          protocol: TCP

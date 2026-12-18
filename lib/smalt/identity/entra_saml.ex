@@ -85,7 +85,14 @@ defmodule Smalt.Identity.EntraSaml do
 
   @doc false
   def child_spec(opts) when is_list(opts) do
-    port = Keyword.get(opts, :port, Application.get_env(:smalt, :entra_saml_port, 9446))
+    port = Keyword.get(opts, :port, Application.get_env(:smalt, :entra_saml_port, 9447))
+    default_scheme =
+      if Application.get_env(:smalt, :env) == :prod or
+           Application.get_env(:smalt, :cluster) == true,
+         do: :https,
+         else: :http
+
+    scheme = Keyword.get(opts, :scheme, Application.get_env(:smalt, :entra_saml_scheme, default_scheme))
 
     %{
       id: {__MODULE__, port},
@@ -94,7 +101,7 @@ defmodule Smalt.Identity.EntraSaml do
          [
            [
              plug: {__MODULE__, []},
-             scheme: :http,
+             scheme: scheme,
              port: port,
              ip: Smalt.Config.bind_ip() || {127, 0, 0, 1}
            ]

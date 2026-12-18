@@ -197,8 +197,15 @@ defmodule Smalt.Identity.OidcAuthorize do
     {:error, {400, "invalid_request", "code_challenge_method required (S256)"}}
   end
 
-  defp check_challenge_method(method) when method in ["S256", "plain"] do
-    :ok
+  defp check_challenge_method("S256"), do: :ok
+
+  defp check_challenge_method("plain") do
+    if Application.get_env(:smalt, :env) == :prod or
+         Application.get_env(:smalt, :cluster) == true do
+      {:error, {400, "invalid_request", "code_challenge_method plain is forbidden in prod/cluster (use S256)"}}
+    else
+      :ok
+    end
   end
 
   defp check_challenge_method(_) do

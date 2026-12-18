@@ -553,7 +553,14 @@ defmodule Smalt.Auth.Bearer do
           end
 
         _ ->
-          :ok
+          if Application.get_env(:smalt, :env) == :prod or
+               Application.get_env(:smalt, :cluster) == true or
+               Application.get_env(:smalt, :strict_cosmos_rbac, false) do
+            {:forbidden, "Forbidden",
+             "Missing required 'x-ms-cosmos-account' header for Cosmos RBAC authorization."}
+          else
+            :ok
+          end
       end
     else
       :ok

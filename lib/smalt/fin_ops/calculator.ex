@@ -13,6 +13,8 @@ defmodule Smalt.FinOps.Calculator do
   this port returns the typed `{:error, :unknown_resource}`.
   """
 
+  # Exact integer micro-USD (1 USD = 1_000_000 micro-USD) — zero IEEE-754 floats.
+  @micro_per_cent 10_000
   @hours_per_month 730
   @ms_per_hour 3_600_000
 
@@ -26,83 +28,106 @@ defmodule Smalt.FinOps.Calculator do
 
   @type region :: :eastus | :westus2 | :northeurope | :southeastasia
 
-  @typedoc "Tariff per resource unit: hourly-metered USD + once-per-cycle unit USD."
-  @type tariff :: %{usd_per_hour: float(), usd_per_unit: float(), note: String.t()}
+  @typedoc "Exact integer tariff per resource unit in micro-USD (numerator/denominator for /730 proration)."
+  @type tariff :: %{
+          micro_usd_per_month: non_neg_integer(),
+          micro_usd_per_hour: non_neg_integer(),
+          micro_usd_per_unit: non_neg_integer(),
+          note: String.t()
+        }
 
   @retail_tariffs %{
     resource_group: %{
-      usd_per_hour: 0.0,
-      usd_per_unit: 0.0,
+      micro_usd_per_month: 0,
+      micro_usd_per_hour: 0,
+      micro_usd_per_unit: 0,
       note: "Azure RG is free — management-plane construct only"
     },
     storage_account: %{
-      usd_per_hour: 0.02 / @hours_per_month,
-      usd_per_unit: 0.05,
+      micro_usd_per_month: 20_000,
+      micro_usd_per_hour: 0,
+      micro_usd_per_unit: 50_000,
       note: "$0.02/mo account fee (prorated /730) + $0.05/GB (1 GB per unit)"
     },
     key_vault: %{
-      usd_per_hour: 0.0,
-      usd_per_unit: 0.03,
+      micro_usd_per_month: 0,
+      micro_usd_per_hour: 0,
+      micro_usd_per_unit: 30_000,
       note: "$0.03 per secret-version (standard tier)"
     },
     cosmos_serverless: %{
-      usd_per_hour: 0.25 / @hours_per_month,
-      usd_per_unit: 0.25,
+      micro_usd_per_month: 250_000,
+      micro_usd_per_hour: 0,
+      micro_usd_per_unit: 250_000,
       note: "$0.25 per M RU-s (negligible at 1 unit) + $0.25/GB (1 GB per unit)"
     },
     eventhub_standard: %{
-      usd_per_hour: 0.03,
-      usd_per_unit: 0.0,
+      micro_usd_per_month: 0,
+      micro_usd_per_hour: 30_000,
+      micro_usd_per_unit: 0,
       note: "$0.03/hour standard tier; ingress events under included quota"
     },
     servicebus_standard: %{
-      usd_per_hour: 0.05,
-      usd_per_unit: 0.0,
+      micro_usd_per_month: 0,
+      micro_usd_per_hour: 50_000,
+      micro_usd_per_unit: 0,
       note: "$0.05/hour per messaging unit; ops under included base quota"
     }
   }
 
-  # Elixir-side extension (see moduledoc): published-Azure-approximate
-  # regional price multipliers relative to the East US baseline.
-  @region_multipliers %{
-    eastus: 1.0,
-    westus2: 1.08,
-    northeurope: 1.10,
-    southeastasia: 1.16
+  # Exact integer basis-point multipliers (10_000 bps = 1.00x).
+  @region_multipliers_bps %{
+    eastus: 10_000,
+    westus2: 10_800,
+    northeurope: 11_000,
+    southeastasia: 11_600
   }
 
   @spec retail_tariffs :: %{resource_type() => tariff()}
   def retail_tariffs, do: @retail_tariffs
 
-  @spec region_multiplier(region()) :: float()
-  def region_multiplier(region) when is_map_key(@region_multipliers, region),
-    do: Map.fetch!(@region_multipliers, region)
+  @spec region_multiplier_bps(region()) :: pos_integer()
+  def region_multiplier_bps(region) when is_map_key(@region_multipliers_bps, region),
+    do: Map.fetch!(@region_multipliers_bps, region)
 
   @doc """
-  Avoided tariff for `quantity` units of `resource_type` in `region`
-  (default `:eastus`), metered over `hours` (default 1.0).
+  Avoided tariff for `quantity` integer units of `resource_type` in `region`
+  (default `:eastus`), metered over integer `hours` (default `1`).
 
-  Returns integer cents (rounded), or `{:error, :unknown_resource}` /
-  `{:error, :unknown_region}` matching the TS typed-error contract.
+  Uses exact integer micro-USD arithmetic (zero IEEE-754 floats).
   """
-  @spec avoided_tariff_cents(resource_type() | atom(), number(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :unknown_resource | :unknown_region}
-  def avoided_tariff_cents(resource_type, quantity, opts \\ []) when is_number(quantity) do
+  @spec avoided_tariff_cents(resource_type() | atom(), non_neg_integer(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :unknown_resource | :unknown_region | :binary_float_forbidden}
+  def avoided_tariff_cents(resource_type, quantity, opts \\ [])
+
+  def avoided_tariff_cents(_resource_type, quantity, _opts) when is_float(quantity),
+    do: {:error, :binary_float_forbidden}
+
+  def avoided_tariff_cents(resource_type, quantity, opts) when is_integer(quantity) and quantity >= 0 do
     region = Keyword.get(opts, :region, :eastus)
-    hours = Keyword.get(opts, :hours, 1.0)
+    hours = Keyword.get(opts, :hours, 1)
 
     cond do
+      is_float(hours) ->
+        {:error, :binary_float_forbidden}
+
       not is_map_key(@retail_tariffs, resource_type) ->
         {:error, :unknown_resource}
 
-      not is_map_key(@region_multipliers, region) ->
+      not is_map_key(@region_multipliers_bps, region) ->
         {:error, :unknown_region}
 
       true ->
         tariff = Map.fetch!(@retail_tariffs, resource_type)
-        usd = quantity * (tariff.usd_per_hour * hours + tariff.usd_per_unit)
-        cents = usd * region_multiplier(region) * 100
-        {:ok, Kernel.round(cents)}
+        mult_bps = region_multiplier_bps(region)
+        # Scale by (hours_per_month * 10_000 * micro_per_cent) denominator for exact rounding.
+        num =
+          quantity *
+            ((tariff.micro_usd_per_month + tariff.micro_usd_per_hour * @hours_per_month) * hours +
+               tariff.micro_usd_per_unit * @hours_per_month) * mult_bps
+
+        den = @hours_per_month * 10_000 * @micro_per_cent
+        {:ok, div_round_half_up(num, den)}
     end
   end
 
@@ -110,7 +135,7 @@ defmodule Smalt.FinOps.Calculator do
   convenience: `avoided_tariff_cents/3` raising on unknown inputs,
   mirroring the TS `throw FinopsError` behaviour.
   """
-  @spec avoided_tariff_cents!(resource_type() | atom(), number(), keyword()) ::
+  @spec avoided_tariff_cents!(resource_type() | atom(), non_neg_integer(), keyword()) ::
           non_neg_integer()
   def avoided_tariff_cents!(resource_type, quantity, opts \\ []) do
     case avoided_tariff_cents(resource_type, quantity, opts) do
@@ -124,30 +149,42 @@ defmodule Smalt.FinOps.Calculator do
   end
 
   @doc """
-  Manifest form of the TS `computeAvoidedSpend` per-cycle term:
-  `Σ count * (usd_per_hour * avoided_hours + usd_per_unit)` over
-  `resources: [{type, count}]`, scaled by `durations_ms` like the TS source
-  (`avoidedHours = durations_ms / 3_600_000`) and `cycles`.
-  Returns integer total cents, or `{:error, :unknown_resource}`.
+  Manifest form of the TS `computeAvoidedSpend` per-cycle term using exact integer
+  micro-USD arithmetic (`durations_ms` / `3_600_000` and `/730` combined in one denominator).
   """
-  @spec avoided_spend_cents([%{type: atom(), count: number()}], keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :unknown_resource}
+  @spec avoided_spend_cents([%{type: atom(), count: non_neg_integer()}], keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :unknown_resource | :binary_float_forbidden}
   def avoided_spend_cents(resources, opts \\ []) when is_list(resources) do
     cycles = Keyword.get(opts, :cycles, 1)
-    hours = Keyword.get(opts, :durations_ms, 0) / @ms_per_hour
-
+    durations_ms = Keyword.get(opts, :durations_ms, 0)
     types = Enum.map(resources, & &1.type)
 
-    if Enum.any?(types, &(!is_map_key(@retail_tariffs, &1))) do
-      {:error, :unknown_resource}
-    else
-      total_usd =
-        Enum.reduce(resources, 0.0, fn r, acc ->
-          t = Map.fetch!(@retail_tariffs, r.type)
-          acc + r.count * (t.usd_per_hour * hours + t.usd_per_unit)
-        end)
+    cond do
+      is_float(cycles) or is_float(durations_ms) or Enum.any?(resources, &is_float(&1.count)) ->
+        {:error, :binary_float_forbidden}
 
-      {:ok, Kernel.round(total_usd * cycles * 100)}
+      Enum.any?(types, &(!is_map_key(@retail_tariffs, &1))) ->
+        {:error, :unknown_resource}
+
+      true ->
+        den = @hours_per_month * @ms_per_hour * @micro_per_cent
+
+        total_num =
+          Enum.reduce(resources, 0, fn r, acc ->
+            t = Map.fetch!(@retail_tariffs, r.type)
+
+            per_unit_num =
+              (t.micro_usd_per_month + t.micro_usd_per_hour * @hours_per_month) * durations_ms +
+                t.micro_usd_per_unit * @hours_per_month * @ms_per_hour
+
+            acc + r.count * per_unit_num
+          end)
+
+        {:ok, div_round_half_up(total_num * cycles, den)}
     end
+  end
+
+  defp div_round_half_up(num, den) when is_integer(num) and is_integer(den) and den > 0 do
+    div(num + div(den, 2), den)
   end
 end

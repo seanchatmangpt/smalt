@@ -49,10 +49,28 @@ defmodule Smalt.Auth.SharedKey do
   @spec verify(Plug.Conn.t()) :: :ok | {:refuse, String.t(), String.t()}
   def verify(%Plug.Conn{} = conn) do
     with {:ok, account, sig} <- extract(conn),
-         {:ok, key_b64} <- EgressRouter.account_key(account),
+         {:ok, key_b64} <- lookup_account_key(account),
          {:ok, key} <- decode_key(key_b64),
          :ok <- signature_ok?(conn, account, key, sig) do
       :ok
+    end
+  end
+
+  # Prod/cluster refuses deterministic dev derivation (`smalt-dev-sb`).
+  defp lookup_account_key(account) do
+    configured = Application.get_env(:smalt, :storage_account_keys, %{})
+
+    case Map.get(configured, account) do
+      key when is_binary(key) and key != "" ->
+        {:ok, key}
+
+      _ ->
+        if Application.get_env(:smalt, :env) == :prod or
+             Application.get_env(:smalt, :cluster) == true do
+          {:refuse, "AuthenticationFailed", "AccountKeyNotConfigured"}
+        else
+          EgressRouter.account_key(account)
+        end
     end
   end
 

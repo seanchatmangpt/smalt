@@ -155,6 +155,15 @@ defmodule Smalt.Security.ReceiptSigner do
                 {pem_decode(priv_pem), pem_decode(pub_pem)}
 
               _ ->
+                if Application.get_env(:smalt, :env) == :prod or
+                     Application.get_env(:smalt, :cluster) == true do
+                  raise """
+                  Smalt.Security.ReceiptSigner refused to generate an ephemeral RSA-2048 key
+                  in :prod/:cluster mode. Configure :smalt, :receipt_signing_key with
+                  %{private: priv_pem, public: pub_pem} before starting.
+                  """
+                end
+
                 priv = :public_key.generate_key({:rsa, 2048, 65_537})
                 {priv, derive_public(priv)}
             end

@@ -362,5 +362,11 @@ defmodule Smalt.Projection.Admission do
     "#{family}:#{seq |> :erlang.integer_to_binary() |> String.pad_leading(20, "0")}"
   end
 
-  defp timestamp, do: DateTime.utc_now() |> DateTime.to_iso8601()
+  defp timestamp do
+    case Application.get_env(:smalt, :projection_admission_clock) do
+      fun when is_function(fun, 0) -> fun.()
+      iso when is_binary(iso) -> iso
+      _ -> DateTime.utc_now() |> DateTime.to_iso8601()
+    end
+  end
 end
