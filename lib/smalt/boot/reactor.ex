@@ -7,6 +7,7 @@ defmodule Smalt.Boot.Reactor.ResolvePlanes do
   name, with `:aoq` mounting on the Data supervisor (single lawful start site)
   and unknown names contributing nothing (name validation is `Smalt.Planes`'
   job, not boot's). Any other value is a typed error.
+  The empty selection refuses typed too (zero-plane boot is a headless emulator, not a success).
 
   Pure: nothing is started, so there is nothing to undo.
 
@@ -17,6 +18,9 @@ defmodule Smalt.Boot.Reactor.ResolvePlanes do
 
       iex> Smalt.Boot.Reactor.ResolvePlanes.resolve(:bogus)
       {:error, {:invalid_planes, :bogus}}
+
+      iex> Smalt.Boot.Reactor.ResolvePlanes.resolve([])
+      {:error, {:invalid_planes, []}}
   """
   use Reactor.Step
 
@@ -33,6 +37,8 @@ defmodule Smalt.Boot.Reactor.ResolvePlanes do
   @doc "Resolves a `:planes` config value to supervisor modules."
   @spec resolve(term()) :: {:ok, [module()]} | {:error, {:invalid_planes, term()}}
   def resolve(:all), do: {:ok, @all}
+
+  def resolve([]), do: {:error, {:invalid_planes, []}}
 
   def resolve(planes) when is_list(planes) do
     {:ok,
