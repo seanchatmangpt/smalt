@@ -101,7 +101,7 @@ defmodule Smalt.GCP.Storage do
     end
   end
 
-  def set_object_retention(st, bucket, name, retention_iso) when is_binary(retention_iso) do
+  def set_object_retention(st, bucket, name, retention_iso) when is_binary(retention_iso) or is_nil(retention_iso) do
     with {:ok, obj} <- get_object(st, bucket, name),
          :ok <- validate_retention_update(Map.get(obj, :retention_expiration), retention_iso) do
       obj2 = Map.put(obj, :retention_expiration, retention_iso)

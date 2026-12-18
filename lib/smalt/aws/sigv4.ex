@@ -161,6 +161,7 @@ defmodule Smalt.AWS.SigV4 do
          [amz_date] <- Plug.Conn.get_req_header(conn, "x-amz-date"),
          :ok <- check_headers(p, amz_date, opts) do
       hdrs = for {k, v} <- conn.req_headers, do: {String.downcase(k), v}
+      body = body || ""
       ph = case Plug.Conn.get_req_header(conn, "x-amz-content-sha256") do
         [h] -> h
         _ -> sha256_hex(body)

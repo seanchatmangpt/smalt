@@ -79,6 +79,18 @@ defmodule Smalt.AWS.S3 do
     end
   end
 
+  def put_object_retention(st, b, k, nil) do
+    with {:ok, o} <- get_object(st, b, k) do
+      case Map.get(o, :retain_until) do
+        %DateTime{} ->
+          err(403, "AccessDenied", "Object WORM retention period cannot be cleared.")
+
+        _ ->
+          {:ok, st, o}
+      end
+    end
+  end
+
   defp merge_legal_hold(cur, opts) do
     cur_hold = (cur && Map.get(cur, :legal_hold, false)) == true
     cur_hold or Map.get(opts, :legal_hold, false) in [true, :ON]
