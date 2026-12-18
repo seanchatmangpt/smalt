@@ -10,6 +10,7 @@ defmodule Smalt.Gcp.PubSubEngineTest do
 
   setup do
     :ok = PubSub.reset()
+
     on_exit(fn ->
       case Process.whereis(Smalt.Gcp.PubSub) do
         nil ->
@@ -23,6 +24,7 @@ defmodule Smalt.Gcp.PubSubEngineTest do
           end
       end
     end)
+
     {:ok, base: System.os_time(:millisecond) + 1_000}
   end
 
@@ -36,7 +38,9 @@ defmodule Smalt.Gcp.PubSubEngineTest do
   end
 
   defp pull_all(s, n, now) do
-    {:ok, %{"receivedMessages" => r}} = PubSub.pull(sub(s), %{"maxMessages" => n}, %{"now_ms" => now})
+    {:ok, %{"receivedMessages" => r}} =
+      PubSub.pull(sub(s), %{"maxMessages" => n}, %{"now_ms" => now})
+
     r
   end
 
@@ -44,13 +48,21 @@ defmodule Smalt.Gcp.PubSubEngineTest do
 
   test "publish/pull/ack removes the message; unknown topic is typed 404" do
     setup_pair("t-basic", "s-basic")
-    {:ok, %{"messageIds" => [_, _]}} = PubSub.publish(topic("t-basic"), [%{"data" => b64("a")}, %{"data" => b64("b")}])
+
+    {:ok, %{"messageIds" => [_, _]}} =
+      PubSub.publish(topic("t-basic"), [%{"data" => b64("a")}, %{"data" => b64("b")}])
+
     t = System.os_time(:millisecond) + 1_000
     recs = pull_all("s-basic", 10, t)
     assert datas(recs) == ["a", "b"]
-    assert {:ok, _} = PubSub.acknowledge(sub("s-basic"), Enum.map(recs, & &1["ackId"]), %{"now_ms" => t})
+
+    assert {:ok, _} =
+             PubSub.acknowledge(sub("s-basic"), Enum.map(recs, & &1["ackId"]), %{"now_ms" => t})
+
     assert pull_all("s-basic", 10, t + 60_000) == []
-    assert {:error, 404, "NOT_FOUND", _} = PubSub.publish(topic("nope-topic"), [%{"data" => b64("x")}])
+
+    assert {:error, 404, "NOT_FOUND", _} =
+             PubSub.publish(topic("nope-topic"), [%{"data" => b64("x")}])
   end
 
   test "unacked message redelivers after the ack deadline; modifyAckDeadline extends the lease" do
@@ -59,7 +71,10 @@ defmodule Smalt.Gcp.PubSubEngineTest do
     t = System.os_time(:millisecond) + 1_000
     [r] = pull_all("s-dl", 1, t)
     assert pull_all("s-dl", 1, t + 5_000) == []
-    assert {:ok, _} = PubSub.modify_ack_deadline(sub("s-dl"), [r["ackId"]], 100, %{"now_ms" => t + 5_000})
+
+    assert {:ok, _} =
+             PubSub.modify_ack_deadline(sub("s-dl"), [r["ackId"]], 100, %{"now_ms" => t + 5_000})
+
     assert pull_all("s-dl", 1, t + 50_000) == []
     assert [r2] = pull_all("s-dl", 1, t + 120_000)
     assert r2["message"]["messageId"] == r["message"]["messageId"]
@@ -97,8 +112,14 @@ defmodule Smalt.Gcp.PubSubEngineTest do
   test "dead-letter: forwarded to the DLT subscription after maxDeliveryAttempts" do
     {:ok, _} = PubSub.create_topic(topic("t-dead"))
     {:ok, _} = PubSub.create_subscription(sub("s-dead-sink"), %{"topic" => topic("t-dead")})
-    setup_pair("t-src", "s-src", %{"deadLetterPolicy" => %{"deadLetterTopic" => topic("t-dead"), "maxDeliveryAttempts" => 5}})
-    {:ok, _} = PubSub.publish(topic("t-src"), [%{"data" => b64("poison"), "attributes" => %{"k" => "v"}}])
+
+    setup_pair("t-src", "s-src", %{
+      "deadLetterPolicy" => %{"deadLetterTopic" => topic("t-dead"), "maxDeliveryAttempts" => 5}
+    })
+
+    {:ok, _} =
+      PubSub.publish(topic("t-src"), [%{"data" => b64("poison"), "attributes" => %{"k" => "v"}}])
+
     t = System.os_time(:millisecond) + 1_000
 
     attempts =
@@ -117,7 +138,10 @@ defmodule Smalt.Gcp.PubSubEngineTest do
   test "snapshot + seek replays acked messages; seek to time replays by publish time" do
     setup_pair("t-snap", "s-snap")
     {:ok, _} = PubSub.publish(topic("t-snap"), [%{"data" => b64("one")}, %{"data" => b64("two")}])
-    {:ok, snap} = PubSub.create_snapshot("#{@p}/snapshots/snap1", %{"subscription" => sub("s-snap")})
+
+    {:ok, snap} =
+      PubSub.create_snapshot("#{@p}/snapshots/snap1", %{"subscription" => sub("s-snap")})
+
     assert snap["topic"] == topic("t-snap")
     t = System.os_time(:millisecond) + 1_000
     recs = pull_all("s-snap", 10, t)
@@ -142,9 +166,15 @@ defmodule Smalt.Gcp.PubSubEngineTest do
     assert datas(pull_all("s-fan1", 5, t)) == ["x"]
     assert datas(pull_all("s-fan2", 5, t)) == ["x"]
     assert {:error, 409, "ALREADY_EXISTS", _} = PubSub.create_topic(topic("t-fan"))
-    assert {:error, 400, "INVALID_ARGUMENT", _} = PubSub.publish(topic("t-fan"), [%{"data" => "!!notb64"}])
+
+    assert {:error, 400, "INVALID_ARGUMENT", _} =
+             PubSub.publish(topic("t-fan"), [%{"data" => "!!notb64"}])
+
     assert {:error, 400, "INVALID_ARGUMENT", _} = PubSub.create_topic("bad")
-    assert {:error, 404, "NOT_FOUND", _} = PubSub.create_subscription(sub("s-orphan"), %{"topic" => topic("absent")})
+
+    assert {:error, 404, "NOT_FOUND", _} =
+             PubSub.create_subscription(sub("s-orphan"), %{"topic" => topic("absent")})
+
     assert {:ok, _} = PubSub.delete_subscription(sub("s-fan1"))
     assert {:error, 404, "NOT_FOUND", _} = PubSub.get_subscription(sub("s-fan1"))
   end
