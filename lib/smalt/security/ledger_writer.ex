@@ -133,17 +133,31 @@ defmodule Smalt.Security.LedgerWriter do
   defp verify_data_hash(_receipt, _dh), do: :ok
 
   defp verify_link(2, prev, seq, dh, ledger, root)
-       when seq > 0 do
-    case link_digest(prev, seq, dh, ledger) do
-      ^root -> :ok
-      other -> {:error, {:link_mismatch, expected: other, got: root}}
+       when is_integer(seq) and seq > 0 do
+    with true <- is_binary(prev) and is_binary(dh) and is_binary(ledger),
+         {:ok, <<_::binary-32>>} <- Base.decode16(prev, case: :mixed),
+         {:ok, <<_::binary-32>>} <- Base.decode16(dh, case: :mixed) do
+      case link_digest(prev, seq, dh, ledger) do
+        ^root -> :ok
+        other -> {:error, {:link_mismatch, expected: other, got: root}}
+      end
+    else
+      _ -> {:error, :malformed_link_input}
     end
   end
 
+  defp verify_link(2, _prev, seq, _dh, _ledger, _root) do
+    {:error, {:invalid_seq, seq}}
+  end
+
   defp verify_link(1, prev, _seq, dh, _ledger, root) do
-    case legacy_link(prev, dh) do
-      ^root -> :ok
-      other -> {:error, {:link_mismatch, expected: other, got: root}}
+    if is_binary(prev) and is_binary(dh) do
+      case legacy_link(prev, dh) do
+        ^root -> :ok
+        other -> {:error, {:link_mismatch, expected: other, got: root}}
+      end
+    else
+      {:error, :malformed_link_input}
     end
   end
 
@@ -161,7 +175,7 @@ defmodule Smalt.Security.LedgerWriter do
   defp seq_of(%{"transactionId" => tx}) when is_binary(tx) do
     case Integer.parse(tx) do
       {seq, _rest} when seq > 0 -> seq
-      :error -> 0
+      _ -> 0
     end
   end
 

@@ -8,7 +8,8 @@ defmodule Smalt.Rates.AbsPool do
   alias Smalt.Rates.NyFed
 
   @doc "Split `principal_cents` into `n` receivables; sum is exactly principal."
-  def pool(id, principal_cents, n) when principal_cents > 0 and n > 0 do
+  def pool(id, principal_cents, n)
+      when is_integer(principal_cents) and principal_cents > 0 and is_integer(n) and n > 0 do
     base = div(principal_cents, n)
     extra = rem(principal_cents, n)
 
@@ -38,10 +39,24 @@ defmodule Smalt.Rates.AbsPool do
   receives the remainder cents, so tranche interest sums exactly to pool-level interest.
   """
   def price(pool, tranches, sofr_bps \\ NyFed.latest_bps(:sofr)) do
+    p = if is_map(pool), do: pool["principal_cents"]
+
+    if not is_integer(p) or p < 0,
+      do: raise(ArgumentError, "principal_cents must be a non-negative integer")
+
+    if not is_integer(sofr_bps),
+      do: raise(ArgumentError, "sofr_bps must be an integer")
+
+    if not is_list(tranches) or
+         not Enum.all?(tranches, fn
+           {_, s, sp} -> is_integer(s) and s >= 0 and is_integer(sp)
+           _ -> false
+         end),
+       do: raise(ArgumentError, "tranches must be {name, non_neg_share_bps, spread_bps} tuples")
+
     if Enum.sum(for {_, s, _} <- tranches, do: s) != 10_000,
       do: raise(ArgumentError, "shares must sum to 10000 bps")
 
-    p = pool["principal_cents"]
     last = length(tranches) - 1
 
     {rows, _} =

@@ -281,6 +281,9 @@ defmodule Smalt.Storage.JournalSink do
           {nil, sc} ->
             {:reply, {:error, :empty_segment}, %{state | scopes: Map.put(state.scopes, scope, sc)}}
 
+          {{:error, reason}, sc} ->
+            {:reply, {:error, reason}, %{state | scopes: Map.put(state.scopes, scope, sc)}}
+
           {:error, reason} ->
             {:reply, {:error, reason}, %{state | scopes: Map.put(state.scopes, scope, sc)}}
         end
@@ -315,7 +318,8 @@ defmodule Smalt.Storage.JournalSink do
 
   @impl true
   def handle_call(:sync, _from, state) do
-    {:reply, do_sync(state), state}
+    {reply, state} = do_sync(state)
+    {:reply, reply, state}
   end
 
   @impl true
@@ -378,7 +382,7 @@ defmodule Smalt.Storage.JournalSink do
 
   @impl true
   def handle_info(:sync_tick, state) do
-    do_sync(state)
+    {_reply, state} = do_sync(state)
     {:noreply, state}
   end
 
@@ -466,13 +470,13 @@ defmodule Smalt.Storage.JournalSink do
 
   @impl true
   def terminate(_reason, state) do
-    do_sync(state)
-    if is_pid(state.io), do: File.close(state.io)
+    _ = do_sync(state)
+    safe_close_io(state.io)
 
     Enum.each(state.scopes, fn {_scope, sc} ->
-      if is_pid(sc.io) do
+      if sc.io != nil do
         _ = :file.datasync(sc.io)
-        File.close(sc.io)
+        safe_close_io(sc.io)
       end
     end)
 
@@ -553,21 +557,23 @@ defmodule Smalt.Storage.JournalSink do
     end
   end
 
-  defp do_sync(%{io: nil}), do: :ok
+  defp do_sync(%{io: nil} = state), do: {:ok, state}
 
   defp do_sync(state) do
     case :file.datasync(state.io) do
       :ok ->
-        :ok
+        {:ok, state}
 
       {:error, reason} ->
-        _ = degrade(state, {:sync, state.path, reason})
-        {:error, reason}
+        {{:error, reason}, degrade(state, {:sync, state.path, reason})}
     end
   end
 
+  defp safe_close_io(nil), do: :ok
+  defp safe_close_io(io), do: File.close(io)
+
   defp degrade(state, {what, path, reason} = detail) do
-    if is_pid(state.io), do: File.close(state.io)
+    safe_close_io(state.io)
 
     Logger.error(
       "Smalt.Storage.JournalSink: entering DEGRADED mode (#{what}) path=#{path} reason=#{inspect(reason)}; " <>
@@ -596,7 +602,11 @@ defmodule Smalt.Storage.JournalSink do
   defp do_seal(state) do
     result =
       try do
-        :file.datasync(state.io)
+        case :file.datasync(state.io) do
+          :ok -> :ok
+          {:error, reason} -> throw({:sync, state.path, reason})
+        end
+
         match?({:ok, _}, :file.position(state.io, :eof)) || :ok
 
         case File.close(state.io) do
@@ -609,8 +619,17 @@ defmodule Smalt.Storage.JournalSink do
         staged_meta = Path.join([state.dir, "active", seg_name <> ".meta.json"])
         staged_seal = Path.join([state.dir, "active", seg_name <> ".seal"])
 
-        bytes = File.stat!(active_path).size
-        sha = sha256_file(active_path)
+        bytes =
+          case File.stat(active_path) do
+            {:ok, %{size: size}} -> size
+            {:error, reason} -> throw({:stat, active_path, reason})
+          end
+
+        sha =
+          case sha256_file(active_path) do
+            {:ok, digest} -> digest
+            {:error, reason} -> throw({:read, active_path, reason})
+          end
 
         meta = %{
           "segment" => seg_name,
@@ -621,18 +640,20 @@ defmodule Smalt.Storage.JournalSink do
           "sha256" => sha
         }
 
-        with :ok <- File.write(staged_meta, Jason.encode!(meta)),
-             :ok <- File.touch(staged_seal) do
-          sealed_path = Path.join([state.dir, "sealed", seg_name])
+        with :ok <- write_and_sync(staged_meta, Jason.encode!(meta)),
+             :ok <- write_and_sync(staged_seal, <<>>) do
+          sealed_dir = Path.join(state.dir, "sealed")
+          sealed_path = Path.join(sealed_dir, seg_name)
 
           with :ok <- File.rename(active_path, sealed_path),
                :ok <-
                  File.rename(
                    staged_meta,
-                   Path.join([state.dir, "sealed", seg_name <> ".meta.json"])
+                   Path.join(sealed_dir, seg_name <> ".meta.json")
                  ),
                :ok <-
-                 File.rename(staged_seal, Path.join([state.dir, "sealed", seg_name <> ".seal"])) do
+                 File.rename(staged_seal, Path.join(sealed_dir, seg_name <> ".seal")) do
+            sync_dir(sealed_dir)
             case File.open(candidate_active_path(state), [:raw, :append, :binary]) do
               {:ok, new_io} ->
                 Process.send_after(self(), :sync_tick, state.sync_ms)
@@ -711,7 +732,7 @@ defmodule Smalt.Storage.JournalSink do
   # accept-and-drop, bounded re-probe. Confined to ONE matter scope: other
   # scopes and the legacy journal keep journaling (isolation law, BK-135r).
   defp degrade_scope(sc, dir, scope, {what, path, reason} = detail) do
-    if is_pid(sc.io), do: File.close(sc.io)
+    safe_close_io(sc.io)
     root = matter_root(dir, scope)
 
     Logger.error(
@@ -749,7 +770,11 @@ defmodule Smalt.Storage.JournalSink do
 
     result =
       try do
-        :file.datasync(sc.io)
+        case :file.datasync(sc.io) do
+          :ok -> :ok
+          {:error, reason} -> throw({:sync, sc.path, reason})
+        end
+
         match?({:ok, _}, :file.position(sc.io, :eof)) || :ok
 
         case File.close(sc.io) do
@@ -762,8 +787,17 @@ defmodule Smalt.Storage.JournalSink do
         staged_meta = Path.join([root, "active", seg_name <> ".meta.json"])
         staged_seal = Path.join([root, "active", seg_name <> ".seal"])
 
-        bytes = File.stat!(active_path).size
-        sha = sha256_file(active_path)
+        bytes =
+          case File.stat(active_path) do
+            {:ok, %{size: size}} -> size
+            {:error, reason} -> throw({:stat, active_path, reason})
+          end
+
+        sha =
+          case sha256_file(active_path) do
+            {:ok, digest} -> digest
+            {:error, reason} -> throw({:read, active_path, reason})
+          end
 
         meta = %{
           "segment" => seg_name,
@@ -774,15 +808,17 @@ defmodule Smalt.Storage.JournalSink do
           "sha256" => sha
         }
 
-        with :ok <- File.write(staged_meta, Jason.encode!(meta)),
-             :ok <- File.touch(staged_seal) do
-          sealed_path = Path.join([root, "sealed", seg_name])
+        with :ok <- write_and_sync(staged_meta, Jason.encode!(meta)),
+             :ok <- write_and_sync(staged_seal, <<>>) do
+          sealed_dir = Path.join(root, "sealed")
+          sealed_path = Path.join(sealed_dir, seg_name)
 
           with :ok <- File.rename(active_path, sealed_path),
                :ok <-
-                 File.rename(staged_meta, Path.join([root, "sealed", seg_name <> ".meta.json"])),
+                 File.rename(staged_meta, Path.join(sealed_dir, seg_name <> ".meta.json")),
                :ok <-
-                 File.rename(staged_seal, Path.join([root, "sealed", seg_name <> ".seal"])) do
+                 File.rename(staged_seal, Path.join(sealed_dir, seg_name <> ".seal")) do
+            sync_dir(sealed_dir)
             case File.open(sc_candidate_path(state.dir, scope, sc), [:raw, :append, :binary]) do
               {:ok, new_io} ->
                 Process.send_after(self(), {:sync_tick_scope, scope}, state.sync_ms)
@@ -821,6 +857,37 @@ defmodule Smalt.Storage.JournalSink do
   end
 
   defp sha256_file(path) do
-    Base.encode16(:crypto.hash(:sha256, File.read!(path)), case: :lower)
+    case File.read(path) do
+      {:ok, bytes} -> {:ok, Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)}
+      {:error, _} = err -> err
+    end
+  end
+
+  defp write_and_sync(path, data) do
+    with {:ok, io} <- :file.open(path, [:write, :binary, :raw]) do
+      res =
+        with :ok <- :file.write(io, data) do
+          :file.sync(io)
+        end
+
+      close_res = :file.close(io)
+
+      case res do
+        :ok -> close_res
+        {:error, _} = err -> err
+      end
+    end
+  end
+
+  defp sync_dir(dir) do
+    case :file.open(String.to_charlist(dir), [:read, :raw]) do
+      {:ok, fd} ->
+        _ = :file.sync(fd)
+        _ = :file.close(fd)
+        :ok
+
+      _ ->
+        :ok
+    end
   end
 end

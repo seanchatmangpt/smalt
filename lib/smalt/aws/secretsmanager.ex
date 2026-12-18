@@ -85,7 +85,7 @@ defmodule Smalt.AWS.SecretsManager do
   def create(st, region, p) do
     name = p["Name"]
     cond do
-      not is_binary(name) or name == "" -> {{:error, "InvalidParameterException", "Name required"}, st}
+      not is_binary(name) or String.trim(name) == "" -> {{:error, "InvalidParameterException", "Name required"}, st}
       match?(%{^name => %{deleted: nil}}, st) -> {{:error, "ResourceExistsException", "The operation failed because the secret #{name} already exists."}, st}
       match?(%{^name => _}, st) -> {{:error, "InvalidRequestException", "You can't create this secret because a secret with this name is already scheduled for deletion."}, st}
       true ->
@@ -129,8 +129,9 @@ defmodule Smalt.AWS.SecretsManager do
 
   def delete(st, p) do
     with {:ok, sec} <- fetch(st, p["SecretId"]) do
-      res = %{"ARN" => sec.arn, "Name" => sec.name, "DeletionDate" => now()}
-      if p["ForceDeleteWithoutRecovery"] == true, do: {{:ok, res}, Map.delete(st, sec.name)}, else: {{:ok, res}, Map.put(st, sec.name, %{sec | deleted: now()})}
+      ts = now()
+      res = %{"ARN" => sec.arn, "Name" => sec.name, "DeletionDate" => ts}
+      if p["ForceDeleteWithoutRecovery"] == true, do: {{:ok, res}, Map.delete(st, sec.name)}, else: {{:ok, res}, Map.put(st, sec.name, %{sec | deleted: ts})}
     else
       e -> {e, st}
     end
@@ -148,14 +149,24 @@ defmodule Smalt.AWS.SecretsManager do
     {{:ok, %{"SecretList" => for({_, s} <- Enum.sort(st), is_nil(s.deleted), do: %{"ARN" => s.arn, "Name" => s.name})}}, st}
   end
 
+  defp fetch(_st, id) when not is_binary(id) or id == "" do
+    {:error, "InvalidParameterException", "SecretId required"}
+  end
+
   defp fetch(st, id) do
     found = Map.get(st, id) || Enum.find_value(st, fn {_, s} -> if s.arn == id, do: s end)
     if found, do: {:ok, found}, else: {:error, "ResourceNotFoundException", "Secrets Manager can't find the specified secret."}
   end
 
   defp put_version(sec, p, token) do
-    vid = token || uuid()
-    value = if p["SecretString"], do: %{"SecretString" => p["SecretString"]}, else: %{"SecretBinary" => p["SecretBinary"]}
+    vid = if is_binary(token) and token != "", do: token, else: uuid()
+
+    value =
+      cond do
+        is_binary(p["SecretString"]) -> %{"SecretString" => p["SecretString"]}
+        is_binary(p["SecretBinary"]) -> %{"SecretBinary" => p["SecretBinary"]}
+        true -> %{}
+      end
     # prior AWSCURRENT holder becomes AWSPREVIOUS; any older AWSPREVIOUS label drops
     versions =
       Map.new(sec.versions, fn {id, v} ->
@@ -174,11 +185,15 @@ defmodule Smalt.AWS.SecretsManager do
     end
   end
 
-  defp pick(sec, _, stage) do
+  defp pick(sec, _, stage) when is_binary(stage) do
     case Enum.find(sec.versions, fn {_, v} -> stage in v.stages end) do
       {id, v} -> {:ok, id, v}
       nil -> {:error, "ResourceNotFoundException", "Secrets Manager can't find the specified secret value for VersionStage: #{stage}"}
     end
+  end
+
+  defp pick(_sec, _, _stage) do
+    {:error, "InvalidParameterException", "VersionStage must be a string"}
   end
 
   defp now, do: System.system_time(:millisecond) / 1000

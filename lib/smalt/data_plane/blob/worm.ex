@@ -170,14 +170,21 @@ defmodule Smalt.DataPlane.Blob.Worm do
   # is carried over from the row as read under serialization.
   def build_immutability_policy(existing, policy, now) do
     locked = Map.get(policy, "locked", false)
-    period_days = Map.get(policy, "period_days", Map.get(existing, "period_days", 0))
+    existing_imm = Map.get(existing, "immutability_policy") || %{}
+    existing_period = Map.get(existing_imm, "period_days", 0)
+    period_days = Map.get(policy, "period_days", existing_period)
 
     case validate_period_days(period_days) do
       :ok ->
         # nil-coalescing: an explicit "until" => nil in the policy map must fall
         # through to the computed default, never propagate nil into a response
         # header (put_resp_header on nil is a FunctionClauseError 500).
-        until = Map.get(policy, "until") || default_until(period_days, now)
+        until =
+          Map.get(policy, "until") ||
+            if(Map.has_key?(policy, "period_days"),
+              do: default_until(period_days, now),
+              else: Map.get(existing_imm, "until") || default_until(period_days, now)
+            )
 
         # R177d: seed from the row as read under CAS so sibling keys on the
         # shared :smalt_blob_policy row (e.g. "metadata" written by
@@ -526,11 +533,17 @@ defmodule Smalt.DataPlane.Blob.Worm do
         false
 
       true ->
+        req_until = is_map(req_imm) && Map.get(req_imm, "immutability_until")
+        existing_until = Map.get(existing, "immutability_until")
+        existing_locked? = Map.get(existing, "immutability_mode") == "Locked"
+        req_locked? = is_map(req_imm) && Map.get(req_imm, "immutability_mode") == "Locked"
+
         cond do
-          is_map(req_imm) and req_imm["immutability_until"] >= existing["immutability_until"] ->
+          is_integer(req_until) and is_integer(existing_until) and req_until >= existing_until and
+              (not existing_locked? or req_locked?) ->
             false
 
-          is_nil(req_imm) and existing["immutability_mode"] == "Unlocked" ->
+          is_nil(req_imm) and Map.get(existing, "immutability_mode") == "Unlocked" ->
             false
 
           true ->
@@ -540,8 +553,12 @@ defmodule Smalt.DataPlane.Blob.Worm do
   end
 
   def blob_immutability_active?(%{"immutability_until" => until} = _blob, now)
-       when is_integer(until),
-       do: now <= until
+      when is_integer(until) and is_integer(now),
+      do: now <= until
+
+  def blob_immutability_active?(%{"immutability_until" => until} = _blob, _now)
+      when not is_nil(until),
+      do: true
 
   def blob_immutability_active?(_blob, _now), do: false
 
@@ -607,12 +624,14 @@ defmodule Smalt.DataPlane.Blob.Worm do
   end
 
   # Retention expiry: now strictly past created_at + retention_days.
-  # Legacy containers without created_at are conservatively never expired.
-  def expired?(_container_meta, _now, created_at) when is_nil(created_at), do: false
-
-  def expired?(container_meta, now, created_at) do
+  # Legacy containers without created_at (or with corrupted timestamps) are
+  # conservatively never expired (fail closed).
+  def expired?(container_meta, now, created_at)
+      when is_integer(now) and is_integer(created_at) do
     now > created_at + retention_ms(container_meta)
   end
+
+  def expired?(_container_meta, _now, _created_at), do: false
 
   def expired?(container_meta, now) do
     expired?(container_meta, now, Map.get(container_meta, "created_at"))
@@ -620,13 +639,16 @@ defmodule Smalt.DataPlane.Blob.Worm do
 
   def retention_end_ms(container_meta) do
     case Map.get(container_meta, "created_at") do
-      nil -> nil
-      created_at -> created_at + retention_ms(container_meta)
+      created_at when is_integer(created_at) -> created_at + retention_ms(container_meta)
+      _ -> nil
     end
   end
 
   def retention_ms(container_meta) do
-    Map.get(container_meta, "retention_days", 1095) * 86_400_000
+    case Map.get(container_meta, "retention_days", 1095) do
+      days when is_integer(days) and days >= 0 -> days * 86_400_000
+      _ -> 1095 * 86_400_000
+    end
   end
 
   def fetch_policy(container_meta) do

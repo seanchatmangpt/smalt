@@ -87,25 +87,32 @@ defmodule Smalt.WebPubSub.Events do
 
   @doc false
   def deliver(url, event) do
+    safe_url = assert_loopback!(url)
     body = Jason.encode!(event)
 
     headers = [
       {~c"content-type", ~c"application/json"},
       {~c"ce-specversion", ~c"1.0"},
-      {~c"ce-id", to_charlist(event["id"])},
-      {~c"ce-source", to_charlist(event["source"])},
-      {~c"ce-type", to_charlist(event["type"])},
-      {~c"ce-time", to_charlist(event["time"])},
-      {~c"ce-hub", to_charlist(event["hub"])},
-      {~c"ce-connectionId", to_charlist(event["connectionId"])},
-      {~c"ce-userId", to_charlist(event["userId"])}
+      {~c"ce-id", to_charlist(non_nil_ce(event["id"]))},
+      {~c"ce-source", to_charlist(non_nil_ce(event["source"]))},
+      {~c"ce-type", to_charlist(non_nil_ce(event["type"]))},
+      {~c"ce-time", to_charlist(non_nil_ce(event["time"]))},
+      {~c"ce-hub", to_charlist(non_nil_ce(event["hub"]))},
+      {~c"ce-connectionId", to_charlist(non_nil_ce(event["connectionId"]))},
+      {~c"ce-userId", to_charlist(non_nil_ce(event["userId"]))}
     ]
 
     {delivered?, status} =
-      case :httpc.request(:post, {to_charlist(url), headers, ~c"application/json", body}, [
-             {:timeout, 5_000},
-             {:connect_timeout, 5_000}
-           ], []) do
+      case :httpc.request(
+             :post,
+             {to_charlist(safe_url), headers, ~c"application/json", body},
+             [
+               {:timeout, 5_000},
+               {:connect_timeout, 5_000},
+               {:autoredirect, false}
+             ],
+             []
+           ) do
         {:ok, {{_http_ver, code, _phrase}, _hdrs, _body}} when code in 200..299 ->
           {true, "delivered"}
 
@@ -133,18 +140,46 @@ defmodule Smalt.WebPubSub.Events do
   defp handler_url do
     case Application.get_env(:smalt, :web_pubsub_event_handler_url, nil) do
       nil -> nil
-      url -> assert_loopback!(to_string(url))
+      url -> assert_loopback!(url)
     end
   end
 
-  # Air-gap law: fail-closed loopback host check on the configured handler.
-  defp assert_loopback!(url) do
-    host = URI.parse(url).host || ""
-
-    unless host in ["127.0.0.1", "localhost", "::1"] do
-      raise ArgumentError, "webpubsub event handler must be loopback, got: #{host}"
+  # Air-gap law: fail-closed loopback URL check on the configured handler.
+  defp assert_loopback!(url) when is_binary(url) do
+    if String.contains?(url, ["\\", "\r", "\n", "\0"]) do
+      raise ArgumentError, "webpubsub event handler URL contains forbidden characters"
     end
 
-    url
+    case URI.new(url) do
+      {:ok, %URI{scheme: scheme, userinfo: nil, host: host, port: port}}
+      when is_binary(scheme) and is_binary(host) ->
+        normalized_scheme = String.downcase(scheme)
+        normalized_host = String.downcase(host)
+
+        unless normalized_scheme in ["http", "https"] do
+          raise ArgumentError,
+                "webpubsub event handler scheme must be http or https, got: #{scheme}"
+        end
+
+        unless is_nil(port) or (is_integer(port) and port in 1..65_535) do
+          raise ArgumentError, "webpubsub event handler port is invalid: #{inspect(port)}"
+        end
+
+        unless normalized_host in ["127.0.0.1", "localhost", "::1"] do
+          raise ArgumentError, "webpubsub event handler must be loopback, got: #{host}"
+        end
+
+        url
+
+      {:ok, %URI{userinfo: userinfo}} when not is_nil(userinfo) ->
+        raise ArgumentError, "webpubsub event handler URL must not contain userinfo"
+
+      _ ->
+        raise ArgumentError, "webpubsub event handler URL is invalid or non-loopback"
+    end
+  end
+
+  defp assert_loopback!(url) do
+    raise ArgumentError, "webpubsub event handler URL must be a binary, got: #{inspect(url)}"
   end
 end

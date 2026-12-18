@@ -16,6 +16,8 @@ defmodule Smalt.GCP.SecretManager do
     segs = path |> String.trim("/") |> String.split("/")
     segs = if hd(segs) == "v1", do: tl(segs), else: segs
 
+    query = if is_map(query), do: query, else: %{}
+
     case {method, segs} do
       {"POST", ["projects", p, "secrets"]} -> create(pid, p, query["secretId"], body)
       {"GET", ["projects", p, "secrets"]} -> list(pid, p)
@@ -29,17 +31,24 @@ defmodule Smalt.GCP.SecretManager do
     end
   end
 
-  defp create(_pid, _p, nil, _), do: err(400, "INVALID_ARGUMENT", "secretId required")
+  defp create(_pid, _p, id, _) when not is_binary(id),
+    do: err(400, "INVALID_ARGUMENT", "secretId required")
 
   defp create(pid, p, id, body) do
-    Agent.get_and_update(pid, fn st ->
-      if Map.has_key?(st, {p, id}) do
-        {err(409, "ALREADY_EXISTS", "secret exists"), st}
-      else
-        rec = %{labels: body["labels"] || %{}, versions: [], next: 1}
-        {{200, secret_json(p, id, rec)}, Map.put(st, {p, id}, rec)}
-      end
-    end)
+    if String.trim(id) == "" do
+      err(400, "INVALID_ARGUMENT", "secretId required")
+    else
+      labels = if is_map(body), do: Map.get(body, "labels") || %{}, else: %{}
+
+      Agent.get_and_update(pid, fn st ->
+        if Map.has_key?(st, {p, id}) do
+          {err(409, "ALREADY_EXISTS", "secret exists"), st}
+        else
+          rec = %{labels: labels, versions: [], next: 1}
+          {{200, secret_json(p, id, rec)}, Map.put(st, {p, id}, rec)}
+        end
+      end)
+    end
   end
 
   defp list(pid, p) do
@@ -66,14 +75,15 @@ defmodule Smalt.GCP.SecretManager do
   end
 
   defp secret_action(pid, p, s_act, body) do
-    case String.split(s_act, ":") do
-      [s, "addVersion"] -> add_version(pid, p, s, body)
+    case String.split(s_act, ":", parts: 2) do
+      [s, "addVersion"] when s != "" -> add_version(pid, p, s, body)
       _ -> err(404, "NOT_FOUND", "unknown action")
     end
   end
 
   defp add_version(pid, p, s, body) do
-    with %{"data" => b64} <- body["payload"] || %{},
+    with true <- is_map(body),
+         %{"data" => b64} when is_binary(b64) <- Map.get(body, "payload"),
          {:ok, data} <- Base.decode64(b64) do
       Agent.get_and_update(pid, fn st ->
         case Map.get(st, {p, s}) do
@@ -107,7 +117,7 @@ defmodule Smalt.GCP.SecretManager do
   end
 
   defp version_action(pid, p, s, v_act) do
-    case String.split(v_act, ":") do
+    case String.split(v_act, ":", parts: 2) do
       [v, "access"] -> access(pid, p, s, v)
       [v, "disable"] -> transition(pid, p, s, v, "disable")
       [v, "enable"] -> transition(pid, p, s, v, "enable")
@@ -179,13 +189,17 @@ defmodule Smalt.GCP.SecretManager do
     end
   end
 
-  defp resolve(rec, v) do
-    with {n, ""} <- Integer.parse(v), ver when not is_nil(ver) <- Enum.find(rec.versions, &(&1.n == n)) do
+  defp resolve(rec, v) when is_binary(v) do
+    with {n, ""} when n > 0 <- Integer.parse(v),
+         true <- Integer.to_string(n) == v,
+         ver when not is_nil(ver) <- Enum.find(rec.versions, &(&1.n == n)) do
       {:ok, ver}
     else
       _ -> :error
     end
   end
+
+  defp resolve(_rec, _v), do: :error
 
   defp vname(p, s, n), do: "projects/#{p}/secrets/#{s}/versions/#{n}"
   defp version_json(p, s, v), do: %{"name" => vname(p, s, v.n), "state" => v.state}

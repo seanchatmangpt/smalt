@@ -216,9 +216,31 @@ defmodule Smalt.Health do
     Map.new(m, fn
       {k, :ok} -> {k, "ok"}
       {k, {:error, reason}} -> {k, %{error: inspect(reason)}}
-      {k, v} when is_map(v) -> {k, v}
+      {k, v} when is_map(v) -> {k, sanitize_json(v)}
     end)
   end
+
+  # Ensure cluster IP/error tuples and scheduler_wall_time 2-tuples never crash Jason.encode!.
+  defp sanitize_json(%{} = m) do
+    Map.new(m, fn {k, v} -> {k, sanitize_json(v)} end)
+  end
+
+  defp sanitize_json(list) when is_list(list), do: Enum.map(list, &sanitize_json/1)
+
+  defp sanitize_json(tuple) when is_tuple(tuple) do
+    case tuple_size(tuple) do
+      n when n in [4, 8] ->
+        case :inet.ntoa(tuple) do
+          {:error, _} -> inspect(tuple)
+          chars -> List.to_string(chars)
+        end
+
+      _ ->
+        inspect(tuple)
+    end
+  end
+
+  defp sanitize_json(other), do: other
 
   @doc "HTTP status for a readiness tuple: 200 ready / 503 degraded."
   @spec http_status({status(), map()}) :: integer()

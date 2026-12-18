@@ -25,7 +25,9 @@ defmodule Smalt.DataPlane.KeyVault.Secrets do
   does not match the stored row is a 404 SecretNotFound.
   Returns `{:ok, 200, public_record}` or `{:error, 404, not_found}`.
   """
-  def update_secret_properties(name, params, version \\ nil) do
+  def update_secret_properties(name, params, version \\ nil)
+
+  def update_secret_properties(name, params, version) when is_map(params) do
     # KD-COVERS: KD-184 — a version segment resolves the RETAINED version row
     # (any version in history), not just the latest; unknown version stays a
     # typed 404 SecretNotFound.
@@ -55,19 +57,26 @@ defmodule Smalt.DataPlane.KeyVault.Secrets do
     end
   end
 
-  defp patch_secret_record(name, record, params, store_key: store_key) do
-    attrs = Map.get(record, "attributes", %{})
+  def update_secret_properties(_name, _params, _version) do
+    {:error, 400, Keys.bad_request("InvalidParameter", "request body must be a JSON object")}
+  end
 
-    new_attrs =
-      Map.get(params, "attributes") || Map.get(params, "secretAttributes") || %{}
+  defp patch_secret_record(name, record, params, store_key: store_key) do
+    attrs = if is_map(record["attributes"]), do: record["attributes"], else: %{}
+
+    raw_new_attrs =
+      Map.get(params, "attributes") || Map.get(params, "secretAttributes")
+
+    new_attrs = if is_map(raw_new_attrs), do: raw_new_attrs, else: %{}
 
     merged_attrs =
       attrs
       |> Map.merge(new_attrs)
       |> Map.put("updated", System.system_time(:second))
 
-    tags = Map.get(record, "tags", %{})
-    new_tags = Map.get(params, "tags") || %{}
+    tags = if is_map(record["tags"]), do: record["tags"], else: %{}
+    raw_new_tags = Map.get(params, "tags")
+    new_tags = if is_map(raw_new_tags), do: raw_new_tags, else: %{}
     merged_tags = Map.merge(tags, new_tags)
 
     updated_record =

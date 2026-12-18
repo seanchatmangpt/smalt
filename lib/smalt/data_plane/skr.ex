@@ -111,6 +111,15 @@ defmodule Smalt.DataPlane.SKR do
       {:ok, %{"release_policy" => nil}} ->
         {:error, 400, key_not_exportable()}
 
+      {:ok, %{"attributes" => %{"enabled" => false}}} ->
+        {:error, 403, key_disabled()}
+
+      {:ok, %{"attributes" => %{"exportable" => false}}} ->
+        {:error, 400, key_not_exportable()}
+
+      {:ok, %{"release_policy" => %{"exportable" => false}}} ->
+        {:error, 400, key_not_exportable()}
+
       {:ok, %{"release_policy" => policy} = key_record} when not is_nil(policy) ->
         {:ok, key_record, policy}
 
@@ -182,11 +191,16 @@ defmodule Smalt.DataPlane.SKR do
   # ALL nested-capable claim reads on this surface route through it.
   # Case-guarded, never get_in.
   defp claim_value(claims, key) do
-    claims[key] ||
-      case claims["x-ms-isolation-tee"] do
-        %{} = tee -> tee[key]
-        _ -> nil
-      end
+    case claims[key] do
+      nil ->
+        case claims["x-ms-isolation-tee"] do
+          %{} = tee -> tee[key]
+          _ -> nil
+        end
+
+      val ->
+        val
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -284,10 +298,21 @@ defmodule Smalt.DataPlane.SKR do
     end
   end
 
+  @private_jwk_fields ["d", "p", "q", "dp", "dq", "qi", "oth"]
+
   # Public JWK of the released key: the create path stores the public JWK
   # under "key" (kid/kty + n/e for RSA); a legacy row without it degrades to
-  # a kid-only reference rather than failing the release.
-  defp release_jwk(kid, jwk) when is_map(jwk), do: Map.put_new(jwk, "kid", kid)
+  # a kid-only reference rather than failing the release. Private JWK members
+  # and raw "k" on oct-HSM keys are always stripped before emission.
+  defp release_jwk(kid, jwk) when is_map(jwk) do
+    fields_to_drop =
+      if jwk["kty"] == "oct-HSM", do: ["k" | @private_jwk_fields], else: @private_jwk_fields
+
+    jwk
+    |> Map.drop(fields_to_drop)
+    |> Map.put_new("kid", kid)
+  end
+
   defp release_jwk(kid, _), do: %{"kid" => kid}
 
   # HKDF (RFC 5869) extract + expand, SHA-256. Exposed (@doc false) so the
@@ -417,6 +442,15 @@ defmodule Smalt.DataPlane.SKR do
         "code" => "TokenReplay",
         "message" =>
           "Secure Key Release refused: this attestation token's single-use nonce (jti) was already consumed."
+      }
+    }
+  end
+
+  defp key_disabled do
+    %{
+      "error" => %{
+        "code" => "Forbidden",
+        "message" => "Secure Key Release refused: key is disabled (attributes.enabled == false)."
       }
     }
   end

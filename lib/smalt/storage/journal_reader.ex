@@ -263,11 +263,10 @@ defmodule Smalt.Storage.JournalReader do
   end
 
   defp extract_fields(body) do
-    <<seq_id::unsigned-integer-size(64), ts::integer-size(64),
+    <<seq_id::unsigned-integer-size(64), ts::signed-integer-size(64),
       event_type::unsigned-integer-size(16), table_id::unsigned-integer-size(16),
       key_len::unsigned-integer-size(32), key::binary-size(key_len)-unit(8),
-      payload_len::unsigned-integer-size(32), payload::binary-size(payload_len)-unit(8),
-      _::binary>> = body
+      payload_len::unsigned-integer-size(32), payload::binary-size(payload_len)-unit(8)>> = body
 
     %{
       seq_id: seq_id,

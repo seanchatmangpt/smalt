@@ -559,7 +559,7 @@ defmodule Smalt.Identity.SamlSlo do
   # enveloped-signature + inclusive C14N (xml-crypto's implicit pair,
   # now self-described).
   defp signature_xml(digest, element_id) do
-    ~s(<ds:SignedInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="##{element_id}"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>#{Base.encode64(digest)}</ds:DigestValue></ds:Reference></ds:SignedInfo>)
+    ~s(<ds:SignedInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="##{xml_escape(element_id)}"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>#{Base.encode64(digest)}</ds:DigestValue></ds:Reference></ds:SignedInfo>)
   end
 
   defp signature_with_value(signed_info) do
@@ -603,7 +603,7 @@ defmodule Smalt.Identity.SamlSlo do
          :ok <- algorithm_check(sig),
          # Digest over INCLUSIVE-C14N of element-minus-signature — the
          # reference transform the operative validator applies.
-         {:ok, unsigned_canonical} <- canonicalize_checked(String.replace(element, sig, "")),
+         {:ok, unsigned_canonical} <- canonicalize_checked(String.replace(element, sig, "", global: false)),
          :ok <- digest_check(unsigned_canonical, digest_b64),
          {:ok, sig_value} <- safe_decode64(sig_value_b64),
          {:ok, pub} <- verify_key(cert_b64(sig)),
@@ -637,8 +637,6 @@ defmodule Smalt.Identity.SamlSlo do
     end
   end
 
-  defp decode64!(b64), do: Base.decode64!(b64, ignore: :whitespace)
-
   defp safe_decode64(b64) do
     case Base.decode64(b64, ignore: :whitespace) do
       {:ok, decoded} -> {:ok, decoded}
@@ -649,20 +647,23 @@ defmodule Smalt.Identity.SamlSlo do
   defp digest_check(unsigned_canonical, digest_b64) do
     case safe_decode64(digest_b64) do
       {:ok, digest} ->
-        if :crypto.hash(:sha256, unsigned_canonical) == digest,
-          do: :ok,
-          else: {:error, :digest_mismatch}
+        expected = :crypto.hash(:sha256, unsigned_canonical)
 
-      :error ->
-        {:error, :invalid_signature_encoding}
+        if byte_size(expected) == byte_size(digest) and
+             Plug.Crypto.secure_compare(expected, digest),
+           do: :ok,
+           else: {:error, :digest_mismatch}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
   defp algorithm_check(sig) do
-    case Regex.run(~r/SignatureMethod[^>]*Algorithm="([^"]*)"/, sig) do
+    case Regex.run(~r/<[\w.:-]*SignatureMethod[^>]*\bAlgorithm\s*=\s*["']([^"']*)["']/, sig) do
       [_, @rsa_sha256] -> :ok
       [_, other] -> {:error, {:unsupported_algorithm, other}}
-      nil -> :ok
+      nil -> {:error, :unsupported_algorithm}
     end
   end
 
@@ -672,7 +673,15 @@ defmodule Smalt.Identity.SamlSlo do
         {:ok, pubkey_of_pem_cert(File.read!(expand_path(sp_cert_path())))}
 
       is_binary(cert_b64) ->
-        {:ok, pubkey_of_der(decode64!(cert_b64))}
+        with {:ok, der} <- safe_decode64(cert_b64) do
+          try do
+            {:ok, pubkey_of_der(der)}
+          rescue
+            _ -> {:error, :invalid_certificate}
+          catch
+            _, _ -> {:error, :invalid_certificate}
+          end
+        end
 
       true ->
         {:error, :no_signature}
@@ -853,14 +862,22 @@ defmodule Smalt.Identity.SamlSlo do
   end
 
   defp attr(node, name) do
+    name_atom = safe_atom(name)
+
     xmlElement(node, :attributes)
     |> Enum.find_value(fn
       a when is_record(a, :xmlAttribute) ->
-        if xmlAttribute(a, :name) == String.to_atom(name), do: to_string(xmlAttribute(a, :value))
+        if xmlAttribute(a, :name) == name_atom, do: to_string(xmlAttribute(a, :value))
 
       _ ->
         nil
     end)
+  end
+
+  defp safe_atom(name) when is_binary(name) do
+    String.to_existing_atom(name)
+  rescue
+    ArgumentError -> name
   end
 
   defp text_of(node) do

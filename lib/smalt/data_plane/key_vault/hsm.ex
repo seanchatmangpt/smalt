@@ -36,7 +36,7 @@ defmodule Smalt.DataPlane.KeyVault.HSM do
 
   defp randomnumbers_alg({:oct, key}, %{"alg" => "A256KW"}) when byte_size(key) == 32, do: {:ok, "A256KW"}
   defp randomnumbers_alg({:oct, key}, %{"alg" => "A192KW"}) when byte_size(key) == 24, do: {:ok, "A192KW"}
-  defp randomnumbers_alg({:oct, _key}, %{"alg" => "A128KW"}), do: {:ok, "A128KW"}
+  defp randomnumbers_alg({:oct, key}, %{"alg" => "A128KW"}) when byte_size(key) == 16, do: {:ok, "A128KW"}
 
   defp randomnumbers_alg({:oct, _}, %{"alg" => kw}) when kw in ["A256KW", "A192KW", "A128KW"] do
     {:error, 400, Keys.bad_request("InvalidAlgorithm", "oct key size does not match requested KW alg")}
@@ -47,7 +47,7 @@ defmodule Smalt.DataPlane.KeyVault.HSM do
   end
 
   defp randomnumbers_alg(_m, %{"alg" => other}) do
-    {:error, 400, Keys.bad_request("InvalidAlgorithm", "unsupported alg " <> other)}
+    {:error, 400, Keys.bad_request("InvalidAlgorithm", "unsupported alg #{inspect(other)}")}
   end
 
   defp randomnumbers_alg(_m, _params) do
@@ -70,7 +70,7 @@ defmodule Smalt.DataPlane.KeyVault.HSM do
           if kw_alg_request?(params) do
             with {:ok, alg} <- kw_alg(params, key),
                  {:ok, plain} <- Keys.b64_field(params, "value"),
-                 :ok <- kw_multiple?(plain) do
+                 :ok <- kw_multiple?(plain, 16) do
               {:ok, 200, %{"value" => Keys.b64url_encode(kw_wrap(key, plain)), "kid" => record["kid"], "alg" => alg}}
             end
           else
@@ -97,8 +97,15 @@ defmodule Smalt.DataPlane.KeyVault.HSM do
           if kw_alg_request?(params) do
             with {:ok, alg} <- kw_alg(params, key),
                  {:ok, wrapped} <- Keys.b64_field(params, "value"),
-                 :ok <- kw_multiple?(wrapped) do
-              {:ok, 200, %{"value" => Keys.b64url_encode(kw_unwrap(key, wrapped)), "kid" => record["kid"], "alg" => alg}}
+                 :ok <- kw_multiple?(wrapped, 24),
+                 {:ok, plain} <- kw_unwrap_checked(key, wrapped) do
+              {:ok, 200, %{"value" => Keys.b64url_encode(plain), "kid" => record["kid"], "alg" => alg}}
+            else
+              {:error, :integrity} ->
+                {:error, 400, Keys.bad_request("InvalidValue", "AES-KW integrity check failed")}
+
+              {:error, _status, _body} = err ->
+                err
             end
           else
             Keys.do_decrypt(record, params, {:oct, key})
@@ -114,10 +121,16 @@ defmodule Smalt.DataPlane.KeyVault.HSM do
   defp kw_alg_request?(%{"alg" => _}), do: false
   defp kw_alg_request?(_), do: false
 
-  defp kw_multiple?(bin) when rem(byte_size(bin), 8) == 0, do: :ok
+  defp kw_multiple?(bin, min_bytes)
+       when is_binary(bin) and byte_size(bin) >= min_bytes and rem(byte_size(bin), 8) == 0,
+       do: :ok
 
-  defp kw_multiple?(_) do
-    {:error, 400, Keys.bad_request("InvalidValue", "AES-KW value must be a multiple of 8 bytes")}
+  defp kw_multiple?(_, min_bytes) do
+    {:error, 400,
+     Keys.bad_request(
+       "InvalidValue",
+       "AES-KW value must be at least #{min_bytes} bytes and a multiple of 8 bytes"
+     )}
   end
 
   defp kw_alg(%{"alg" => "A256KW"}, key) when byte_size(key) == 32, do: {:ok, "A256KW"}
@@ -129,7 +142,7 @@ defmodule Smalt.DataPlane.KeyVault.HSM do
   end
 
   defp kw_alg(%{"alg" => other}, _key) do
-    {:error, 400, Keys.bad_request("InvalidAlgorithm", "unsupported alg " <> other)}
+    {:error, 400, Keys.bad_request("InvalidAlgorithm", "unsupported alg #{inspect(other)}")}
   end
 
   defp kw_alg(_params, _key) do
@@ -145,7 +158,7 @@ defmodule Smalt.DataPlane.KeyVault.HSM do
 
   @kw_iv <<0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6>>
 
-  defp kw_wrap(kek, plain) do
+  defp kw_wrap(kek, plain) when byte_size(plain) >= 16 and rem(byte_size(plain), 8) == 0 do
     n = div(byte_size(plain), 8)
     rs = for i <- 1..n, do: binary_part(plain, (i - 1) * 8, 8)
     [a | rest] = kw_loop(kek, @kw_iv, rs, n, 0)
@@ -167,11 +180,25 @@ defmodule Smalt.DataPlane.KeyVault.HSM do
   end
 
   defp kw_unwrap(kek, wrapped) do
+    case kw_unwrap_checked(kek, wrapped) do
+      {:ok, plain} -> plain
+      {:error, :integrity} -> raise ArgumentError, "AES-KW integrity check failed"
+    end
+  end
+
+  defp kw_unwrap_checked(kek, wrapped)
+       when byte_size(wrapped) >= 24 and rem(byte_size(wrapped), 8) == 0 do
     n = div(byte_size(wrapped) - 8, 8)
     <<a::binary-size(8), rest::binary>> = wrapped
     rs = for <<r::binary-size(8) <- rest>>, do: r
-    [_a2 | rs2] = kw_unloop(kek, a, rs, n, 5)
-    IO.iodata_to_binary(rs2)
+    [a2 | rs2] = kw_unloop(kek, a, rs, n, 5)
+
+    # RFC 3394 §2.2.2: constant-time verification of the default ICV.
+    if :crypto.hash_equals(a2, @kw_iv) do
+      {:ok, IO.iodata_to_binary(rs2)}
+    else
+      {:error, :integrity}
+    end
   end
 
   defp kw_unloop(_kek, a, rs, _n, j) when j < 0, do: [a | rs]

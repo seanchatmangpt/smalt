@@ -78,20 +78,38 @@ defmodule Smalt.HealthPlug do
 
       [origin | _] ->
         origins = Smalt.HTTP.CORS.configured_origins(:egress_cors_origins)
+        conn = if wildcard?(origins), do: conn, else: Smalt.HTTP.CORS.add_vary(conn, "origin")
 
-        if origin_allowed?(origins, origin) do
-          Plug.Conn.put_resp_header(conn, "access-control-allow-origin", origin)
-        else
-          conn
+        cond do
+          not is_binary(origin) or String.contains?(origin, ["\r", "\n"]) ->
+            conn
+
+          allow_value = cors_allow_origin(origins, origin) ->
+            Plug.Conn.put_resp_header(conn, "access-control-allow-origin", allow_value)
+
+          true ->
+            conn
         end
     end
   end
 
-  defp origin_allowed?(:loopback, origin), do: Smalt.HTTP.CORS.loopback_origin?(origin)
+  defp wildcard?(:loopback), do: false
+  defp wildcard?(origins) when is_list(origins), do: "*" in origins
+  defp wildcard?(_), do: false
 
-  defp origin_allowed?(origins, origin) do
-    Enum.any?(origins, fn allowed -> allowed == "*" or allowed == origin end)
+  defp cors_allow_origin(:loopback, origin) do
+    if Smalt.HTTP.CORS.loopback_origin?(origin), do: origin, else: nil
   end
+
+  defp cors_allow_origin(origins, origin) when is_list(origins) do
+    cond do
+      "*" in origins -> "*"
+      origin in origins -> origin
+      true -> nil
+    end
+  end
+
+  defp cors_allow_origin(_, _origin), do: nil
 
   defp preflight(conn) do
     conn

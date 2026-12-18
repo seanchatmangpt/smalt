@@ -78,6 +78,7 @@ defmodule Smalt.GCP.Identity do
   @doc "Verify a `ya29.` access token. {:ok, claims} | {:error, reason}"
   def verify("ya29." <> jws) do
     with {true, %JOSE.JWT{fields: f}, _} <- safe_verify(key(), jws),
+         true <- is_integer(f["exp"]),
          true <- f["exp"] > System.os_time(:second) || {:error, :expired} do
       {:ok, f}
     else
@@ -123,9 +124,10 @@ defmodule Smalt.GCP.Identity do
     with {:ok, email} <- peek_iss(assertion),
          %JOSE.JWK{} = jwk <- :persistent_term.get({__MODULE__, :sa, email}, nil),
          {true, %JOSE.JWT{fields: f}, _} <- safe_verify(jwk, assertion),
+         true <- f["iss"] == email,
          true <- f["aud"] == @token_uri,
          true <- is_integer(f["exp"]) and f["exp"] > System.os_time(:second),
-         true <- is_binary(f["scope"]) and f["scope"] != "" do
+         true <- is_binary(f["scope"]) and String.trim(f["scope"]) != "" do
       json(conn, 200, mint(email, f["scope"]))
     else
       _ -> json(conn, 400, %{error: "invalid_grant", error_description: "Invalid JWT Signature."})
@@ -137,7 +139,7 @@ defmodule Smalt.GCP.Identity do
 
   defp peek_iss(jws) do
     %JOSE.JWT{fields: %{"iss" => iss}} = JOSE.JWT.peek_payload(jws)
-    {:ok, iss}
+    if is_binary(iss) and iss != "", do: {:ok, iss}, else: :error
   rescue
     e in [ArgumentError, FunctionClauseError, MatchError, CaseClauseError] ->
       Logger.debug("gcp identity: unreadable JWT payload: " <> Exception.message(e))
@@ -178,7 +180,7 @@ defmodule Smalt.GCP.Identity do
         conn |> put_resp_header("metadata-flavor", "Google") |> send_resp(403, "Missing Metadata-Flavor:Google header.\n")
 
       true ->
-        conn = put_resp_header(conn, "metadata-flavor", "Google")
+        conn = conn |> fetch_query_params() |> put_resp_header("metadata-flavor", "Google")
         email = Application.get_env(:smalt, :gcp_default_sa, @default_sa)
 
         case segments do

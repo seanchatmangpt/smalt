@@ -18,7 +18,7 @@ defmodule Smalt.Rates.NyFed do
 
   @doc "Latest rate in integer bps."
   @spec latest_bps(:sofr | :effr) :: non_neg_integer()
-  def latest_bps(type) do
+  def latest_bps(type) when type in [:sofr, :effr] do
     idx = if type == :sofr, do: 1, else: 2
     div(elem(List.last(@series), idx), 100)
   end

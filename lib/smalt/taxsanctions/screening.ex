@@ -34,8 +34,10 @@ defmodule Smalt.TaxSanctions.Screening do
     max(jaccard, containment)
   end
 
-  defp tokens(s) do
+  defp tokens(s) when is_binary(s) do
     s |> String.normalize(:nfd) |> String.replace(~r/\p{Mn}/u, "") |> String.upcase()
     |> String.replace(~r/[^A-Z0-9 ]/, " ") |> String.split(" ", trim: true)
   end
+
+  defp tokens(_), do: []
 end

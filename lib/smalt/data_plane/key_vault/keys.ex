@@ -162,6 +162,12 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
 
     with {:ok, jwk_fields, key_material} <- create_material(kty, name, version, params) do
       now = System.system_time(:second)
+      req_attrs = if is_map(params["attributes"]), do: params["attributes"], else: %{}
+
+      exportable =
+        not is_nil(release_policy) and
+          req_attrs["exportable"] != false and
+          not (is_map(release_policy) and release_policy["exportable"] == false)
 
       key_record = %{
         "kid" => kid,
@@ -169,7 +175,7 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
         "key" => Map.merge(%{"kid" => kid, "kty" => kty}, jwk_fields),
         "attributes" => %{
           "enabled" => true,
-          "exportable" => not is_nil(release_policy),
+          "exportable" => exportable,
           "created" => now
         },
         "release_policy" => release_policy,
@@ -195,7 +201,7 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
       {:ok,
        Map.merge(%{"crv" => crv}, ec_point_jwk(crv, curve, pub_point)), der}
     else
-      {:error, 400, bad_request("InvalidParameter", "unsupported EC crv #{crv}")}
+      {:error, 400, bad_request("InvalidParameter", "unsupported EC crv #{inspect(crv)}")}
     end
   end
 
@@ -212,7 +218,7 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
   end
 
   defp create_material(kty, _name, _version, _params) do
-    {:error, 400, bad_request("UnsupportedKeyType", "kty #{kty} is not supported")}
+    {:error, 400, bad_request("UnsupportedKeyType", "kty #{inspect(kty)} is not supported")}
   end
 
   # ---------------------------------------------------------------------------
@@ -293,11 +299,20 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
   end
 
   defp validate_rotation_policy(%{"lifetimeActions" => actions} = params) when is_list(actions) do
-    with :ok <- validate_expiry(get_in(params, ["attributes", "expiryTime"])),
+    with {:ok, expiry_time} <- extract_expiry_time(params),
+         :ok <- validate_expiry(expiry_time),
          {:ok, validated} <- validate_lifetime_actions(actions) do
-      {:ok, %{"lifetimeActions" => validated, "attributes" => %{"expiryTime" => get_in(params, ["attributes", "expiryTime"])}}}
+      {:ok, %{"lifetimeActions" => validated, "attributes" => %{"expiryTime" => expiry_time}}}
     end
   end
+
+  defp extract_expiry_time(%{"attributes" => %{} = attrs}), do: {:ok, attrs["expiryTime"]}
+  defp extract_expiry_time(%{"attributes" => nil}), do: {:ok, nil}
+
+  defp extract_expiry_time(%{"attributes" => _}),
+    do: {:error, 400, bad_request("InvalidParameter", "attributes must be a JSON object")}
+
+  defp extract_expiry_time(_), do: {:ok, nil}
 
   defp validate_rotation_policy(_other),
     do: {:error, 400, bad_request("InvalidParameter", "rotation policy requires a lifetimeActions array")}
@@ -447,7 +462,7 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
               {jwk, der}
 
             other ->
-              {:error, 400, bad_request("UnsupportedKeyType", "kty #{other} is not supported")}
+              {:error, 400, bad_request("UnsupportedKeyType", "kty #{inspect(other)} is not supported")}
           end
 
         case jwk_fields do
@@ -671,8 +686,13 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
            }}
         else
           Enum.each(Map.get(deleted, "version_rows", %{}) || %{}, fn
-            :live -> :ok
-            {version, _row} -> Store.delete(:smalt_vault_keys, {name, version})
+            {:live, live_rows} ->
+              Enum.each(live_rows || %{}, fn {version, _row} ->
+                Store.delete(:smalt_vault_keys, {name, version})
+              end)
+
+            {version, _row} ->
+              Store.delete(:smalt_vault_keys, {name, version})
           end)
 
           Store.delete(@deleted_table, name)
@@ -692,17 +712,21 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
   Updates key attributes / tags on an existing key or key version (PATCH /keys/:name or /keys/:name/:version).
   Returns `{:ok, 200, public_bundle}` on success or `{:error, 404, not_found}`.
   """
-  def update_key_properties(name, params, version \\ nil) do
+  def update_key_properties(name, params, version \\ nil)
+
+  def update_key_properties(name, params, version) when is_map(params) do
     target_version = if version in [nil, ""], do: nil, else: version
 
     case fetch(name, target_version) do
       {:ok, record} ->
-        attrs = Map.get(record, "attributes", %{})
-        new_attrs = Map.get(params, "attributes") || Map.get(params, "keyAttributes") || %{}
+        attrs = if is_map(record["attributes"]), do: record["attributes"], else: %{}
+        raw_new_attrs = Map.get(params, "attributes") || Map.get(params, "keyAttributes")
+        new_attrs = if is_map(raw_new_attrs), do: raw_new_attrs, else: %{}
         merged_attrs = Map.merge(attrs, new_attrs)
 
-        tags = Map.get(record, "tags", %{})
-        new_tags = Map.get(params, "tags") || %{}
+        tags = if is_map(record["tags"]), do: record["tags"], else: %{}
+        raw_new_tags = Map.get(params, "tags")
+        new_tags = if is_map(raw_new_tags), do: raw_new_tags, else: %{}
         merged_tags = Map.merge(tags, new_tags)
 
         updated_record =
@@ -729,12 +753,15 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
             Store.put(:smalt_vault_keys, name, updated_record)
         end
 
-        public_record = Map.drop(updated_record, ["key_material", "is_version_row", "versions"])
-        {:ok, 200, public_record}
+        {:ok, 200, public_record(updated_record)}
 
       :error ->
         {:error, 404, key_not_found()}
     end
+  end
+
+  def update_key_properties(_name, _params, _version) do
+    {:error, 400, bad_request("InvalidParameter", "request body must be a JSON object")}
   end
 
   defp fetch_version_rows(name, record) do
@@ -765,10 +792,15 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
   end
 
   @doc false
-  def purge_protection?(record) do
+  def purge_protection?(record) when is_map(record) do
     record["purge_protection"] == true or
-      get_in(record, ["attributes", "purgeProtection"]) == true
+      case record["attributes"] do
+        %{} = attrs -> attrs["purgeProtection"] == true
+        _ -> false
+      end
   end
+
+  def purge_protection?(_), do: false
 
   # Retention is vault-level real-KV default (90d), already the keys constant.
   @doc false
@@ -884,12 +916,20 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
 
   # Byte-equivalence law: the restored rows are stored EXACTLY as backed up
   # (no re-stamping) so backup(k) -> delete -> restore -> k is byte-equal.
-  defp write_key_rows(name, record, version_rows) do
+  defp write_key_rows(name, record, version_rows) when is_map(version_rows) do
     Store.put(:smalt_vault_keys, name, record)
 
-    Enum.each(version_rows, fn {version, row} ->
-      Store.put(:smalt_vault_keys, {name, version}, Map.put(row, "is_version_row", true))
+    Enum.each(version_rows, fn
+      {version, %{} = row} ->
+        Store.put(:smalt_vault_keys, {name, version}, Map.put(row, "is_version_row", true))
+
+      _ ->
+        :ok
     end)
+  end
+
+  defp write_key_rows(name, record, _version_rows) do
+    Store.put(:smalt_vault_keys, name, record)
   end
 
   defp fetch(name, nil), do: fetch(name)
@@ -963,7 +1003,7 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
     # SHIM-COURT: absent list falls open to defaults; an explicit EMPTY list
     # is deny-all (fail-closed) — empty and absent are distinguished.
     case policy["allowed_operations"] || policy["allowedOperations"] do
-      ops when is_list(ops) -> Enum.map(ops, &to_string/1)
+      ops when is_list(ops) -> Enum.filter(ops, &is_binary/1)
       _ -> @default_ops
     end
   end
@@ -993,7 +1033,7 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
       "oct-HSM" -> ensure_oct_hsm(store_key, record)
       "EC" -> ensure_ec(store_key, record)
 
-      other -> {:error, 400, bad_request("UnsupportedKeyType", "kty #{other} is not supported")}
+      other -> {:error, 400, bad_request("UnsupportedKeyType", "kty #{inspect(other)} is not supported")}
     end
   end
 
@@ -1034,18 +1074,23 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
   # ensure_rsa) so a versioned op never mutates a different version's material.
   defp ensure_ec(store_key, record) do
     crv = ec_crv(record)
-    curve = Map.get(@ec_curves, crv) || raise ArgumentError, "unsupported EC crv #{crv}"
 
-    case record["key_material"] do
-      der when is_binary(der) ->
-        {:ok, {:ec, curve, :public_key.der_decode(:ECPrivateKey, der)}}
+    case Map.get(@ec_curves, crv) do
+      nil ->
+        {:error, 400, bad_request("InvalidParameter", "unsupported EC crv #{inspect(crv)}")}
 
-      _ ->
-        {pub_point, priv} = :crypto.generate_key(:ecdh, curve.curve)
-        priv_rec = {:ECPrivateKey, 1, priv, {:namedCurve, curve.oid}, pub_point, <<>>}
-        der = :public_key.der_encode(:ECPrivateKey, priv_rec)
-        persist_material(store_key, record, der)
-        {:ok, {:ec, curve, priv_rec}}
+      curve ->
+        case record["key_material"] do
+          der when is_binary(der) ->
+            {:ok, {:ec, curve, :public_key.der_decode(:ECPrivateKey, der)}}
+
+          _ ->
+            {pub_point, priv} = :crypto.generate_key(:ecdh, curve.curve)
+            priv_rec = {:ECPrivateKey, 1, priv, {:namedCurve, curve.oid}, pub_point, <<>>}
+            der = :public_key.der_encode(:ECPrivateKey, priv_rec)
+            persist_material(store_key, record, der)
+            {:ok, {:ec, curve, priv_rec}}
+        end
     end
   end
 
@@ -1460,7 +1505,7 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
     do: {:error, 400, unsupported_alg_for_key_type()}
 
   defp encrypt_alg(_, %{"alg" => other}),
-    do: {:error, 400, bad_request("InvalidAlgorithm", "unsupported alg #{other}")}
+    do: {:error, 400, bad_request("InvalidAlgorithm", "unsupported alg #{inspect(other)}")}
 
   defp encrypt_alg(_, _), do: {:error, 400, bad_request("InvalidAlgorithm", "alg is required")}
 
@@ -1468,7 +1513,7 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
     do: {:ok, alg}
 
   defp sign_alg(%{"alg" => other}),
-    do: {:error, 400, bad_request("InvalidAlgorithm", "unsupported alg #{other}")}
+    do: {:error, 400, bad_request("InvalidAlgorithm", "unsupported alg #{inspect(other)}")}
 
   defp sign_alg(_), do: {:error, 400, bad_request("InvalidAlgorithm", "alg is required")}
 
@@ -1528,9 +1573,15 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
   end
 
   defp decoded_field(params, field) do
-    case b64_decode(params[field] || "") do
-      {:ok, decoded} -> decoded
-      :error -> <<>>
+    case params[field] do
+      value when is_binary(value) ->
+        case b64_decode(value) do
+          {:ok, decoded} -> decoded
+          :error -> <<>>
+        end
+
+      _ ->
+        <<>>
     end
   end
 
@@ -1543,6 +1594,8 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
     %{"error" => %{"code" => "KeyNotFound"}}
   end
 
+  @private_jwk_fields ["d", "p", "q", "dp", "dq", "qi", "oth"]
+
   # Store rows carry the private DER under "key_material"; that never leaves
   # the vault — listings project the public record only. Internal bookkeeping
   # (is_version_row, versions) is stripped from every public emission path
@@ -1550,9 +1603,22 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
   # R86's over-broad drop): the egress pin at egress_dispatch_test.exs:415
   # requires the create response to echo the admission policy back — SDK
   # clients read it to learn what the stored key may do. SHIM-COURT-KV86
+  # Raw "k" on oct-HSM keys (including legacy rows) and private JWK fields
+  # are always stripped from the emitted JWK.
   defp public_record(record) do
-    Map.drop(record, ["key_material", "is_version_row", "versions"])
+    record
+    |> Map.drop(["key_material", "is_version_row", "versions"])
+    |> sanitize_public_jwk()
   end
+
+  defp sanitize_public_jwk(%{"key" => %{} = jwk} = record) do
+    fields_to_drop =
+      if jwk["kty"] == "oct-HSM", do: ["k" | @private_jwk_fields], else: @private_jwk_fields
+
+    Map.put(record, "key", Map.drop(jwk, fields_to_drop))
+  end
+
+  defp sanitize_public_jwk(record), do: record
 
   @doc "Versions listing with real pagination (w6bc): maxresults (1..25) + $skip. Landed list_versions/1 untouched."
   def list_versions_paged(name, opts) when is_list(opts) do

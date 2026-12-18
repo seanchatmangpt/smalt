@@ -35,7 +35,7 @@ defmodule Smalt.Treasury.Iso20022 do
 
   @doc "p: msg_id, created_at, debtor{name,account,routing}, creditor{...}, amount_cents, end_to_end_id, currency"
   def pacs008(p) do
-    cur = Map.get(p, :currency, "USD")
+    cur = esc(Map.get(p, :currency, "USD"))
 
     """
     <?xml version="1.0" encoding="UTF-8"?>
@@ -44,7 +44,7 @@ defmodule Smalt.Treasury.Iso20022 do
     |> String.trim_trailing()
   end
 
-  def parse_pacs008(xml) do
+  def parse_pacs008(xml) when is_binary(xml) do
     with {:ok, msg} <- tag(xml, "MsgId"),
          {:ok, e2e} <- tag(xml, "EndToEndId"),
          {:ok, a} <- attr_amt(xml, "IntrBkSttlmAmt"),
@@ -58,9 +58,11 @@ defmodule Smalt.Treasury.Iso20022 do
     end
   end
 
+  def parse_pacs008(_), do: {:error, :invalid_xml}
+
   @doc "entries: [%{amount_cents, direction: :credit|:debit, end_to_end_id, booked: date}]"
   def camt053(%{} = r) do
-    cur = Map.get(r, :currency, "USD")
+    cur = esc(Map.get(r, :currency, "USD"))
     ents = Enum.map_join(r.entries, "", fn e ->
       ind = if e.direction == :credit, do: "CRDT", else: "DBIT"
       "<Ntry><Amt Ccy=\"#{cur}\">#{amt(e.amount_cents)}</Amt><CdtDbtInd>#{ind}</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>#{esc(e.booked)}</Dt></BookgDt><NtryDtls><TxDtls><Refs><EndToEndId>#{esc(e.end_to_end_id)}</EndToEndId></Refs></TxDtls></NtryDtls></Ntry>"
@@ -75,7 +77,7 @@ defmodule Smalt.Treasury.Iso20022 do
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Document xmlns=\"#{@camt}\"><BkToCstmrStmt><GrpHdr><MsgId>#{esc(r.msg_id)}</MsgId><CreDtTm>#{esc(r.created_at)}</CreDtTm></GrpHdr><Stmt><Id>#{esc(r.msg_id)}</Id><Acct><Id><Othr><Id>#{esc(r.account)}</Id></Othr></Id></Acct>#{bal.("OPBD", r.opening_cents)}#{bal.("CLBD", closing)}#{ents}</Stmt></BkToCstmrStmt></Document>"
   end
 
-  def parse_camt053(xml) do
+  def parse_camt053(xml) when is_binary(xml) do
     Regex.scan(~r{<Ntry>(.*?)</Ntry>}s, xml)
     |> Enum.reduce_while({:ok, []}, fn [_, n], {:ok, acc} ->
       with {:ok, a} <- attr_amt(n, "Amt"),
@@ -92,6 +94,8 @@ defmodule Smalt.Treasury.Iso20022 do
       {:error, _} = e -> e
     end
   end
+
+  def parse_camt053(_), do: {:error, :invalid_xml}
 
   defp inner(xml, t) do
     case Regex.run(~r{<#{t}>(.*?)</#{t}>}s, xml) do

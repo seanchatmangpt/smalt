@@ -9,11 +9,15 @@ defmodule Smalt.Treasury.Asa do
   def decide(%{} = auth, %{} = rule) do
     t0 = System.monotonic_time(:microsecond)
 
+    mccs = Map.get(rule, :mccs)
+    max_amt = Map.get(rule, :max_amount_cents)
+    countries = Map.get(rule, :countries)
+
     reasons =
       [
-        {auth["mcc"] in rule.mccs, "MCC_MISMATCH"},
-        {is_integer(auth["amount"]) and auth["amount"] > 0 and auth["amount"] <= rule.max_amount_cents, "AMOUNT_MISMATCH"},
-        {merchant_country(auth) in rule.countries, "GEO_MISMATCH"}
+        {is_list(mccs) and auth["mcc"] in mccs, "MCC_MISMATCH"},
+        {is_integer(auth["amount"]) and auth["amount"] > 0 and is_integer(max_amt) and auth["amount"] <= max_amt, "AMOUNT_MISMATCH"},
+        {is_list(countries) and merchant_country(auth) in countries, "GEO_MISMATCH"}
       ]
       |> Enum.reject(&elem(&1, 0))
       |> Enum.map(&elem(&1, 1))

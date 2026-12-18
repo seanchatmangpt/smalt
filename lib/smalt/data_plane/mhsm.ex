@@ -65,6 +65,9 @@ defmodule Smalt.DataPlane.MHSM do
   @spec evaluate_policy(map() | nil, map()) :: :ok | {:error, 403, map()}
   def evaluate_policy(nil, _claims), do: {:error, 403, violation("policy is required on RELEASE (policy-required face)")}
 
+  def evaluate_policy(%{"exportable" => false}, _claims),
+    do: {:error, 403, violation("release policy marks key as non-exportable (exportable: false)")}
+
   def evaluate_policy(policy, claims) when is_map(policy) and is_map(claims) do
     case policy_groups(policy) do
       # ops-only policy: no claim-constraint keys at all → no claim constraint.
@@ -77,6 +80,14 @@ defmodule Smalt.DataPlane.MHSM do
       {:refuse, reason} ->
         {:error, 403, violation(reason)}
 
+      {:both, any_groups, all_groups} ->
+        if Enum.any?(any_groups, &group_matches?(&1, claims)) and
+             Enum.any?(all_groups, &group_matches?(&1, claims)),
+           do: :ok,
+           else:
+             {:error, 403,
+              violation("release policy assertions not satisfied by attestation token claims")}
+
       {:groups, groups} ->
         if Enum.any?(groups, &group_matches?(&1, claims)),
           do: :ok,
@@ -87,13 +98,28 @@ defmodule Smalt.DataPlane.MHSM do
   def evaluate_policy(_policy, _claims), do: {:error, 403, violation("release policy must be a JSON object")}
 
   # The OR set: top-level anyOf entries; otherwise a single allOf group of the
-  # top-level assertions/allOf/assertions list. Returns :ops_only when NO
+  # top-level assertions/allOf/assertions list. When BOTH anyOf and
+  # allOf/assertions are present, both clauses must be satisfied (AND) so
+  # allOf/assertions cannot be silently bypassed. Returns :ops_only when NO
   # claim-constraint key is present, {:refuse, reason} for a degenerate empty
-  # constraint set, {:groups, list} otherwise.
-  defp policy_groups(%{"anyOf" => any_of}) when is_list(any_of) do
+  # or malformed constraint set, {:both, any_groups, all_groups} or {:groups, list} otherwise.
+  defp policy_groups(%{"anyOf" => any_of} = policy) when is_list(any_of) do
     case any_of do
-      [] -> {:refuse, "release policy anyOf is empty (no assertion can match — vacuous allow-all refused)"}
-      entries -> {:groups, entries}
+      [] ->
+        {:refuse, "release policy anyOf is empty (no assertion can match — vacuous allow-all refused)"}
+
+      entries ->
+        has_all? = Map.has_key?(policy, "allOf")
+        has_assertions? = Map.has_key?(policy, "assertions")
+
+        if has_all? or has_assertions? do
+          case all_of_groups(policy, has_all?, has_assertions?) do
+            {:refuse, _} = refusal -> refusal
+            {:groups, all_groups} -> {:both, entries, all_groups}
+          end
+        else
+          {:groups, entries}
+        end
     end
   end
 
@@ -106,7 +132,10 @@ defmodule Smalt.DataPlane.MHSM do
   defp policy_groups(policy) do
     has_all? = Map.has_key?(policy, "allOf")
     has_assertions? = Map.has_key?(policy, "assertions")
+    all_of_groups(policy, has_all?, has_assertions?)
+  end
 
+  defp all_of_groups(policy, has_all?, has_assertions?) do
     # EXPL5-T1: non-list allOf/assertions are malformed — refuse (fail-closed)
     # rather than List.wrap-coercing them into a constraint group.
     cond do
@@ -180,11 +209,16 @@ defmodule Smalt.DataPlane.MHSM do
   # Nested MAA form: top-level precedence, fallback to x-ms-isolation-tee
   # (same traversal as Smalt.DataPlane.SKR.claim_value/2 — canonical accessor).
   defp claim_value(claims, key) do
-    claims[key] ||
-      case claims[@tee_claim] do
-        %{} = tee -> tee[key]
-        _ -> nil
-      end
+    case claims[key] do
+      nil ->
+        case claims[@tee_claim] do
+          %{} = tee -> tee[key]
+          _ -> nil
+        end
+
+      val ->
+        val
+    end
   end
 
   defp violation(message) do

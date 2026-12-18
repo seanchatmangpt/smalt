@@ -34,6 +34,8 @@ defmodule Smalt.AWS.DynamoDB do
     {:ddb, type, msg} -> error(type, msg)
   end
 
+  def dispatch(_, _), do: error("ValidationException", "Operation must be a string and parameters must be a map")
+
   defp run("CreateTable", p), do: create_table(p)
   defp run("DeleteTable", p), do: delete_table(p)
   defp run("DescribeTable", p), do: describe_table(p)
@@ -60,21 +62,33 @@ defmodule Smalt.AWS.DynamoDB do
 
   defp tbl_name(p) do
     case p["TableName"] do
-      n when is_binary(n) and byte_size(n) >= 3 -> n
-      _ -> validation("TableName must be at least 3 characters long")
+      n when is_binary(n) and byte_size(n) >= 3 ->
+        if String.trim(n) == "", do: validation("TableName must not be blank"), else: n
+
+      _ ->
+        validation("TableName must be at least 3 characters long")
     end
   end
 
   defp create_table(p) do
     name = tbl_name(p)
     schema = p["KeySchema"] || validation("KeySchema is required")
+    unless is_list(schema), do: validation("KeySchema must be a list")
     if Map.has_key?(p, "GlobalSecondaryIndexes") or Map.has_key?(p, "LocalSecondaryIndexes"),
       do: validation("UNSUPPORTED: secondary indexes")
 
-    hash = for %{"KeyType" => "HASH", "AttributeName" => a} <- schema, do: a
-    range = for %{"KeyType" => "RANGE", "AttributeName" => a} <- schema, do: a
-    if length(hash) != 1 or length(range) > 1, do: validation("Invalid KeySchema")
-    types = Map.new(p["AttributeDefinitions"] || [], &{&1["AttributeName"], &1["AttributeType"]})
+    hash = for %{"KeyType" => "HASH", "AttributeName" => a} <- schema, is_binary(a) and a != "", do: a
+    range = for %{"KeyType" => "RANGE", "AttributeName" => a} <- schema, is_binary(a) and a != "", do: a
+    if length(hash) != 1 or length(range) > 1 or length(hash) + length(range) != length(schema), do: validation("Invalid KeySchema")
+
+    attr_defs = p["AttributeDefinitions"] || []
+    unless is_list(attr_defs), do: validation("AttributeDefinitions must be a list")
+
+    types =
+      Map.new(attr_defs, fn
+        %{"AttributeName" => a, "AttributeType" => t} when is_binary(a) and is_binary(t) -> {a, t}
+        _ -> validation("Invalid AttributeDefinitions")
+      end)
 
     m = %{
       name: name,
@@ -122,7 +136,7 @@ defmodule Smalt.AWS.DynamoDB do
   defp items(t), do: for({{:aws_ddb, ^t, _}, v} <- :ets.match_object(@table, {{:aws_ddb, t, :_}, :_}), do: v)
 
   # ---------- keys ----------
-  defp key_term(m, attrs) do
+  defp key_term(m, attrs) when is_map(attrs) do
     h = attrs[m.hash] || validation("One of the required keys was not given a value")
     if m.range do
       r = attrs[m.range] || validation("One of the required keys was not given a value")
@@ -132,11 +146,15 @@ defmodule Smalt.AWS.DynamoDB do
     end
   end
 
-  defp key_of(m, p_key) do
+  defp key_term(_, _), do: validation("One of the required keys was not given a value")
+
+  defp key_of(m, p_key) when is_map(p_key) do
     expected = Enum.sort([m.hash | List.wrap(m.range)])
-    if Enum.sort(Map.keys(p_key || %{})) != expected, do: validation("The provided key element does not match the schema")
+    if Enum.sort(Map.keys(p_key)) != expected, do: validation("The provided key element does not match the schema")
     {:aws_ddb, m.name, key_term(m, p_key)}
   end
+
+  defp key_of(_, _), do: validation("The provided key element does not match the schema")
 
   defp key_attrs(m, item), do: Map.take(item, [m.hash | List.wrap(m.range)])
 
@@ -150,19 +168,25 @@ defmodule Smalt.AWS.DynamoDB do
   # ---------- single-item writes ----------
   # plan_*(p, ctx) -> {:ok, key, old, new | :delete | nil(noop), touched} | :cond_failed
   defp ctx(p) do
-    %{names: p["ExpressionAttributeNames"] || %{}, values: p["ExpressionAttributeValues"] || %{}}
+    names = p["ExpressionAttributeNames"] || %{}
+    values = p["ExpressionAttributeValues"] || %{}
+    unless is_map(names), do: validation("ExpressionAttributeNames must be a map")
+    unless is_map(values), do: validation("ExpressionAttributeValues must be a map")
+    %{names: names, values: values}
   end
 
   defp cond_ok?(p, old) do
     case p["ConditionExpression"] do
       nil -> true
-      e -> e |> parse_expr(ctx(p)) |> ev(old || %{}) |> truthy()
+      e when is_binary(e) -> e |> parse_expr(ctx(p)) |> ev(old || %{}) |> truthy()
+      _ -> validation("ConditionExpression must be a string")
     end
   end
 
   defp plan_put(p, _) do
     m = meta(tbl_name(p))
     item = p["Item"] || validation("Item is required")
+    unless is_map(item), do: validation("Item must be a map")
     k = {:aws_ddb, m.name, key_term(m, item)}
     old = fetch(k)
     if cond_ok?(p, old), do: {:ok, k, old, item, nil}, else: :cond_failed
@@ -186,7 +210,9 @@ defmodule Smalt.AWS.DynamoDB do
 
     if cond_ok?(p, old) do
       base = old || p["Key"]
-      {new, touched} = apply_update(base, p["UpdateExpression"] || "", ctx(p))
+      uexpr = p["UpdateExpression"] || ""
+      unless is_binary(uexpr), do: validation("UpdateExpression must be a string")
+      {new, touched} = apply_update(base, uexpr, ctx(p))
       {:ok, k, old, new, touched}
     else
       :cond_failed
@@ -262,10 +288,24 @@ defmodule Smalt.AWS.DynamoDB do
     m = meta(tbl_name(p))
     if p["IndexName"], do: validation("UNSUPPORTED: secondary indexes")
     c = ctx(p)
-    kc = if is_query, do: p["KeyConditionExpression"] || validation("KeyConditionExpression is required")
+    kc =
+      if is_query do
+        case p["KeyConditionExpression"] do
+          s when is_binary(s) -> s
+          _ -> validation("KeyConditionExpression is required")
+        end
+      end
+
     kast = kc && parse_expr(kc, c)
-    fast = p["FilterExpression"] && parse_expr(p["FilterExpression"], c)
-    fwd = Map.get(p, "ScanIndexForward", true)
+
+    fast =
+      case p["FilterExpression"] do
+        nil -> nil
+        s when is_binary(s) -> parse_expr(s, c)
+        _ -> validation("FilterExpression must be a string")
+      end
+
+    fwd = Map.get(p, "ScanIndexForward", true) != false
 
     all =
       items(m.name)
@@ -306,10 +346,12 @@ defmodule Smalt.AWS.DynamoDB do
 
   defp project(item, nil, _), do: item
 
-  defp project(item, expr, c) do
+  defp project(item, expr, c) when is_binary(expr) do
     names = expr |> String.split(",") |> Enum.map(&resolve_name(String.trim(&1), c))
     Map.take(item, names)
   end
+
+  defp project(_, _, _), do: validation("ProjectionExpression must be a string")
 
   defp sort_key(m, i), do: {i[m.hash], m.range && i[m.range]}
   defp sort_le({h1, r1}, {h2, r2}), do: ord(h1, h2) == :lt or (ord(h1, h2) == :eq and ord(r1, r2) != :gt)
@@ -317,11 +359,14 @@ defmodule Smalt.AWS.DynamoDB do
   # ---------- transactions ----------
   defp transact_write(p) do
     ops = p["TransactItems"] || validation("TransactItems is required")
+    unless is_list(ops), do: validation("TransactItems must be a list")
     if ops == [] or length(ops) > 100, do: validation("TransactItems must contain 1..100 items")
 
     plans =
       for op <- ops do
+        unless is_map(op), do: validation("Invalid TransactItem")
         {kind, params} = Enum.find(op, fn {k, _} -> k in ~w(Put Update Delete ConditionCheck) end) || validation("Invalid TransactItem")
+        unless is_map(params), do: validation("Invalid TransactItem")
         planner = %{"Put" => &plan_put/2, "Update" => &plan_update/2, "Delete" => &plan_delete/2, "ConditionCheck" => &plan_check/2}[kind]
         planner.(params, nil)
       end
@@ -364,12 +409,22 @@ defmodule Smalt.AWS.DynamoDB do
   defp undo({k, old, new}), do: Store.compare_and_swap(@table, k, new, old)
 
   defp transact_get(p) do
+    ops = p["TransactItems"] || []
+    unless is_list(ops), do: validation("TransactItems must be a list")
+
     resp =
-      for %{"Get" => g} <- p["TransactItems"] || [] do
-        m = meta(tbl_name(g))
-        case fetch(key_of(m, g["Key"])) do
-          nil -> %{}
-          i -> %{"Item" => i}
+      for op <- ops do
+        case op do
+          %{"Get" => g} when is_map(g) ->
+            m = meta(tbl_name(g))
+
+            case fetch(key_of(m, g["Key"])) do
+              nil -> %{}
+              i -> %{"Item" => i}
+            end
+
+          _ ->
+            validation("Invalid TransactItem")
         end
       end
 
@@ -389,6 +444,8 @@ defmodule Smalt.AWS.DynamoDB do
         end
     end
   end
+
+  defp num(_), do: validation("Invalid number")
 
   defp fmt(n) when is_integer(n), do: Integer.to_string(n)
   defp fmt(n) when is_float(n), do: if(n == Float.round(n), do: Integer.to_string(trunc(n)), else: Float.to_string(n))
@@ -477,15 +534,25 @@ defmodule Smalt.AWS.DynamoDB do
       [w | r] ->
         cond do
           kw?(w, "BETWEEN") ->
-            {lo, [x | r2]} = p_operand(r, c)
-            unless kw?(x, "AND"), do: validation("BETWEEN requires AND")
-            {hi, r3} = p_operand(r2, c)
-            {{:between, a, lo, hi}, r3}
+            case p_operand(r, c) do
+              {lo, [x | r2]} ->
+                unless kw?(x, "AND"), do: validation("BETWEEN requires AND")
+                {hi, r3} = p_operand(r2, c)
+                {{:between, a, lo, hi}, r3}
+
+              _ ->
+                validation("BETWEEN requires AND")
+            end
 
           kw?(w, "IN") ->
-            ["(" | r2] = r
-            {args, r3} = p_args(r2, c, [])
-            {{:in, a, args}, r3}
+            case r do
+              ["(" | r2] ->
+                {args, r3} = p_args(r2, c, [])
+                {{:in, a, args}, r3}
+
+              _ ->
+                validation("IN requires (")
+            end
 
           true ->
             validation("Invalid expression near #{w}")
@@ -507,8 +574,10 @@ defmodule Smalt.AWS.DynamoDB do
   end
 
   defp p_operand(["size", "(" | t], c) do
-    {a, [")" | r]} = p_operand(t, c)
-    {{:size, a}, r}
+    case p_operand(t, c) do
+      {a, [")" | r]} -> {{:size, a}, r}
+      _ -> validation("Missing ) in size()")
+    end
   end
 
   defp p_operand([":" <> _ = v | r], c) do
@@ -547,6 +616,8 @@ defmodule Smalt.AWS.DynamoDB do
       _ -> false
     end
   end
+
+  defp ev({:fn, name, _}, _), do: validation("Invalid arguments for function #{name}")
 
   defp ev({:cmp, "=", a, b}, i), do: both(val(a, i), val(b, i), &eq?/2)
   defp ev({:cmp, "<>", a, b}, i), do: not both(val(a, i), val(b, i), &eq?/2)
@@ -600,20 +671,27 @@ defmodule Smalt.AWS.DynamoDB do
   defp apply_update(item, "", _c), do: {item, []}
 
   defp apply_update(item, expr, c) do
-    parts = Regex.split(~r/\b(SET|REMOVE|ADD|DELETE)\b/i, expr, include_captures: true, trim: true)
-    if parts == [] or not (String.upcase(hd(parts)) in ~w(SET REMOVE ADD DELETE)), do: validation("Invalid UpdateExpression")
+    expr = String.trim(expr)
 
-    parts
-    |> Enum.chunk_every(2)
-    |> Enum.reduce({item, []}, fn [clause, body], {it, touched} ->
-      actions = split_top(body)
+    if expr == "" do
+      {item, []}
+    else
+      parts = Regex.split(~r/\b(SET|REMOVE|ADD|DELETE)\b/i, expr, include_captures: true, trim: true)
+      if parts == [] or not (String.upcase(hd(parts)) in ~w(SET REMOVE ADD DELETE)), do: validation("Invalid UpdateExpression")
+      if rem(length(parts), 2) != 0, do: validation("Invalid UpdateExpression: missing clause body")
 
-      Enum.reduce(actions, {it, touched}, fn a, {acc, t} ->
-        {acc2, name} = do_action(String.upcase(clause), String.trim(a), acc, c)
-        {acc2, [name | t]}
+      parts
+      |> Enum.chunk_every(2)
+      |> Enum.reduce({item, []}, fn [clause, body], {it, touched} ->
+        actions = split_top(body)
+
+        Enum.reduce(actions, {it, touched}, fn a, {acc, t} ->
+          {acc2, name} = do_action(String.upcase(clause), String.trim(a), acc, c)
+          {acc2, [name | t]}
+        end)
       end)
-    end)
-    |> then(fn {it, t} -> {it, Enum.uniq(t)} end)
+      |> then(fn {it, t} -> {it, Enum.uniq(t)} end)
+    end
   end
 
   defp split_top(s) do
@@ -711,7 +789,12 @@ defmodule Smalt.AWS.DynamoDB do
   end
 
   defp do_action("ADD", a, item, c) do
-    [p, v] = String.split(a, ~r/\s+/, parts: 2)
+    [p, v] =
+      case String.split(a, ~r/\s+/, parts: 2) do
+        [_, _] = pair -> pair
+        _ -> validation("Invalid UpdateExpression: bad ADD action")
+      end
+
     name = resolve_name(p, c)
     add = operand_val(v, item, c)
 
@@ -728,7 +811,12 @@ defmodule Smalt.AWS.DynamoDB do
   end
 
   defp do_action("DELETE", a, item, c) do
-    [p, v] = String.split(a, ~r/\s+/, parts: 2)
+    [p, v] =
+      case String.split(a, ~r/\s+/, parts: 2) do
+        [_, _] = pair -> pair
+        _ -> validation("Invalid UpdateExpression: bad DELETE action")
+      end
+
     name = resolve_name(p, c)
     del = operand_val(v, item, c)
 

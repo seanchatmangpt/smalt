@@ -240,12 +240,23 @@ defmodule Smalt.DataPlane.BlobService do
     end
   end
 
-  defp metadata_retention_expired?(record, now) do
+  defp metadata_retention_expired?(record, now) when is_integer(now) do
     case Map.get(record, "created_at") do
-      nil -> false
-      created_at -> now > created_at + Map.get(record, "retention_days", 1095) * 86_400_000
+      created_at when is_integer(created_at) ->
+        days =
+          case Map.get(record, "retention_days", 1095) do
+            d when is_integer(d) and d >= 0 -> d
+            _ -> 1095
+          end
+
+        now > created_at + days * 86_400_000
+
+      _ ->
+        false
     end
   end
+
+  defp metadata_retention_expired?(_record, _now), do: false
 
   defp metadata_worm_message(policy) do
     cond do

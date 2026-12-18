@@ -54,7 +54,9 @@ defmodule Smalt.TaxSanctions.Form1099 do
   end
 
   defp tins(p, q) do
-    if Regex.match?(@tin, p) and Regex.match?(@tin, q), do: :ok, else: {:error, :bad_tin}
+    if is_binary(p) and is_binary(q) and Regex.match?(@tin, p) and Regex.match?(@tin, q),
+      do: :ok,
+      else: {:error, :bad_tin}
   end
 
   defp months(l),

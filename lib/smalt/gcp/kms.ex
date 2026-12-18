@@ -18,9 +18,21 @@ defmodule Smalt.GCP.KMS do
   end
 
   def handle(pid, method, path, query \\ %{}, body \\ %{}) do
-    segs = path |> String.trim("/") |> String.split("/")
-    segs = if hd(segs) == "v1", do: tl(segs), else: segs
-    route(pid, method, segs, query, body)
+    cond do
+      not is_binary(path) ->
+        err(400, "INVALID_ARGUMENT", "path must be a string")
+
+      not is_map(query) ->
+        err(400, "INVALID_ARGUMENT", "query must be a map")
+
+      not is_map(body) ->
+        err(400, "INVALID_ARGUMENT", "body must be a map")
+
+      true ->
+        segs = path |> String.trim("/") |> String.split("/")
+        segs = if hd(segs) == "v1", do: tl(segs), else: segs
+        route(pid, method, segs, query, body)
+    end
   end
 
   defp route(pid, "POST", ["projects", p, "locations", l, "keyRings"], q, _) do
@@ -29,7 +41,7 @@ defmodule Smalt.GCP.KMS do
       k = {p, l, id}
 
       cond do
-        is_nil(id) -> {err(400, "INVALID_ARGUMENT", "keyRingId required"), st}
+        not is_binary(id) or id == "" -> {err(400, "INVALID_ARGUMENT", "keyRingId required"), st}
         MapSet.member?(st.rings, k) -> {err(409, "ALREADY_EXISTS", "key ring exists"), st}
         true -> {{200, %{"name" => rname(k)}}, %{st | rings: MapSet.put(st.rings, k)}}
       end
@@ -50,7 +62,7 @@ defmodule Smalt.GCP.KMS do
 
       cond do
         not MapSet.member?(st.rings, {p, l, r}) -> {err(404, "NOT_FOUND", "key ring not found"), st}
-        is_nil(id) -> {err(400, "INVALID_ARGUMENT", "cryptoKeyId required"), st}
+        not is_binary(id) or id == "" -> {err(400, "INVALID_ARGUMENT", "cryptoKeyId required"), st}
         Map.has_key?(st.keys, k) -> {err(409, "ALREADY_EXISTS", "key exists"), st}
         purpose not in ["ENCRYPT_DECRYPT", "ASYMMETRIC_SIGN"] -> {err(400, "INVALID_ARGUMENT", "unsupported purpose"), st}
         true ->
@@ -147,14 +159,14 @@ defmodule Smalt.GCP.KMS do
   end
 
   defp encrypt(pid, k, body) do
-    with {:ok, pt} <- b64(body["plaintext"]),
-         aad <- aad(body) do
+    with {:pt, {:ok, pt}} when pt != "" <- {:pt, b64(body["plaintext"])},
+         {:aad, {:ok, aad}} <- {:aad, parse_aad(body)} do
       with_key(pid, k, fn _k, rec ->
         v = Enum.at(rec.versions, rec.primary - 1)
 
         cond do
           rec.purpose != "ENCRYPT_DECRYPT" -> err(400, "FAILED_PRECONDITION", "key purpose is not ENCRYPT_DECRYPT")
-          v.state != "ENABLED" -> err(400, "FAILED_PRECONDITION", "primary version not enabled")
+          is_nil(v) or v.state != "ENABLED" -> err(400, "FAILED_PRECONDITION", "primary version not enabled")
           true ->
             iv = :crypto.strong_rand_bytes(12)
             {ct, tag} = :crypto.crypto_one_time_aead(:aes_256_gcm, v.key, iv, pt, aad, true)
@@ -163,12 +175,15 @@ defmodule Smalt.GCP.KMS do
         end
       end)
     else
-      _ -> err(400, "INVALID_ARGUMENT", "plaintext must be base64")
+      {:pt, {:ok, ""}} -> err(400, "INVALID_ARGUMENT", "plaintext must not be empty")
+      {:pt, _} -> err(400, "INVALID_ARGUMENT", "plaintext must be base64")
+      {:aad, _} -> err(400, "INVALID_ARGUMENT", "additionalAuthenticatedData must be base64")
     end
   end
 
   defp decrypt(pid, k, body) do
-    with {:ok, <<n::32, iv::binary-12, tag::binary-16, ct::binary>>} <- b64(body["ciphertext"]) do
+    with {:ct, {:ok, <<n::32, iv::binary-12, tag::binary-16, ct::binary>>}} when n >= 1 <- {:ct, b64(body["ciphertext"])},
+         {:aad, {:ok, aad}} <- {:aad, parse_aad(body)} do
       with_key(pid, k, fn _k, rec ->
         v = Enum.at(rec.versions, n - 1)
 
@@ -176,13 +191,14 @@ defmodule Smalt.GCP.KMS do
           rec.purpose != "ENCRYPT_DECRYPT" or is_nil(v) -> err(400, "INVALID_ARGUMENT", "decryption failed: the ciphertext is invalid")
           v.state != "ENABLED" -> err(400, "FAILED_PRECONDITION", "key version #{v.state}")
           true ->
-            case :crypto.crypto_one_time_aead(:aes_256_gcm, v.key, iv, ct, aad(body), tag, false) do
+            case :crypto.crypto_one_time_aead(:aes_256_gcm, v.key, iv, ct, aad, tag, false) do
               :error -> err(400, "INVALID_ARGUMENT", "decryption failed: the ciphertext is invalid")
               pt -> {200, %{"plaintext" => Base.encode64(pt)}}
             end
         end
       end)
     else
+      {:aad, _} -> err(400, "INVALID_ARGUMENT", "additionalAuthenticatedData must be base64")
       _ -> err(400, "INVALID_ARGUMENT", "decryption failed: the ciphertext is invalid")
     end
   end
@@ -207,7 +223,8 @@ defmodule Smalt.GCP.KMS do
   defp destroy(pid, k, n) do
     Agent.get_and_update(pid, fn st ->
       with rec when not is_nil(rec) <- Map.get(st.keys, k),
-           {i, ""} <- Integer.parse(n),
+           true <- is_binary(n),
+           {i, ""} when i >= 1 <- Integer.parse(n),
            v when not is_nil(v) <- Enum.at(rec.versions, i - 1) do
         nv = v |> Map.drop([:key, :priv]) |> Map.put(:state, "DESTROYED")
         rec = %{rec | versions: List.replace_at(rec.versions, i - 1, nv)}
@@ -221,7 +238,8 @@ defmodule Smalt.GCP.KMS do
   defp update_primary(pid, k, n) do
     Agent.get_and_update(pid, fn st ->
       with rec when not is_nil(rec) <- Map.get(st.keys, k),
-           {i, ""} <- Integer.parse(n || ""),
+           true <- is_binary(n),
+           {i, ""} when i >= 1 <- Integer.parse(n),
            %{state: "ENABLED"} <- Enum.at(rec.versions, i - 1) do
         rec = %{rec | primary: i}
         {{200, key_json(k, rec)}, put_in(st.keys[k], rec)}
@@ -257,9 +275,16 @@ defmodule Smalt.GCP.KMS do
 
   defp pem(pub), do: :public_key.pem_encode([:public_key.pem_entry_encode(:SubjectPublicKeyInfo, {{:ECPoint, pub}, {:namedCurve, @oid}})])
 
-  defp b64(nil), do: :error
-  defp b64(s), do: Base.decode64(s)
-  defp aad(body), do: (case b64(body["additionalAuthenticatedData"]) do {:ok, a} -> a; _ -> "" end)
+  defp b64(s) when is_binary(s), do: Base.decode64(s)
+  defp b64(_), do: :error
+
+  defp parse_aad(body) do
+    case Map.get(body, "additionalAuthenticatedData") do
+      nil -> {:ok, ""}
+      s when is_binary(s) -> Base.decode64(s)
+      _ -> :error
+    end
+  end
 
   defp rname({p, l, r}), do: "projects/#{p}/locations/#{l}/keyRings/#{r}"
   defp kname({p, l, r, id}), do: rname({p, l, r}) <> "/cryptoKeys/#{id}"

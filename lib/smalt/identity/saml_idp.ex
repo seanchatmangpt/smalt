@@ -116,19 +116,30 @@ defmodule Smalt.Identity.SamlIdp do
   @doc false
   def child_spec(opts) when is_list(opts) do
     port = Keyword.get(opts, :port, Application.get_env(:smalt, :saml_idp_port, 9445))
+    scheme = Keyword.get(opts, :scheme, Application.get_env(:smalt, :saml_idp_scheme, :http))
+
+    bandit_opts = [
+      plug: {__MODULE__, []},
+      scheme: scheme,
+      port: port,
+      ip: bind_ip()
+    ]
+
+    bandit_opts =
+      if scheme == :https do
+        cert = Keyword.get(opts, :certfile) || cert_path()
+        key = Keyword.get(opts, :keyfile) || key_path()
+
+        bandit_opts
+        |> Keyword.put(:certfile, cert)
+        |> Keyword.put(:keyfile, key)
+      else
+        bandit_opts
+      end
 
     %{
       id: {__MODULE__, port},
-      start:
-        {Bandit, :start_link,
-         [
-           [
-             plug: {__MODULE__, []},
-             scheme: :http,
-             port: port,
-             ip: bind_ip()
-           ]
-         ]},
+      start: {Bandit, :start_link, [bandit_opts]},
       type: :worker,
       restart: :permanent,
       shutdown: 10_000
@@ -282,9 +293,7 @@ defmodule Smalt.Identity.SamlIdp do
   defp binding_has_query?(conn), do: conn.method == "GET" and conn.query_string != ""
 
   defp redirect_signature_present?(conn) do
-    conn.query_string
-    |> String.split("&")
-    |> Enum.any?(&String.starts_with?(&1, "Signature="))
+    Map.has_key?(conn.query_params, "Signature")
   end
 
   defp respond_with_logout_response(conn, in_response_to, relay_state) do
@@ -319,8 +328,8 @@ defmodule Smalt.Identity.SamlIdp do
 
   @doc false
   def parse_authn_request(xml) do
-    with {:ok, doc} <- scan(xml),
-         root when root != nil <- Enum.find(flatten(doc), fn n -> is_record(n, :xmlElement) and local_name(xmlElement(n, :name)) == "AuthnRequest" end) do
+    with {:ok, root} <- SamlSlo.safe_scan(xml),
+         true <- local_name(xmlElement(root, :name)) == "AuthnRequest" do
       id = attr(root, "ID")
       acs = attr(root, "AssertionConsumerServiceURL")
 
@@ -527,16 +536,17 @@ defmodule Smalt.Identity.SamlIdp do
   # ------------------------------------------------------------------
 
   defp auto_submit_form(acs, saml_field_b64, relay_state, field_name \\ "SAMLResponse") do
-    relay_state_attr =
+    relay_state_input =
       case relay_state do
         nil -> ""
-        rs -> ~s( name="RelayState" value="#{xml_attr_escape(rs)}")
+        rs -> ~s(<input type="hidden" name="RelayState" value="#{xml_attr_escape(rs)}"/>)
       end
 
     body =
       "<!DOCTYPE html><html><body onload=\"document.forms[0].submit()\">" <>
         ~s(<form method="POST" action="#{xml_attr_escape(acs)}">) <>
-        ~s(<input type="hidden" name="#{field_name}" value="#{xml_attr_escape(saml_field_b64)}"#{relay_state_attr}/>) <>
+        ~s(<input type="hidden" name="#{xml_attr_escape(field_name)}" value="#{xml_attr_escape(saml_field_b64)}"/>) <>
+        relay_state_input <>
         ~s(<noscript><input type="submit"/></noscript></form></body></html>)
 
     body
@@ -569,8 +579,10 @@ defmodule Smalt.Identity.SamlIdp do
   defp base_url do
     case saml_config() |> Keyword.get(:base_url) do
       nil ->
+        scheme = Application.get_env(:smalt, :saml_idp_scheme, :http)
+        prefix = if scheme == :https, do: "https://", else: "http://"
         port = Application.get_env(:smalt, :saml_idp_port, 9445)
-        "http://" <> host_str(bind_ip()) <> ":#{port}"
+        prefix <> host_str(bind_ip()) <> ":#{port}"
 
       url ->
         url

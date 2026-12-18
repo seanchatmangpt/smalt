@@ -156,16 +156,33 @@ defmodule Smalt.Apim do
   end
 
   defp gateway_config(api) do
-    :smalt
-    |> Application.get_env(:apim_gateways, %{})
-    |> Map.get(api)
+    case Application.get_env(:smalt, :apim_gateways, %{}) do
+      %{} = gateways -> Map.get(gateways, api)
+      _ -> nil
+    end
   end
 
   # The gateway config entry is a MAP (`%{policies: [...]}` — the wire
   # contract's shape); a keyword list is tolerated for symmetry with the
   # `run/2` policy-list idiom.
-  defp conf_policies(%{} = conf), do: Map.get(conf, :policies, [])
-  defp conf_policies(conf) when is_list(conf), do: Keyword.get(conf, :policies, [])
+  defp conf_policies(%{} = conf) do
+    case Map.get(conf, :policies, []) do
+      policies when is_list(policies) -> policies
+      _ -> []
+    end
+  end
+
+  defp conf_policies(conf) when is_list(conf) do
+    if Keyword.keyword?(conf) do
+      case Keyword.get(conf, :policies, []) do
+        policies when is_list(policies) -> policies
+        _ -> []
+      end
+    else
+      []
+    end
+  end
+
   defp conf_policies(_), do: []
 
   # Default OFF posture: an unconfigured api is a typed 404 (the same face
@@ -216,29 +233,48 @@ defmodule Smalt.Apim do
 
   # -- rate limit (ETS windowed counter) -----------------------------------------
 
-  defp rate_limit(conn, opts) do
-    table = ensure_table()
-    limit = Keyword.fetch!(opts, :limit)
-    window_s = Keyword.get(opts, :window_seconds, 60)
-    scope = Keyword.get(opts, :scope, "default")
+  defp rate_limit(conn, opts) when is_list(opts) do
+    if Keyword.keyword?(opts) do
+      limit = Keyword.get(opts, :limit)
+      window_s = Keyword.get(opts, :window_seconds, 60)
+      scope = Keyword.get(opts, :scope, "default")
 
-    window = div(System.system_time(:second), window_s)
-    ets_key = {scope, conn.remote_ip, window}
+      cond do
+        not (is_integer(limit) and limit >= 0) ->
+          {:refuse, 500, "InvalidRateLimitPolicy",
+           "Rate limit policy requires a non-negative integer :limit"}
 
-    count =
-      case :ets.lookup(table, ets_key) do
-        [{_, n}] -> n
-        [] -> 0
+        not (is_integer(window_s) and window_s > 0) ->
+          {:refuse, 500, "InvalidRateLimitPolicy",
+           "Rate limit policy requires a positive integer :window_seconds"}
+
+        true ->
+          table = ensure_table()
+          window = div(System.system_time(:second), window_s)
+          ets_key = {scope, conn.remote_ip, window}
+
+          count =
+            case :ets.lookup(table, ets_key) do
+              [{_, n}] -> n
+              [] -> 0
+            end
+
+          if count >= limit do
+            {:refuse, 429, "TooManyRequests",
+             "Rate limit exceeded: #{count + 1} requests > limit #{limit} in window"}
+          else
+            :ets.insert(table, {ets_key, count + 1})
+            prune_previous_windows(table, scope, window)
+            :ok
+          end
       end
-
-    if count >= limit do
-      {:refuse, 429, "TooManyRequests",
-       "Rate limit exceeded: #{count + 1} requests > limit #{limit} in window"}
     else
-      :ets.insert(table, {ets_key, count + 1})
-      prune_previous_windows(table, scope, window)
-      :ok
+      {:refuse, 500, "InvalidRateLimitPolicy", "Rate limit policy options must be a keyword list"}
     end
+  end
+
+  defp rate_limit(_conn, _opts) do
+    {:refuse, 500, "InvalidRateLimitPolicy", "Rate limit policy options must be a keyword list"}
   end
 
   # Rows of this scope from windows before the current one can never be read
@@ -279,23 +315,39 @@ defmodule Smalt.Apim do
 
   # -- header transform ----------------------------------------------------------
 
-  defp header_transform(conn, opts) do
-    conn
-    |> apply_sets(Keyword.get(opts, :set))
-    |> apply_removes(Keyword.get(opts, :remove))
+  defp header_transform(conn, opts) when is_list(opts) do
+    if Keyword.keyword?(opts) do
+      conn
+      |> apply_sets(Keyword.get(opts, :set))
+      |> apply_removes(Keyword.get(opts, :remove))
+    else
+      conn
+    end
   end
+
+  defp header_transform(conn, _opts), do: conn
 
   defp apply_sets(conn, nil), do: conn
 
   defp apply_sets(conn, sets) when is_list(sets) do
-    Enum.reduce(sets, conn, fn {name, value}, c -> put_req_header(c, name, value) end)
+    Enum.reduce(sets, conn, fn
+      {name, value}, c when is_binary(name) and is_binary(value) -> put_req_header(c, name, value)
+      _, c -> c
+    end)
   end
+
+  defp apply_sets(conn, _), do: conn
 
   defp apply_removes(conn, nil), do: conn
 
   defp apply_removes(conn, removes) when is_list(removes) do
-    Enum.reduce(removes, conn, fn name, c -> delete_req_header(c, name) end)
+    Enum.reduce(removes, conn, fn
+      name, c when is_binary(name) -> delete_req_header(c, name)
+      _, c -> c
+    end)
   end
+
+  defp apply_removes(conn, _), do: conn
 
   # -- jwt (reuse the existing STS bearer verifier — no new crypto) ---------------
 

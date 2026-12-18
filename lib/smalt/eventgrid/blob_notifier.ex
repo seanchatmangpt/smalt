@@ -103,7 +103,7 @@ defmodule Smalt.EventGrid.BlobNotifier do
           rec["type"] == "Microsoft.EventGrid/systemTopics" and
           storage_source_match?(get_in(rec, ["properties", "source"]), acct_suffix)
       end)
-      |> Map.new(fn rec -> {String.downcase(rec["id"] || ""), rec} end)
+      |> Map.new(fn rec -> {downcase_or_empty(rec["id"]), rec} end)
 
     if map_size(topics_by_id) == 0 do
       []
@@ -113,8 +113,8 @@ defmodule Smalt.EventGrid.BlobNotifier do
         is_map(rec) and rec["type"] == "Microsoft.EventGrid/systemTopics/eventSubscriptions"
       end)
       |> Enum.flat_map(fn sub ->
-        topic_id = String.downcase(get_in(sub, ["properties", "topic"]) || "")
-        dest = get_in(sub, ["properties", "destination"]) || %{}
+        topic_id = downcase_or_empty(get_in(sub, ["properties", "topic"]))
+        dest = if is_map(get_in(sub, ["properties", "destination"])), do: get_in(sub, ["properties", "destination"]), else: %{}
         url = get_in(dest, ["properties", "endpointUrl"])
 
         with %{} = topic <- Map.get(topics_by_id, topic_id),
@@ -141,14 +141,23 @@ defmodule Smalt.EventGrid.BlobNotifier do
 
   defp event_type_admitted?(_, _), do: true
 
-  defp loopback_url?(url) when is_binary(url) do
-    case URI.new(url) do
-      {:ok, %URI{scheme: scheme, host: host}}
-      when scheme in ["http", "https"] and is_binary(host) ->
-        MapSet.member?(@loopback_hosts, String.downcase(host))
+  defp downcase_or_empty(val) when is_binary(val), do: String.downcase(val)
+  defp downcase_or_empty(_), do: ""
 
-      _ ->
-        false
+  defp loopback_url?(url) when is_binary(url) do
+    if String.contains?(url, ["\\", "\r", "\n", "\0"]) do
+      false
+    else
+      case URI.new(url) do
+        {:ok, %URI{scheme: scheme, userinfo: nil, host: host, port: port}}
+        when is_binary(scheme) and is_binary(host) ->
+          String.downcase(scheme) in ["http", "https"] and
+            (is_nil(port) or (is_integer(port) and port in 1..65_535)) and
+            MapSet.member?(@loopback_hosts, String.downcase(host))
+
+        _ ->
+          false
+      end
     end
   end
 
@@ -194,7 +203,7 @@ defmodule Smalt.EventGrid.BlobNotifier do
         :httpc.request(
           :post,
           {String.to_charlist(url), headers, ~c"application/cloudevents-batch+json; charset=utf-8", body},
-          [{:timeout, 3000}, {:connect_timeout, 1500}],
+          [{:timeout, 3000}, {:connect_timeout, 1500}, {:autoredirect, false}],
           []
         )
     end

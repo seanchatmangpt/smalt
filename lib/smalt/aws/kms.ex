@@ -26,6 +26,8 @@ defmodule Smalt.AWS.KMS do
     {:kms, type, msg} -> error(type, msg)
   end
 
+  def dispatch(_, _), do: error("ValidationException", "Operation must be a string and parameters must be a map")
+
   defp key_k(id), do: {:aws_kms, id}
 
   defp uuid do
@@ -36,7 +38,13 @@ defmodule Smalt.AWS.KMS do
   end
 
   defp resolve_id(ref) when is_binary(ref) do
-    ref |> String.split("/") |> List.last()
+    id = ref |> String.split("/") |> List.last()
+
+    if is_binary(id) and String.trim(id) != "" do
+      id
+    else
+      fail("ValidationException", "KeyId is required")
+    end
   end
 
   defp resolve_id(_), do: fail("ValidationException", "KeyId is required")
@@ -56,7 +64,12 @@ defmodule Smalt.AWS.KMS do
   defp mutate(_id, _fun, 0), do: fail("KMSInternalException", "contention")
 
   defp mutate(id, fun, n) do
-    {:ok, old} = Store.get(@table, key_k(id))
+    old =
+      case Store.get(@table, key_k(id)) do
+        {:ok, k} -> k
+        :error -> fail("NotFoundException", "Key '#{id}' does not exist")
+      end
+
     new = fun.(old)
 
     case Store.compare_and_swap(@table, key_k(id), old, new) do
@@ -108,7 +121,7 @@ defmodule Smalt.AWS.KMS do
   defp run("Decrypt", p) do
     blob = b64!(p["CiphertextBlob"])
     {id, _v, _iv, _tag, _ct} = parse_blob(blob)
-    k = fetch(p["KeyId"] || id) |> enabled!()
+    k = fetch(p["KeyId"] || id) |> enabled!() |> sym!()
     if k.id != id, do: fail("IncorrectKeyException", "The key ID in the request does not identify a CMK that can perform this operation.")
     {200, %{"KeyId" => k.arn, "Plaintext" => Base.encode64(open(k, blob, p["EncryptionContext"])), "EncryptionAlgorithm" => "SYMMETRIC_DEFAULT"}}
   end
@@ -159,7 +172,12 @@ defmodule Smalt.AWS.KMS do
 
   defp run("RotateKeyOnDemand", p) do
     k = fetch(p["KeyId"]) |> enabled!() |> sym!()
-    mutate(k.id, fn o -> %{o | versions: o.versions ++ [new_material(o.spec)]} end)
+
+    mutate(k.id, fn o ->
+      if length(o.versions) >= 65_535, do: fail("LimitExceededException", "Maximum key version count reached")
+      %{o | versions: o.versions ++ [new_material(o.spec)]}
+    end)
+
     {200, %{"KeyId" => k.arn}}
   end
 
@@ -203,7 +221,14 @@ defmodule Smalt.AWS.KMS do
 
   defp msg(p) do
     m = b64!(p["Message"])
-    if p["MessageType"] == "DIGEST", do: {:digest, m}, else: m
+
+    case p["MessageType"] do
+      nil -> m
+      "RAW" -> m
+      "DIGEST" when byte_size(m) == 32 -> {:digest, m}
+      "DIGEST" -> fail("ValidationException", "DIGEST message must be 32 bytes for ECDSA_SHA_256")
+      _ -> fail("ValidationException", "Invalid MessageType")
+    end
   end
 
   defp cur(k), do: List.last(k.versions)
@@ -218,7 +243,25 @@ defmodule Smalt.AWS.KMS do
   defp b64!(_), do: fail("ValidationException", "Missing required blob parameter")
 
   defp aad(nil), do: ""
-  defp aad(ctx) when is_map(ctx), do: ctx |> Enum.sort() |> Enum.map_join("\0", fn {k, v} -> "#{k}\0#{v}" end)
+
+  defp aad(ctx) when is_map(ctx) do
+    ctx
+    |> Enum.map(fn
+      {k, v} when is_binary(k) and is_binary(v) ->
+        if String.contains?(k, "\0") or String.contains?(v, "\0") do
+          fail("ValidationException", "EncryptionContext keys and values must not contain NUL bytes")
+        end
+
+        {k, v}
+
+      _ ->
+        fail("ValidationException", "EncryptionContext keys and values must be strings")
+    end)
+    |> Enum.sort()
+    |> Enum.map_join("\0", fn {k, v} -> "#{k}\0#{v}" end)
+  end
+
+  defp aad(_), do: fail("ValidationException", "EncryptionContext must be a map")
 
   defp seal(k, pt, ctx) do
     v = length(k.versions)
@@ -232,6 +275,7 @@ defmodule Smalt.AWS.KMS do
 
   defp open(k, blob, ctx) do
     {_id, v, iv, tag, ct} = parse_blob(blob)
+    if v < 1, do: fail("InvalidCiphertextException", "")
     mat = Enum.at(k.versions, v - 1) || fail("InvalidCiphertextException", "")
 
     case :crypto.crypto_one_time_aead(:aes_256_gcm, mat, iv, ct, aad(ctx), tag, false) do

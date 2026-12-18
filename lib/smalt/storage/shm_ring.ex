@@ -309,7 +309,7 @@ defmodule Smalt.Storage.ShmRing do
         when plen + 4 <= fb and byte_size(rest) >= plen ->
           {:ok, binary_part(rest, 0, plen)}
 
-        {:ok, <<0, _>>} ->
+        {:ok, <<0, _::binary>>} ->
           {:error, :corrupt_packet_frame}
 
         {:ok, <<3>>} ->
@@ -363,13 +363,17 @@ defmodule Smalt.Storage.ShmRing do
   # --- Helpers ---
 
   defp rpc(port, req, timeout \\ 5_000) do
-    true = Port.command(port, req)
+    try do
+      true = Port.command(port, req)
 
-    receive do
-      {^port, {:data, data}} -> {:ok, data}
-      {^port, {:exit_status, status}} -> {:error, {:port_exited, status}}
-    after
-      timeout -> {:error, :port_timeout}
+      receive do
+        {^port, {:data, data}} -> {:ok, data}
+        {^port, {:exit_status, status}} -> {:error, {:port_exited, status}}
+      after
+        timeout -> {:error, :port_timeout}
+      end
+    rescue
+      ArgumentError -> {:error, :port_closed}
     end
   end
 

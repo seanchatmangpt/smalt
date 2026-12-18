@@ -26,9 +26,9 @@ defmodule Smalt.TaxSanctions.W8BenE do
 
   defp us(_), do: []
 
-  defp treaty(%{treaty_country: c} = f) when not is_nil(c) do
+  defp treaty(%{treaty_country: c} = f) when not is_nil(c) and c != "" do
     cond do
-      not Map.get(f, :lob_qualified, false) -> [{:missing, :limitation_on_benefits}]
+      Map.get(f, :lob_qualified, false) !== true -> [{:missing, :limitation_on_benefits}]
       not is_integer(Map.get(f, :treaty_rate_pct)) -> [{:missing, :treaty_rate_pct}]
       Map.get(f, :treaty_rate_pct) not in 0..30 -> [{:invalid, :treaty_rate_pct}]
       true -> []

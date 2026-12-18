@@ -51,24 +51,62 @@ defmodule Smalt.GCP.IAM do
     Map.put(p, "etag", etag)
   end
 
-  @doc "CAS set: {:ok, policy} | {:error, :aborted}"
-  def set_policy(resource, policy) do
-    :global.trans({{__MODULE__, resource}, self()}, fn ->
-      cur = get_policy(resource)
+  @doc "CAS set: {:ok, policy} | {:error, :aborted | :invalid_policy}"
+  def set_policy(resource, policy) when is_map(policy) do
+    bindings = Map.get(policy, "bindings", [])
 
-      if policy["etag"] in [nil, cur["etag"]] do
-        new = with_etag(%{"version" => policy["version"] || 1, "bindings" => policy["bindings"] || []})
-        :persistent_term.put({__MODULE__, :policy, resource}, new)
-        {:ok, new}
-      else
-        {:error, :aborted}
-      end
+    if valid_bindings?(bindings) do
+      :global.trans({{__MODULE__, resource}, self()}, fn ->
+        cur = get_policy(resource)
+        etag = Map.get(policy, "etag")
+
+        if etag == nil or etag == cur["etag"] do
+          version = Map.get(policy, "version", 1)
+          new = with_etag(%{"version" => version, "bindings" => bindings})
+          :persistent_term.put({__MODULE__, :policy, resource}, new)
+          {:ok, new}
+        else
+          {:error, :aborted}
+        end
+      end)
+    else
+      {:error, :invalid_policy}
+    end
+  end
+
+  def set_policy(_resource, _policy), do: {:error, :invalid_policy}
+
+  defp valid_bindings?(bindings) when is_list(bindings) do
+    Enum.all?(bindings, fn
+      %{"role" => role} = b when is_binary(role) and role != "" ->
+        case Map.get(b, "members") do
+          nil -> true
+          ms when is_list(ms) -> Enum.all?(ms, &(is_binary(&1) and &1 != ""))
+          _ -> false
+        end
+
+      _ ->
+        false
     end)
   end
 
-  def test_permissions(resource, perms, member) do
+  defp valid_bindings?(_), do: false
+
+  def test_permissions(resource, perms, member) when is_list(perms) do
+    bindings =
+      case get_policy(resource)["bindings"] do
+        bs when is_list(bs) -> bs
+        _ -> []
+      end
+
     granted =
-      for b <- get_policy(resource)["bindings"], member in (b["members"] || []), p <- Map.get(@roles, b["role"], []), do: p
+      for %{"role" => role} = b <- bindings,
+          is_binary(role),
+          members = Map.get(b, "members"),
+          is_list(members),
+          member in members,
+          p <- Map.get(@roles, role, []),
+          do: p
 
     Enum.filter(perms, &(&1 in granted))
   end
@@ -82,7 +120,10 @@ defmodule Smalt.GCP.IAM do
     case conn.method do
       "POST" ->
         id = conn.body_params["accountId"]
-        if is_binary(id), do: Identity.json(conn, 200, create_service_account(proj, id)), else: err(conn, 400, "INVALID_ARGUMENT", "accountId required")
+
+        if is_binary(id) and String.trim(id) != "",
+          do: Identity.json(conn, 200, create_service_account(proj, id)),
+          else: err(conn, 400, "INVALID_ARGUMENT", "accountId required")
 
       _ ->
         accts = for {{__MODULE__, :sa, _}, %{"projectId" => ^proj} = v} <- :persistent_term.get(), do: v
@@ -94,12 +135,17 @@ defmodule Smalt.GCP.IAM do
     {email, action} = split_action(rest)
 
     case {conn.method, action, :persistent_term.get({__MODULE__, :sa, email}, nil)} do
-      {_, _, nil} -> err(conn, 404, "NOT_FOUND", "Unknown service account")
-      {"GET", nil, sa} -> Identity.json(conn, 200, sa)
-      {"POST", "getIamPolicy", _} -> Identity.json(conn, 200, get_policy("sa:#{proj}/#{email}"))
-      {"POST", "setIamPolicy", _} -> do_set(conn, "sa:#{proj}/#{email}")
-      {"POST", "testIamPermissions", _} -> do_test(conn, "sa:#{proj}/#{email}")
-      _ -> err(conn, 404, "NOT_FOUND", "no such method")
+      {_, _, %{"projectId" => ^proj} = sa} ->
+        case {conn.method, action} do
+          {"GET", nil} -> Identity.json(conn, 200, sa)
+          {"POST", "getIamPolicy"} -> Identity.json(conn, 200, get_policy("sa:#{proj}/#{email}"))
+          {"POST", "setIamPolicy"} -> do_set(conn, "sa:#{proj}/#{email}")
+          {"POST", "testIamPermissions"} -> do_test(conn, "sa:#{proj}/#{email}")
+          _ -> err(conn, 404, "NOT_FOUND", "no such method")
+        end
+
+      _ ->
+        err(conn, 404, "NOT_FOUND", "Unknown service account")
     end
   end
 
@@ -130,15 +176,31 @@ defmodule Smalt.GCP.IAM do
   end
 
   defp do_set(conn, res) do
-    case set_policy(res, conn.body_params["policy"] || %{}) do
+    policy =
+      case Map.get(conn.body_params, "policy") do
+        nil -> %{}
+        p -> p
+      end
+
+    case set_policy(res, policy) do
       {:ok, p} -> Identity.json(conn, 200, p)
+      {:error, :invalid_policy} -> err(conn, 400, "INVALID_ARGUMENT", "Invalid IAM policy bindings.")
       {:error, :aborted} -> err(conn, 409, "ABORTED", "There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.")
     end
   end
 
   defp do_test(conn, res) do
     member = conn.params["member"] || conn.body_params["member"] || ""
-    perms = conn.body_params["permissions"] || []
-    Identity.json(conn, 200, %{"permissions" => test_permissions(res, perms, member)})
+
+    case Map.get(conn.body_params, "permissions") do
+      nil ->
+        Identity.json(conn, 200, %{"permissions" => []})
+
+      perms when is_list(perms) ->
+        Identity.json(conn, 200, %{"permissions" => test_permissions(res, perms, member)})
+
+      _ ->
+        err(conn, 400, "INVALID_ARGUMENT", "permissions must be a list")
+    end
   end
 end

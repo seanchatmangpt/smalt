@@ -8,6 +8,7 @@ defmodule Smalt.AWS.SNS do
   else the SNS JSON envelope.
   """
   use Agent
+  require Logger
   alias Smalt.Egress.Sqs.SqsActions
 
   @acct "000000000000"
@@ -21,7 +22,7 @@ defmodule Smalt.AWS.SNS do
   def topic_arn(region, name), do: "arn:aws:sns:#{region}:#{@acct}:#{name}"
 
   def create_topic(s, region, name) do
-    if Regex.match?(~r/^[A-Za-z0-9_-]{1,256}$/, name || "") do
+    if is_binary(name) and Regex.match?(~r/^[A-Za-z0-9_-]{1,256}$/, name) do
       arn = topic_arn(region, name)
       Agent.update(s, fn st -> %{st | topics: Map.put_new(st.topics, arn, %{name: name, attrs: %{}}) } end)
       {:ok, arn}
@@ -86,16 +87,33 @@ defmodule Smalt.AWS.SNS do
 
   @doc "Publish; msg_attrs is %{name => %{type, value}}. Returns {:ok, message_id}."
   def publish(s, region, topic, message, msg_attrs \\ %{}, subject \\ nil) do
-    st = Agent.get(s, & &1)
+    cond do
+      not is_binary(message) ->
+        {:error, "InvalidParameter", "Invalid parameter: Message"}
 
-    if Map.has_key?(st.topics, topic) do
-      id = uuid()
-      for {sub_arn, sub} <- st.subs, sub.topic == topic, matches?(sub.attrs["FilterPolicy"], msg_attrs) do
-        deliver(sub_arn, sub, region, id, message, msg_attrs, subject)
-      end
-      {:ok, id}
-    else
-      {:error, "NotFound", "Topic does not exist"}
+      true ->
+        msg_attrs = if is_map(msg_attrs), do: msg_attrs, else: %{}
+        st = Agent.get(s, & &1)
+
+        if Map.has_key?(st.topics, topic) do
+          id = uuid()
+
+          for {sub_arn, sub} <- st.subs, sub.topic == topic, matches?(sub.attrs["FilterPolicy"], msg_attrs) do
+            try do
+              deliver(sub_arn, sub, region, id, message, msg_attrs, subject)
+            rescue
+              e ->
+                Logger.warning("SNS fan-out delivery failed for #{sub_arn}: #{Exception.message(e)}")
+            catch
+              kind, reason ->
+                Logger.warning("SNS fan-out delivery failed for #{sub_arn}: #{kind} #{inspect(reason)}")
+            end
+          end
+
+          {:ok, id}
+        else
+          {:error, "NotFound", "Topic does not exist"}
+        end
     end
   end
 
@@ -115,7 +133,15 @@ defmodule Smalt.AWS.SNS do
       end
 
     _ = region
-    SqsActions.send_message("localhost", %{"QueueUrl" => "http://localhost/#{@acct}/" <> sqs_name(sub.endpoint), "MessageBody" => body})
+
+    case sqs_name(sub.endpoint) do
+      :error ->
+        Logger.warning("SNS fan-out skipped invalid SQS endpoint for #{sub_arn}")
+        :error
+
+      queue_name ->
+        SqsActions.send_message("localhost", %{"QueueUrl" => "http://localhost/#{@acct}/" <> queue_name, "MessageBody" => body})
+    end
   end
 
   def sqs_name("arn:aws:sqs:" <> rest) do
@@ -150,7 +176,7 @@ defmodule Smalt.AWS.SNS do
   defp rule?(%{"exists" => true}, v), do: v != nil
   defp rule?(%{"exists" => false}, v), do: v == nil
   defp rule?(_, nil), do: false
-  defp rule?(%{"prefix" => p}, v), do: String.starts_with?(v, p)
+  defp rule?(%{"prefix" => p}, v) when is_binary(p) and is_binary(v), do: String.starts_with?(v, p)
   defp rule?(%{"anything-but" => x}, v), do: v not in List.wrap(x)
   defp rule?(x, v) when is_binary(x), do: x == v
   defp rule?(_, _), do: false

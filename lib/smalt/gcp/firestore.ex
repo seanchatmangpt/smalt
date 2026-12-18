@@ -49,18 +49,26 @@ defmodule Smalt.GCP.Firestore do
 
   # ---------- reads ----------
   def get(project, path, txn \\ nil) do
-    rec = fetch(project, path)
-    track(project, txn, path, rec)
+    if valid_path?(path) do
+      rec = fetch(project, path)
+      track(project, txn, path, rec)
 
-    case rec do
-      nil -> error(404, "NOT_FOUND", "Document \"#{doc_name(project, path)}\" not found.")
-      r -> {200, render(project, path, r)}
+      case rec do
+        nil -> error(404, "NOT_FOUND", "Document \"#{doc_name(project, path)}\" not found.")
+        r -> {200, render(project, path, r)}
+      end
+    else
+      error(400, "INVALID_ARGUMENT", "Invalid document path.")
     end
   end
 
   def list(project, collection_path) do
-    docs = children(project, collection_path) |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(fn {p, r} -> render(project, p, r) end)
-    {200, if(docs == [], do: %{}, else: %{"documents" => docs})}
+    if valid_path?(collection_path) do
+      docs = children(project, collection_path) |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(fn {p, r} -> render(project, p, r) end)
+      {200, if(docs == [], do: %{}, else: %{"documents" => docs})}
+    else
+      error(400, "INVALID_ARGUMENT", "Invalid collection path.")
+    end
   end
 
   defp all_docs(project) do
@@ -77,14 +85,29 @@ defmodule Smalt.GCP.Firestore do
 
   # ---------- create ----------
   def create(project, collection_path, doc_id, body) do
-    id = doc_id || gen_id()
-    path = collection_path <> "/" <> id
-    now = DateTime.utc_now(:microsecond)
-    rec = %{fields: Map.get(body, "fields", %{}), create_time: now, update_time: now}
+    cond do
+      not valid_path?(collection_path) ->
+        error(400, "INVALID_ARGUMENT", "Invalid collection path.")
 
-    case Store.insert_new(@table, key(project, path), rec) do
-      :ok -> {200, render(project, path, rec)}
-      {:error, :exists} -> error(409, "ALREADY_EXISTS", "Document already exists: #{doc_name(project, path)}")
+      doc_id != nil and not valid_doc_id?(doc_id) ->
+        error(400, "INVALID_ARGUMENT", "Invalid documentId.")
+
+      not is_map(body) ->
+        error(400, "INVALID_ARGUMENT", "Request body must be a JSON object.")
+
+      not is_map(Map.get(body, "fields", %{})) ->
+        error(400, "INVALID_ARGUMENT", "fields must be a map.")
+
+      true ->
+        id = doc_id || gen_id()
+        path = collection_path <> "/" <> id
+        now = DateTime.utc_now(:microsecond)
+        rec = %{fields: Map.get(body, "fields", %{}), create_time: now, update_time: now}
+
+        case Store.insert_new(@table, key(project, path), rec) do
+          :ok -> {200, render(project, path, rec)}
+          {:error, :exists} -> error(409, "ALREADY_EXISTS", "Document already exists: #{doc_name(project, path)}")
+        end
     end
   end
 
@@ -93,16 +116,43 @@ defmodule Smalt.GCP.Firestore do
   # ---------- single write (patch/delete) ----------
   @doc "pre: `%{update_time: iso | nil, exists: bool | nil}`; mask: list of field paths or nil."
   def patch(project, path, body, mask, pre) do
-    case apply_write(project, path, {:update, Map.get(body, "fields", %{}), mask}, pre) do
-      {:ok, rec} -> {200, render(project, path, rec)}
-      {:error, e} -> e
+    cond do
+      not valid_path?(path) ->
+        error(400, "INVALID_ARGUMENT", "Invalid document path.")
+
+      not is_map(body) ->
+        error(400, "INVALID_ARGUMENT", "Request body must be a JSON object.")
+
+      not is_map(Map.get(body, "fields", %{})) ->
+        error(400, "INVALID_ARGUMENT", "fields must be a map.")
+
+      mask != nil and not (is_list(mask) and Enum.all?(mask, &is_binary/1)) ->
+        error(400, "INVALID_ARGUMENT", "updateMask.fieldPaths must be a list of strings.")
+
+      pre != nil and not is_map(pre) ->
+        error(400, "INVALID_ARGUMENT", "Invalid precondition.")
+
+      true ->
+        case apply_write(project, path, {:update, Map.get(body, "fields", %{}), mask}, pre) do
+          {:ok, rec} -> {200, render(project, path, rec)}
+          {:error, e} -> e
+        end
     end
   end
 
   def delete(project, path, pre) do
-    case apply_write(project, path, :delete, pre) do
-      {:ok, _} -> {200, %{}}
-      {:error, e} -> e
+    cond do
+      not valid_path?(path) ->
+        error(400, "INVALID_ARGUMENT", "Invalid document path.")
+
+      pre != nil and not is_map(pre) ->
+        error(400, "INVALID_ARGUMENT", "Invalid precondition.")
+
+      true ->
+        case apply_write(project, path, :delete, pre) do
+          {:ok, _} -> {200, %{}}
+          {:error, e} -> e
+        end
     end
   end
 
@@ -165,7 +215,7 @@ defmodule Smalt.GCP.Firestore do
 
   defp get_path(fields, [k | rest]) do
     case fields do
-      %{^k => %{"mapValue" => mv}} -> get_path(Map.get(mv, "fields", %{}), rest)
+      %{^k => %{"mapValue" => mv}} when is_map(mv) -> get_path(Map.get(mv, "fields", %{}), rest)
       _ -> :error
     end
   end
@@ -175,8 +225,14 @@ defmodule Smalt.GCP.Firestore do
   defp put_path(fields, [k | rest], v) do
     inner =
       case fields do
-        %{^k => %{"mapValue" => mv}} -> Map.get(mv, "fields", %{})
-        _ -> %{}
+        %{^k => %{"mapValue" => mv}} when is_map(mv) ->
+          case Map.get(mv, "fields", %{}) do
+            m when is_map(m) -> m
+            _ -> %{}
+          end
+
+        _ ->
+          %{}
       end
 
     Map.put(fields, k, %{"mapValue" => %{"fields" => put_path(inner, rest, v)}})
@@ -186,8 +242,11 @@ defmodule Smalt.GCP.Firestore do
 
   defp del_path(fields, [k | rest]) do
     case fields do
-      %{^k => %{"mapValue" => mv}} ->
-        Map.put(fields, k, %{"mapValue" => %{"fields" => del_path(Map.get(mv, "fields", %{}), rest)}})
+      %{^k => %{"mapValue" => mv}} when is_map(mv) ->
+        case Map.get(mv, "fields", %{}) do
+          m when is_map(m) -> Map.put(fields, k, %{"mapValue" => %{"fields" => del_path(m, rest)}})
+          _ -> fields
+        end
 
       _ ->
         fields
@@ -250,49 +309,68 @@ defmodule Smalt.GCP.Firestore do
   end
 
   # ---------- commit (atomic) / batchWrite ----------
-  def commit(project, body) do
+  def commit(project, body) when is_map(body) do
     writes = Map.get(body, "writes", [])
     txn = Map.get(body, "transaction")
 
-    result =
-      :global.trans({{:gcp_firestore_commit, project}, self()}, fn ->
-        with :ok <- validate_txn(project, txn),
-             {:ok, plans} <- plan_all(project, writes) do
-          apply_all(project, plans)
+    cond do
+      not is_list(writes) ->
+        error(400, "INVALID_ARGUMENT", "writes must be a list.")
+
+      txn != nil and not is_binary(txn) ->
+        error(400, "INVALID_ARGUMENT", "transaction must be a string.")
+
+      true ->
+        result =
+          :global.trans({{:gcp_firestore_commit, project}, self()}, fn ->
+            with :ok <- validate_txn(project, txn),
+                 {:ok, plans} <- plan_all(project, writes) do
+              apply_all(project, plans)
+            end
+          end)
+
+        case result do
+          {:ok, results} ->
+            if txn, do: Store.delete(@table, txn_key(project, txn))
+            ct = DateTime.to_iso8601(DateTime.utc_now(:microsecond))
+            {200, %{"writeResults" => results, "commitTime" => ct}}
+
+          {:error, e} ->
+            e
         end
-      end)
-
-    case result do
-      {:ok, results} ->
-        if txn, do: Store.delete(@table, txn_key(project, txn))
-        ct = DateTime.to_iso8601(DateTime.utc_now(:microsecond))
-        {200, %{"writeResults" => results, "commitTime" => ct}}
-
-      {:error, e} ->
-        e
     end
   end
 
-  def batch_write(project, body) do
-    out =
-      Enum.map(Map.get(body, "writes", []), fn w ->
-        with {:ok, path, op, pre} <- parse_write(project, w), do: apply_write(project, path, op, pre)
-      end)
+  def commit(_project, _body), do: error(400, "INVALID_ARGUMENT", "Request body must be a JSON object.")
 
-    ct = DateTime.to_iso8601(DateTime.utc_now(:microsecond))
+  def batch_write(project, body) when is_map(body) do
+    writes = Map.get(body, "writes", [])
 
-    {200,
-     %{
-       "writeResults" => Enum.map(out, &wr/1),
-       "status" =>
-         Enum.map(out, fn
-           {:ok, _} -> %{}
-           {:error, {code, %{"error" => e}}} -> %{"code" => grpc(code), "message" => e["message"]}
-           {:error, e} -> %{"code" => 3, "message" => inspect(e)}
-         end),
-       "commitTime" => ct
-     }}
+    if is_list(writes) do
+      out =
+        Enum.map(writes, fn w ->
+          with {:ok, path, op, pre} <- parse_write(project, w), do: apply_write(project, path, op, pre)
+        end)
+
+      ct = DateTime.to_iso8601(DateTime.utc_now(:microsecond))
+
+      {200,
+       %{
+         "writeResults" => Enum.map(out, &wr/1),
+         "status" =>
+           Enum.map(out, fn
+             {:ok, _} -> %{}
+             {:error, {code, %{"error" => e}}} -> %{"code" => grpc(code), "message" => e["message"]}
+             {:error, e} -> %{"code" => 3, "message" => inspect(e)}
+           end),
+         "commitTime" => ct
+       }}
+    else
+      error(400, "INVALID_ARGUMENT", "writes must be a list.")
+    end
   end
+
+  def batch_write(_project, _body), do: error(400, "INVALID_ARGUMENT", "Request body must be a JSON object.")
 
   defp grpc(404), do: 5
   defp grpc(409), do: 6
@@ -303,30 +381,82 @@ defmodule Smalt.GCP.Firestore do
   defp wr({:ok, %{update_time: t}}), do: %{"updateTime" => DateTime.to_iso8601(t)}
   defp wr(_), do: %{}
 
-  defp parse_write(project, w) do
-    pre = parse_pre(w["currentDocument"])
+  defp parse_write(project, w) when is_map(w) do
+    cur_doc = w["currentDocument"]
 
     cond do
+      cur_doc != nil and not is_map(cur_doc) ->
+        {:error, error(400, "INVALID_ARGUMENT", "currentDocument must be a map.")}
+
       is_map(w["update"]) ->
-        name = w["update"]["name"] || ""
-        path = rel_path(project, name)
-        mask = get_in(w, ["updateMask", "fieldPaths"])
-        {:ok, path, {:update, w["update"]["fields"] || %{}, mask}, pre}
+        pre = parse_pre(cur_doc)
+        name = w["update"]["name"]
+        fields = Map.get(w["update"], "fields", %{})
+        um = w["updateMask"]
+
+        cond do
+          not is_map(fields) ->
+            {:error, error(400, "INVALID_ARGUMENT", "update.fields must be a map.")}
+
+          um != nil and not is_map(um) ->
+            {:error, error(400, "INVALID_ARGUMENT", "updateMask must be a map.")}
+
+          true ->
+            mask = if is_map(um), do: um["fieldPaths"], else: nil
+
+            if mask != nil and not (is_list(mask) and Enum.all?(mask, &is_binary/1)) do
+              {:error, error(400, "INVALID_ARGUMENT", "updateMask.fieldPaths must be a list of strings.")}
+            else
+              case extract_rel_path(project, name) do
+                {:ok, path} -> {:ok, path, {:update, fields, mask}, pre}
+                :error -> {:error, error(400, "INVALID_ARGUMENT", "Invalid document name.")}
+              end
+            end
+        end
 
       is_binary(w["delete"]) ->
-        {:ok, rel_path(project, w["delete"]), :delete, pre}
+        pre = parse_pre(cur_doc)
+
+        case extract_rel_path(project, w["delete"]) do
+          {:ok, path} -> {:ok, path, :delete, pre}
+          :error -> {:error, error(400, "INVALID_ARGUMENT", "Invalid document name.")}
+        end
 
       true ->
         {:error, error(400, "INVALID_ARGUMENT", "Unsupported write (transform/verify unsupported).")}
     end
   end
 
-  def parse_pre(nil), do: %{}
-  def parse_pre(m), do: %{update_time: m["updateTime"], exists: m["exists"]}
+  defp parse_write(_project, _w), do: {:error, error(400, "INVALID_ARGUMENT", "Write must be a map.")}
 
-  defp rel_path(project, name) do
-    String.replace_prefix(name, "projects/#{project}/databases/(default)/documents/", "")
+  def parse_pre(nil), do: %{}
+  def parse_pre(m) when is_map(m), do: %{update_time: m["updateTime"], exists: m["exists"]}
+  def parse_pre(_), do: %{}
+
+  defp valid_path?(path) when is_binary(path) and path != "" do
+    path |> String.split("/") |> Enum.all?(fn seg -> seg != "" and seg != "." and seg != ".." end)
   end
+
+  defp valid_path?(_), do: false
+
+  defp valid_doc_id?(id) when is_binary(id) and id != "" do
+    not String.contains?(id, "/") and id != "." and id != ".."
+  end
+
+  defp valid_doc_id?(_), do: false
+
+  defp extract_rel_path(project, name) when is_binary(name) do
+    prefix = "projects/#{project}/databases/(default)/documents/"
+
+    if String.starts_with?(name, prefix) do
+      path = String.replace_prefix(name, prefix, "")
+      if valid_path?(path), do: {:ok, path}, else: :error
+    else
+      :error
+    end
+  end
+
+  defp extract_rel_path(_, _), do: :error
 
   defp plan_all(project, writes) do
     Enum.reduce_while(writes, {:ok, []}, fn w, {:ok, acc} ->
@@ -375,13 +505,44 @@ defmodule Smalt.GCP.Firestore do
 
   # ---------- runQuery ----------
   @doc "parent_path: \"\" for the documents root, else a document path."
-  def run_query(project, parent_path, body) do
-    sq_from = List.first((body["structuredQuery"] || %{})["from"] || [%{}]) || %{}
+  def run_query(project, parent_path, body) when is_binary(parent_path) and is_map(body) do
+    sq = body["structuredQuery"]
 
-    if is_nil(sq_from["collectionId"]) and sq_from["allDescendants"] != true,
-      do: error(400, "INVALID_ARGUMENT", "from.collectionId required"),
-      else: do_run_query(project, parent_path, body)
+    cond do
+      parent_path != "" and not valid_path?(parent_path) ->
+        error(400, "INVALID_ARGUMENT", "Invalid parent path.")
+
+      sq != nil and not is_map(sq) ->
+        error(400, "INVALID_ARGUMENT", "structuredQuery must be a map.")
+
+      true ->
+        sq = sq || %{}
+        from = sq["from"] || [%{}]
+
+        if is_list(from) do
+          sq_from = List.first(from) || %{}
+
+          cond do
+            not is_map(sq_from) ->
+              error(400, "INVALID_ARGUMENT", "from entry must be a map.")
+
+            not is_binary(sq_from["collectionId"]) or sq_from["collectionId"] == "" ->
+              if sq_from["allDescendants"] == true do
+                do_run_query(project, parent_path, body)
+              else
+                error(400, "INVALID_ARGUMENT", "from.collectionId required")
+              end
+
+            true ->
+              do_run_query(project, parent_path, body)
+          end
+        else
+          error(400, "INVALID_ARGUMENT", "from must be a list.")
+        end
+    end
   end
+
+  def run_query(_project, _parent_path, _body), do: error(400, "INVALID_ARGUMENT", "Invalid query request.")
 
   defp do_run_query(project, parent_path, body) do
     sq = body["structuredQuery"] || %{}
@@ -417,8 +578,9 @@ defmodule Smalt.GCP.Firestore do
     {200, out}
   end
 
-  defp limit_n(n) when is_integer(n), do: n
-  defp limit_n(%{"value" => n}), do: n
+  defp limit_n(n) when is_integer(n) and n >= 0, do: n
+  defp limit_n(%{"value" => n}) when is_integer(n) and n >= 0, do: n
+  defp limit_n(_), do: 0
 
   defp parent_coll(path) do
     case path |> String.split("/") |> Enum.reverse() do

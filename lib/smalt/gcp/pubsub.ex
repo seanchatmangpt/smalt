@@ -153,34 +153,42 @@ defmodule Smalt.Gcp.PubSub do
 
   # subscriptions
   defp handle({:create_sub, name, body}, st) do
-    topic = body["topic"]
-    dlp = body["deadLetterPolicy"]
+    if not is_map(body) do
+      {err(400, "INVALID_ARGUMENT", "Subscription body must be an object"), st}
+    else
+      topic = body["topic"]
+      dlp = body["deadLetterPolicy"]
 
-    cond do
-      valid_name(name, "subscriptions") != :ok -> {valid_name(name, "subscriptions"), st}
-      Map.has_key?(st.subs, name) -> {err(409, "ALREADY_EXISTS", "Resource already exists: #{name}"), st}
-      not Map.has_key?(st.topics, topic || "") -> {not_found("Topic", topic || ""), st}
-      bad_dlp?(dlp) -> {err(400, "INVALID_ARGUMENT", "deadLetterPolicy.maxDeliveryAttempts must be 5..100"), st}
-      true ->
-        deadline = body["ackDeadlineSeconds"] || 10
+      cond do
+        valid_name(name, "subscriptions") != :ok -> {valid_name(name, "subscriptions"), st}
+        Map.has_key?(st.subs, name) -> {err(409, "ALREADY_EXISTS", "Resource already exists: #{name}"), st}
+        not Map.has_key?(st.topics, topic || "") -> {not_found("Topic", topic || ""), st}
+        bad_dlp?(dlp) -> {err(400, "INVALID_ARGUMENT", "deadLetterPolicy.maxDeliveryAttempts must be 5..100"), st}
+        true ->
+          deadline =
+            case Map.get(body, "ackDeadlineSeconds") do
+              nil -> 10
+              v -> v
+            end
 
-        if not is_integer(deadline) or deadline < 10 or deadline > 600 do
-          {err(400, "INVALID_ARGUMENT", "ackDeadlineSeconds must be 10..600"), st}
-        else
-          {:ok, 201, _} = QueueStorage.create_queue(project_of(name), queue_name(name))
+          if not is_integer(deadline) or deadline < 10 or deadline > 600 do
+            {err(400, "INVALID_ARGUMENT", "ackDeadlineSeconds must be 10..600"), st}
+          else
+            {:ok, 201, _} = QueueStorage.create_queue(project_of(name), queue_name(name))
 
-          sub =
-            %{
-              "name" => name,
-              "topic" => topic,
-              "ackDeadlineSeconds" => deadline,
-              "enableMessageOrdering" => body["enableMessageOrdering"] == true,
-              "state" => "ACTIVE"
-            }
-            |> put_if("deadLetterPolicy", dlp)
+            sub =
+              %{
+                "name" => name,
+                "topic" => topic,
+                "ackDeadlineSeconds" => deadline,
+                "enableMessageOrdering" => body["enableMessageOrdering"] == true,
+                "state" => "ACTIVE"
+              }
+              |> put_if("deadLetterPolicy", dlp)
 
-          {{:ok, sub}, %{st | subs: Map.put(st.subs, name, sub)}}
-        end
+            {{:ok, sub}, %{st | subs: Map.put(st.subs, name, sub)}}
+          end
+      end
     end
   end
 
@@ -213,7 +221,7 @@ defmodule Smalt.Gcp.PubSub do
   defp handle({:pull, sub, body, opts}, st) do
     case st.subs do
       %{^sub => s} ->
-        max = body["maxMessages"]
+        max = if is_map(body), do: body["maxMessages"], else: nil
 
         if not is_integer(max) or max < 1 do
           {err(400, "INVALID_ARGUMENT", "maxMessages must be a positive integer"), st}
@@ -227,26 +235,33 @@ defmodule Smalt.Gcp.PubSub do
   end
 
   defp handle({:ack, sub, ids, opts}, st) do
-    with_sub(st, sub, fn st ->
-      now = now(opts)
+    if not is_list(ids) do
+      {err(400, "INVALID_ARGUMENT", "ackIds must be a list"), st}
+    else
+      with_sub(st, sub, fn st ->
+        now = now(opts)
 
-      Enum.reduce(ids, st, fn id, acc ->
-        case acc.acks do
-          %{^id => %{sub: ^sub} = a} ->
-            case QueueStorage.delete_message(project_of(sub), queue_name(sub), a.qid, a.pr, %{"now_ms" => now}) do
-              {:ok, 204, _} -> settle(acc, sub, id, a)
-              _ -> %{acc | acks: Map.delete(acc.acks, id)}
-            end
+        Enum.reduce(ids, st, fn id, acc ->
+          case acc.acks do
+            %{^id => %{sub: ^sub} = a} ->
+              case QueueStorage.delete_message(project_of(sub), queue_name(sub), a.qid, a.pr, %{"now_ms" => now}) do
+                {:ok, 204, _} -> settle(acc, sub, id, a)
+                _ -> %{acc | acks: Map.delete(acc.acks, id)}
+              end
 
-          _ ->
-            acc
-        end
+            _ ->
+              acc
+          end
+        end)
       end)
-    end)
+    end
   end
 
   defp handle({:modack, sub, ids, secs, opts}, st) do
     cond do
+      not is_list(ids) ->
+        {err(400, "INVALID_ARGUMENT", "ackIds must be a list"), st}
+
       not is_integer(secs) or secs < 0 or secs > 600 ->
         {err(400, "INVALID_ARGUMENT", "ackDeadlineSeconds must be 0..600"), st}
 
@@ -266,17 +281,21 @@ defmodule Smalt.Gcp.PubSub do
 
   # snapshots
   defp handle({:create_snap, name, body}, st) do
-    sub = body["subscription"]
+    if not is_map(body) do
+      {err(400, "INVALID_ARGUMENT", "Snapshot body must be an object"), st}
+    else
+      sub = body["subscription"]
 
-    cond do
-      valid_name(name, "snapshots") != :ok -> {valid_name(name, "snapshots"), st}
-      Map.has_key?(st.snaps, name) -> {err(409, "ALREADY_EXISTS", "Resource already exists: #{name}"), st}
-      not Map.has_key?(st.subs, sub || "") -> {not_found("Subscription", sub || ""), st}
-      true ->
-        recs = st.unacked |> Map.get(sub, %{}) |> Map.values() |> Enum.sort_by(& &1["_seq"])
-        snap = %{"name" => name, "topic" => st.subs[sub]["topic"], "expireTime" => expire_iso()}
-        entry = %{pub: snap, sub: sub, recs: recs, at: System.os_time(:millisecond)}
-        {{:ok, snap}, put_in(st.snaps[name], entry)}
+      cond do
+        valid_name(name, "snapshots") != :ok -> {valid_name(name, "snapshots"), st}
+        Map.has_key?(st.snaps, name) -> {err(409, "ALREADY_EXISTS", "Resource already exists: #{name}"), st}
+        not Map.has_key?(st.subs, sub || "") -> {not_found("Subscription", sub || ""), st}
+        true ->
+          recs = st.unacked |> Map.get(sub, %{}) |> Map.values() |> Enum.sort_by(& &1["_seq"])
+          snap = %{"name" => name, "topic" => st.subs[sub]["topic"], "expireTime" => expire_iso()}
+          entry = %{pub: snap, sub: sub, recs: recs, at: System.os_time(:millisecond)}
+          {{:ok, snap}, put_in(st.snaps[name], entry)}
+      end
     end
   end
 
@@ -420,8 +439,10 @@ defmodule Smalt.Gcp.PubSub do
   defp modack_one(st, sub, id, a, secs, now) do
     case QueueStorage.update_message(project_of(sub), queue_name(sub), a.qid, a.pr, nil, %{"visibilitytimeout" => Integer.to_string(secs), "now_ms" => now}) do
       {:ok, 200, _, xml} ->
-        [m] = parse_xml(xml)
-        put_in(st.acks[id], %{a | pr: m.pr, lease_until: now + secs * 1000})
+        case parse_xml(xml) do
+          [m | _] -> put_in(st.acks[id], %{a | pr: m.pr, lease_until: now + secs * 1000})
+          [] -> %{st | acks: Map.delete(st.acks, id)}
+        end
 
       _ ->
         %{st | acks: Map.delete(st.acks, id)}
@@ -461,31 +482,47 @@ defmodule Smalt.Gcp.PubSub do
 
   defp build_messages(messages, now, st) do
     Enum.reduce_while(messages, {:ok, [], st}, fn m, {:ok, acc, s} ->
-      data = m["data"] || ""
-      attrs = m["attributes"] || %{}
+      if not is_map(m) do
+        {:halt, err(400, "INVALID_ARGUMENT", "Each message must be an object")}
+      else
+        data =
+          case Map.get(m, "data") do
+            nil -> ""
+            v -> v
+          end
 
-      cond do
-        not is_binary(data) or Base.decode64(data) == :error ->
-          {:halt, err(400, "INVALID_ARGUMENT", "message data must be base64")}
+        attrs =
+          case Map.get(m, "attributes") do
+            nil -> %{}
+            v -> v
+          end
 
-        data == "" and attrs == %{} ->
-          {:halt, err(400, "INVALID_ARGUMENT", "Messages must contain data or attributes")}
+        cond do
+          not is_binary(data) or Base.decode64(data) == :error ->
+            {:halt, err(400, "INVALID_ARGUMENT", "message data must be base64")}
 
-        true ->
-          s = %{s | seq: s.seq + 1}
+          not is_map(attrs) ->
+            {:halt, err(400, "INVALID_ARGUMENT", "message attributes must be a map")}
 
-          rec =
-            %{
-              "messageId" => "#{s.seq}#{:erlang.unique_integer([:positive])}",
-              "data" => data,
-              "attributes" => attrs,
-              "publishTime" => DateTime.to_iso8601(DateTime.from_unix!(now, :millisecond)),
-              "_pub_ms" => now,
-              "_seq" => s.seq
-            }
-            |> put_if("orderingKey", m["orderingKey"])
+          data == "" and attrs == %{} ->
+            {:halt, err(400, "INVALID_ARGUMENT", "Messages must contain data or attributes")}
 
-          {:cont, {:ok, [rec | acc], s}}
+          true ->
+            s = %{s | seq: s.seq + 1}
+
+            rec =
+              %{
+                "messageId" => "#{s.seq}#{:erlang.unique_integer([:positive])}",
+                "data" => data,
+                "attributes" => attrs,
+                "publishTime" => DateTime.to_iso8601(DateTime.from_unix!(now, :millisecond)),
+                "_pub_ms" => now,
+                "_seq" => s.seq
+              }
+              |> put_if("orderingKey", m["orderingKey"])
+
+            {:cont, {:ok, [rec | acc], s}}
+        end
       end
     end)
     |> case do
@@ -560,7 +597,14 @@ defmodule Smalt.Gcp.PubSub do
 
   # ---- small helpers --------------------------------------------------
 
-  defp now(opts), do: Map.get(opts, "now_ms") || System.os_time(:millisecond)
+  defp now(opts) when is_map(opts) do
+    case Map.get(opts, "now_ms") do
+      ms when is_integer(ms) -> ms
+      _ -> System.os_time(:millisecond)
+    end
+  end
+
+  defp now(_opts), do: System.os_time(:millisecond)
 
   defp new_ack_id(st), do: "ack-" <> Integer.to_string(st.seq) <> "-" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
 

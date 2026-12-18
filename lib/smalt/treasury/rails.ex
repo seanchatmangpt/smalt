@@ -1,7 +1,7 @@
 defmodule Smalt.Treasury.Rails do
   @moduledoc """
   Rail selection. Limits (cents): FedNow 100_000_000 (default network cap $1M),
-  RTP 1_000_000_00 ($1M). Same-day ACH 100_000_000 ($1M). Fedwire unbounded.
+  RTP 100_000_000 ($1M). Same-day ACH 100_000_000 ($1M). Fedwire unbounded.
   """
   @fednow_max 100_000_000
   @rtp_max 100_000_000
@@ -14,7 +14,7 @@ defmodule Smalt.Treasury.Rails do
     cond do
       speed == :instant and a <= @fednow_max and Map.get(o, :fednow?, true) -> {:ok, :fednow}
       speed == :instant and a <= @rtp_max and Map.get(o, :rtp?, true) -> {:ok, :rtp}
-      speed in [:instant, :same_day] and a <= @sdach_max and not Map.get(o, :cutoff_passed?, false) and speed == :same_day -> {:ok, :same_day_ach}
+      speed == :same_day and a <= @sdach_max and not Map.get(o, :cutoff_passed?, false) -> {:ok, :same_day_ach}
       speed in [:instant, :same_day, :high_value] -> {:ok, :fedwire}
       a <= @sdach_max -> {:ok, :ach}
       true -> {:ok, :fedwire}

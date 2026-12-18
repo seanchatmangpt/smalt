@@ -51,7 +51,7 @@ defmodule Smalt.Identity.OidcIdp do
         scheme = Application.get_env(:smalt, :oidc_scheme, :http)
         prefix = if scheme == :https, do: "https://", else: "http://"
         port = Application.get_env(:smalt, :oidc_port, 9446)
-        ip = Smalt.Config.bind_ip() || {127, 0, 0, 1}
+        ip = bind_ip()
         prefix <> to_string(:inet.ntoa(ip)) <> ":" <> Integer.to_string(port)
 
       url ->
@@ -142,27 +142,33 @@ defmodule Smalt.Identity.OidcIdp do
   post "/:tenant/authorize", do: Smalt.Identity.OidcAuthorize.post_consent(conn)
 
   post "/:tenant/oauth2/v2.0/register" do
-    params = conn.body_params
-    client_id = params["client_id"]
+    case authorize_registration(conn) do
+      :ok ->
+        params = conn.body_params
+        client_id = params["client_id"]
 
-    if is_binary(client_id) and client_id != "" do
-      ensure_clients_table()
+        if is_binary(client_id) and client_id != "" do
+          ensure_clients_table()
 
-      record = %{
-        "client_id" => client_id,
-        "redirect_uris" => List.wrap(params["redirect_uris"] || []),
-        "post_logout_redirect_uris" => List.wrap(params["post_logout_redirect_uris"] || [])
-      }
+          record = %{
+            "client_id" => client_id,
+            "redirect_uris" => List.wrap(params["redirect_uris"] || []),
+            "post_logout_redirect_uris" => List.wrap(params["post_logout_redirect_uris"] || [])
+          }
 
-      if :ets.insert_new(@clients_table, {client_id, record}) do
-        conn
-        |> put_resp_content_type("application/json")
-        |> send_resp(201, Jason.encode!(record))
-      else
-        send_json_error(conn, 409, "client_already_registered", "client_id already registered")
-      end
-    else
-      send_json_error(conn, 400, "invalid_client_metadata", "client_id required")
+          if :ets.insert_new(@clients_table, {client_id, record}) do
+            conn
+            |> put_resp_content_type("application/json")
+            |> send_resp(201, Jason.encode!(record))
+          else
+            send_json_error(conn, 409, "client_already_registered", "client_id already registered")
+          end
+        else
+          send_json_error(conn, 400, "invalid_client_metadata", "client_id required")
+        end
+
+      {:error, code, desc} ->
+        send_json_error(conn, 401, code, desc)
     end
   end
 
@@ -406,10 +412,14 @@ defmodule Smalt.Identity.OidcIdp do
         end
 
       is_binary(verifier) and record["code_challenge_method"] == "plain" ->
-        if Plug.Crypto.secure_compare(verifier, challenge) do
-          :ok
+        if prod_or_cluster?() do
+          {:error, {400, "invalid_grant", "PKCE plain is forbidden in prod/cluster (use S256)"}}
         else
-          {:error, {400, "invalid_grant", "PKCE plain verification failed"}}
+          if Plug.Crypto.secure_compare(verifier, challenge) do
+            :ok
+          else
+            {:error, {400, "invalid_grant", "PKCE plain verification failed"}}
+          end
         end
 
       true ->
@@ -443,7 +453,7 @@ defmodule Smalt.Identity.OidcIdp do
       "response_types_supported" => ["code"],
       "response_modes_supported" => ["query"],
       "grant_types_supported" => ["authorization_code", "refresh_token"],
-      "code_challenge_methods_supported" => ["S256", "plain"],
+      "code_challenge_methods_supported" => supported_challenge_methods(),
       "scopes_supported" => ["openid", "profile", "email"],
       "claims_supported" => [
         "aud",
@@ -479,7 +489,7 @@ defmodule Smalt.Identity.OidcIdp do
       "token_endpoint_auth_methods_supported" => ["none", "client_secret_post"],
       "grant_types_supported" => ["authorization_code", "refresh_token"],
       "response_types_supported" => ["code"],
-      "code_challenge_methods_supported" => ["S256", "plain"],
+      "code_challenge_methods_supported" => supported_challenge_methods(),
       "scopes_supported" => ["openid", "profile", "email"]
     })
   end
@@ -550,5 +560,44 @@ defmodule Smalt.Identity.OidcIdp do
     @clients_table
     |> :ets.tab2list()
     |> Enum.any?(fn {_cid, rec} -> uri in (rec["post_logout_redirect_uris"] || []) end)
+  end
+
+  defp prod_or_cluster? do
+    Application.get_env(:smalt, :env) == :prod or
+      Application.get_env(:smalt, :cluster) == true
+  end
+
+  defp supported_challenge_methods do
+    if prod_or_cluster?(), do: ["S256"], else: ["S256", "plain"]
+  end
+
+  defp authorize_registration(conn) do
+    expected = Application.get_env(:smalt, :oidc_registration_token)
+
+    cond do
+      is_binary(expected) and expected != "" ->
+        case Plug.Conn.get_req_header(conn, "authorization") do
+          [header] ->
+            with [scheme, rest] <- String.split(header, " ", parts: 2),
+                 true <- String.downcase(scheme) == "bearer",
+                 token when token != "" <- String.trim(rest),
+                 true <-
+                   byte_size(token) == byte_size(expected) and
+                     Plug.Crypto.secure_compare(token, expected) do
+              :ok
+            else
+              _ -> {:error, "invalid_client", "invalid registration bearer token"}
+            end
+
+          _ ->
+            {:error, "invalid_client", "missing registration bearer token"}
+        end
+
+      prod_or_cluster?() ->
+        {:error, "invalid_client", "dynamic client registration requires :oidc_registration_token in prod/cluster"}
+
+      true ->
+        :ok
+    end
   end
 end

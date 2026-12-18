@@ -77,7 +77,9 @@ defmodule Smalt.Security.Attestation do
 
   # Lens-10 totalization: binary type admitted as-is; nil/false fall back to
   # the documented default; every other shape is a typed :error refusal.
-  defp attestation_type(type) when is_binary(type), do: type
+  defp attestation_type(type) when is_binary(type) do
+    if String.valid?(type), do: type, else: :error
+  end
   defp attestation_type(nil), do: @attestation_type
   defp attestation_type(false), do: @attestation_type
   defp attestation_type(_), do: :error

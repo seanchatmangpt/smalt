@@ -45,7 +45,7 @@ defmodule Smalt.AWS.SigV4 do
 
   @doc "Canonical request string. `headers` is a list of {lowercase_name, value}."
   def canonical_request(method, path, query, headers, signed, payload_hash, service) do
-    path = if service == "s3", do: encode_path(path), else: encode_path(encode_path(path))
+    path = if service == "s3", do: encode_path(path), else: path |> encode_path() |> uri_encode(false)
 
     ch =
       Enum.map_join(signed, "", fn n ->
@@ -56,6 +56,7 @@ defmodule Smalt.AWS.SigV4 do
     Enum.join([method, path, canonical_query(query), ch, Enum.join(signed, ";"), payload_hash], "\n")
   end
 
+  defp encode_path(""), do: "/"
   defp encode_path(p), do: p |> String.split("/") |> Enum.map_join("/", &uri_encode(URI.decode(&1)))
   defp collapse(v), do: v |> String.trim() |> String.replace(~r/\s+/, " ")
 
@@ -71,7 +72,7 @@ defmodule Smalt.AWS.SigV4 do
   def sign(o) do
     headers = Enum.map(o.headers, fn {k, v} -> {String.downcase(k), v} end)
     signed = headers |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort()
-    ph = Map.get(o, :payload_hash) || sha256_hex(Map.get(o, :body, ""))
+    ph = Map.get(o, :payload_hash) || sha256_hex(Map.get(o, :body) || "")
     date = binary_part(o.amz_date, 0, 8)
     scope = "#{date}/#{o.region}/#{o.service}/aws4_request"
     cr = canonical_request(o.method, o.path, Map.get(o, :query, ""), headers, signed, ph, o.service)
@@ -138,7 +139,7 @@ defmodule Smalt.AWS.SigV4 do
     skew = Keyword.get(opts, :max_skew, Application.get_env(:smalt, :sigv4_max_skew, @max_skew))
 
     with true <- "host" in p.signed and "x-amz-date" in p.signed,
-         true <- String.starts_with?(amz_date, p.date),
+         true <- byte_size(p.date) == 8 and String.starts_with?(amz_date, p.date),
          {:ok, t} <- parse_amz_date(amz_date),
          true <- skew == :infinity or abs(now - t) <= skew do
       :ok
@@ -164,7 +165,7 @@ defmodule Smalt.AWS.SigV4 do
         [h] -> h
         _ -> sha256_hex(body)
       end
-      body_ok = ph == "UNSIGNED-PAYLOAD" or String.starts_with?(ph, "STREAMING-") or ph == sha256_hex(body)
+      body_ok = ph == "UNSIGNED-PAYLOAD" or String.starts_with?(ph, "STREAMING-") or const_eq(ph, sha256_hex(body))
       scope = "#{p.date}/#{p.region}/#{p.service}/aws4_request"
       cr = canonical_request(conn.method, conn.request_path, conn.query_string, hdrs, p.signed, ph, p.service)
       expected = signing_key(secret, p.date, p.region, p.service) |> hmac(string_to_sign(amz_date, scope, cr)) |> Base.encode16(case: :lower)

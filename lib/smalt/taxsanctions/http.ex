@@ -120,7 +120,10 @@ defmodule Smalt.TaxSanctions.Http do
   defp valid_seller?(%{} = s) do
     q = s["quarterly_consideration_cents"]
 
-    is_integer(s["activities"]) and is_list(q) and Enum.all?(q, &is_integer/1)
+    is_binary(s["name"]) and is_binary(s["tin"]) and is_binary(s["residence"]) and
+      is_integer(s["listings"]) and s["listings"] >= 0 and
+      is_integer(s["activities"]) and s["activities"] >= 0 and
+      is_list(q) and Enum.all?(q, &(is_integer(&1) and &1 >= 0))
   end
 
   defp valid_seller?(_), do: false
