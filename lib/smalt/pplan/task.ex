@@ -455,6 +455,9 @@ defmodule Smalt.PPlan.Task do
   @impl true
   def handle_call(:ready, _from, state), do: {:reply, :ready, state}
 
+  @impl true
+  def handle_info(_msg, state), do: {:noreply, state}
+
   # Lease liveness contract (pinned): recovery keys on pid identity, and the
   # BEAM may in principle recycle pids. If a dead claimant's pid is reused by
   # a new live process before a recover/0 sweep, dead?/1 sees the reused pid

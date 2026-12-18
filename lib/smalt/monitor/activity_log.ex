@@ -224,24 +224,39 @@ defmodule Smalt.Monitor.ActivityLog do
     ensure_ring()
     k = :erlang.unique_integer([:positive, :monotonic])
     :ets.insert(@ring, {k, rec})
+    trim_ring()
+  end
 
-    if :ets.info(@ring, :size) > @cap do
-      first = :ets.first(@ring)
-      if first != :"$end_of_table", do: :ets.delete(@ring, first)
-      :ok
-    else
-      :ok
+  defp trim_ring do
+    case :ets.info(@ring, :size) do
+      n when is_integer(n) and n > @cap ->
+        case :ets.first(@ring) do
+          :"$end_of_table" ->
+            :ok
+
+          first ->
+            :ets.delete(@ring, first)
+            trim_ring()
+        end
+
+      _ ->
+        :ok
     end
   end
 
   defp ensure_ring do
     case :ets.info(@ring) do
       :undefined ->
-        :ets.new(@ring, [
-          :named_table,
-          :ordered_set,
-          :public, {:heir, Process.whereis(:init), []}, {:read_concurrency, true}
-        ])
+        try do
+          :ets.new(@ring, [
+            :named_table,
+            :ordered_set,
+            :public, {:heir, Process.whereis(:init), []}, {:read_concurrency, true}
+          ])
+        rescue
+          ArgumentError -> :ok
+        end
+
         :ok
 
       _ ->

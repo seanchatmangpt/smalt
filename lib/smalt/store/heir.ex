@@ -56,7 +56,15 @@ defmodule Smalt.Store.Heir do
         # and the respawned ensemble cannot start. Take over: kill the
         # orphan (tables it holds have heir = this dead lineage and are
         # deleted; the sealed journal replays them — court leg3), retry.
+        ref = Process.monitor(orphan)
         Process.exit(orphan, :kill)
+
+        receive do
+          {:DOWN, ^ref, :process, ^orphan, _reason} -> :ok
+        after
+          5_000 -> Process.demonitor(ref, [:flush])
+        end
+
         GenServer.start_link(__MODULE__, opts, name: name)
     end
   end

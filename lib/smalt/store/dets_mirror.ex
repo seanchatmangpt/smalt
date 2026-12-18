@@ -98,7 +98,7 @@ defmodule Smalt.Store.DetsMirror do
   """
   @spec restore(GenServer.server()) :: {:ok, %{atom() => non_neg_integer()}}
   def restore(server \\ __MODULE__) do
-    GenServer.call(server, :restore)
+    GenServer.call(server, :restore, 30_000)
   end
 
   @doc """
@@ -141,6 +141,7 @@ defmodule Smalt.Store.DetsMirror do
 
   @impl true
   def init(opts) do
+    Process.flag(:trap_exit, true)
     dir = Map.get(opts, :dir, @default_dir)
     tables = Map.get(opts, :tables, @default_tables)
     interval = Map.get(opts, :interval, @default_interval)
@@ -166,6 +167,7 @@ defmodule Smalt.Store.DetsMirror do
           {:cont, {:ok, Map.put(acc, table, dets)}}
 
         {:error, _reason} = err ->
+          Enum.each(acc, fn {_t, d} -> :dets.close(d) end)
           {:halt, err}
       end
     end)
@@ -278,6 +280,7 @@ defmodule Smalt.Store.DetsMirror do
   @impl true
   def terminate(_reason, state) do
     Enum.each(state.dets, fn {_table, dets} ->
+      :dets.sync(dets)
       :dets.close(dets)
     end)
 

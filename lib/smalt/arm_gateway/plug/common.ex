@@ -385,7 +385,8 @@ defmodule Smalt.ArmGateway.Plug.Common do
           :named_table,
           :public,
           :set,
-          read_concurrency: true
+          {:read_concurrency, true},
+          {:heir, Process.whereis(:init), []}
         ])
       rescue
         ArgumentError -> :ok

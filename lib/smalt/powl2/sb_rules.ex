@@ -169,6 +169,9 @@ defmodule Smalt.Powl2.ServiceBusRuleManager do
     {:ok, %{}}
   end
 
+  @impl true
+  def handle_info(_msg, state), do: {:noreply, state}
+
   @stale_table_wait_ms 15_000
 
   # BK-CENS3 stale-delete law (F8 shared-ETS wound class,
@@ -202,7 +205,9 @@ defmodule Smalt.Powl2.ServiceBusRuleManager do
           receive do
             {:DOWN, ^ref, :process, ^owner, _reason} -> :ok
           after
-            @stale_table_wait_ms -> :ok
+            @stale_table_wait_ms ->
+              Process.demonitor(ref, [:flush])
+              :ok
           end
         end
 

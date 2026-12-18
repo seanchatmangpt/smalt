@@ -26,6 +26,8 @@ defmodule Smalt.Egress.Sqs.SqsRoutes do
   request; a bad signature answers 403 SignatureDoesNotMatch.
   """
 
+  require Logger
+
   alias Smalt.Egress.Sqs.SqsActions
   alias Smalt.Egress.Sqs.SqsQuery
   alias Smalt.Egress.Sqs.SqsXml
@@ -131,11 +133,16 @@ defmodule Smalt.Egress.Sqs.SqsRoutes do
     result =
       try do
         run(action, host, params)
-      rescue
-        # Fail-closed typed envelope: an action crash must never become an
-        # untyped 500 (the conn would fall through the router un-halted).
-        e ->
-          {:error, "InternalFailure", Exception.message(e) || "internal error"}
+      catch
+        # Fail-closed typed envelope: an action crash or GenServer exit must
+        # never become an untyped 500 or leak raw internal exception text.
+        kind, reason ->
+          Logger.error(
+            "sqs action #{inspect(action)} failed: " <>
+              Exception.format(kind, reason, __STACKTRACE__)
+          )
+
+          {:error, "InternalFailure", "Internal error."}
       end
 
     case result do
@@ -221,6 +228,7 @@ defmodule Smalt.Egress.Sqs.SqsRoutes do
   # Real-SQS status codes for the typed codes this surface emits.
   defp status_for("ReceiptHandleIsInvalid"), do: 404
   defp status_for("OverLimit"), do: 403
+  defp status_for("InternalFailure"), do: 500
   defp status_for("AWS.SimpleQueueService.NonExistentQueue"), do: 400
   defp status_for("AWS.SimpleQueueService.MessageNotInflight"), do: 400
   defp status_for(_), do: 400

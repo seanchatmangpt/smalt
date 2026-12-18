@@ -18,7 +18,6 @@ defmodule Smalt.Egress.Sqs.SqsActions do
   alias Smalt.Egress.Sqs.SqsMd5
   alias Smalt.Egress.Sqs.SqsQuery
   alias Smalt.Egress.Sqs.SqsReceipt
-  alias Smalt.Egress.Sqs.SqsXml
 
   @acct "000000000000"
   @default_vt_s "30"
@@ -476,7 +475,16 @@ defmodule Smalt.Egress.Sqs.SqsActions do
               {[%{"Id" => e["Id"]} | oks], fails}
 
             {:error, :receipt_handle_is_invalid} ->
-              {oks, [error_entry(e["Id"], "ReceiptHandleIsInvalid", "The input receipt handle is invalid.", false) | fails]}
+              {oks,
+               [
+                 %{
+                   "Id" => e["Id"],
+                   "SenderFault" => false,
+                   "Code" => "ReceiptHandleIsInvalid",
+                   "Message" => "The input receipt handle is invalid."
+                 }
+                 | fails
+               ]}
           end
         end)
 
@@ -579,16 +587,6 @@ defmodule Smalt.Egress.Sqs.SqsActions do
   end
 
   defp handle_result(_, _), do: {:error, :receipt_handle_is_invalid}
-
-  defp error_entry(id, code, msg, sender_fault?) do
-    "<BatchResultErrorEntry><Id>" <>
-      SqsXml.escape(id) <>
-      "</Id><SenderFault>" <>
-      (if sender_fault?, do: "true", else: "false") <>
-      "</SenderFault><Code>" <>
-      SqsXml.escape(code) <>
-      "</Code><Message>" <> SqsXml.escape(msg) <> "</Message></BatchResultErrorEntry>"
-  end
 
   defp clamp(n, lo, hi) when is_integer(n), do: n |> max(lo) |> min(hi)
 

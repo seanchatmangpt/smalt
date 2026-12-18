@@ -171,7 +171,7 @@ defmodule Smalt.Application do
 
   defmodule ListenerDeferral do
     @moduledoc false
-    use GenServer
+    use GenServer, restart: :transient
 
     def start_link(_init_arg),
       do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)

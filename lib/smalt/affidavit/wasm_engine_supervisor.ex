@@ -177,11 +177,13 @@ defmodule Smalt.Affidavit.WasmEngine.Supervisor.Owner do
 
   # Linked-engine death (owner-owned generation): with trap_exit, arrives
   # here instead of killing the owner.
-  def handle_info({:EXIT, pid, :normal}, {:owned, pid, _ref, _n}) do
+  def handle_info({:EXIT, pid, :normal}, {:owned, pid, ref, _n}) do
+    Process.demonitor(ref, [:flush])
     {:noreply, :idle}
   end
 
-  def handle_info({:EXIT, pid, reason}, {:owned, pid, _ref, _n}) do
+  def handle_info({:EXIT, pid, reason}, {:owned, pid, ref, _n}) do
+    Process.demonitor(ref, [:flush])
     require Logger
     Logger.warning("WasmEngine owner: engine died (#{inspect(reason)}); restarting in-mailbox")
     send_after_restart()
@@ -232,7 +234,7 @@ defmodule Smalt.Affidavit.WasmEngine.Supervisor.Owner do
       # past the NIF teardown window without a caller-path sleep).
       receive do
       after
-        @restart_delay_ms -> {:stop, :engine_start_failed, nil}
+        @restart_delay_ms -> {:stop, :engine_start_failed}
       end
     else
       # Artifact class: stay alive, retry in OWN mailbox (bounded budget).

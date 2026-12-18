@@ -78,7 +78,11 @@ defmodule Smalt.Messaging.OffsetJournal do
 
     # Create in-memory ETS cache
     if :ets.info(@ets_table) == :undefined do
-      :ets.new(@ets_table, [:set, :public, :named_table, read_concurrency: true])
+      try do
+        :ets.new(@ets_table, [:set, :public, :named_table, read_concurrency: true])
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     # Open or repair DETS table.  # KD-COVERS: KD-190

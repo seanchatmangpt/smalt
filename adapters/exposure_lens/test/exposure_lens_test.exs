@@ -17,7 +17,8 @@ defmodule ExposureLensTest do
   @valid_digest "ni:///sha-512;" <> String.duplicate("A", 86)
 
   defp tmp_path(suffix) do
-    dir = Path.join(System.tmp_dir!(), "exposure_lens_test_#{System.unique_integer([:positive])}")
+    nonce = Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+    dir = Path.join(System.tmp_dir!(), "exposure_lens_test_#{nonce}")
     File.mkdir_p!(dir)
     Path.join(dir, suffix)
   end

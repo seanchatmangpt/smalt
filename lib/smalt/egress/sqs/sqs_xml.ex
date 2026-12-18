@@ -176,6 +176,7 @@ defmodule Smalt.Egress.Sqs.SqsXml do
       case m["MessageAttributesRaw"] do
         nil -> {"", ""}
         [] -> {"", ""}
+        empty when empty == %{} -> {"", ""}
         kvs ->
           md5 = Smalt.Egress.Sqs.SqsMd5.attributes_md5(kvs)
           {

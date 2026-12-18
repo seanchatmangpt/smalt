@@ -141,18 +141,29 @@ defmodule Smalt.Arm.ResourceProviders do
   defp ensure_seeded do
     case :ets.info(@table) do
       :undefined ->
-        :ets.new(@table, [
-          :named_table,
-          :set,
-          :public,
-          {:heir, Process.whereis(:init), []},
-          read_concurrency: true
-        ])
+        created? =
+          try do
+            :ets.new(@table, [
+              :named_table,
+              :set,
+              :public,
+              {:heir, Process.whereis(:init), []},
+              read_concurrency: true
+            ])
 
-        Enum.each(Smalt.Registry.admitted_resource_types(), fn type ->
-          ns = type |> String.split("/", parts: 2) |> hd()
-          upsert_type(ns, type)
-        end)
+            true
+          rescue
+            ArgumentError -> false
+          end
+
+        if created? do
+          Enum.each(Smalt.Registry.admitted_resource_types(), fn type ->
+            ns = type |> String.split("/", parts: 2) |> hd()
+            upsert_type(ns, type)
+          end)
+        end
+
+        :ok
 
       _ ->
         :ok

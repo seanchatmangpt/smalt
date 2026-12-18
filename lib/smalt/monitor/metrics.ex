@@ -178,11 +178,13 @@ defmodule Smalt.Monitor.Metrics do
   @spec handle_event([atom()], map(), map(), term()) :: :ok
   def handle_event([:bandit, :request, :stop], measurements, metadata, _config) do
     duration_ms =
-      Map.get(measurements, :duration, 0)
-      |> System.convert_time_unit(:native, :millisecond)
+      case Map.get(measurements, :duration, 0) do
+        d when is_integer(d) -> System.convert_time_unit(d, :native, :millisecond)
+        _ -> 0
+      end
 
     conn = Map.get(metadata, :conn)
-    path = if conn, do: Map.get(conn, :request_path), else: nil
+    path = if is_map(conn), do: Map.get(conn, :request_path), else: nil
     ts = now_ms()
 
     resource = resource_from_path(path) || @platform_resource
@@ -199,8 +201,10 @@ defmodule Smalt.Monitor.Metrics do
 
   def handle_event([:smalt, :sentinel, :retention_sweep], measurements, _metadata, _config) do
     ts = now_ms()
-    record(@platform_resource, "SentinelDropped", Map.get(measurements, :dropped, 0) * 1.0, ts)
-    record(@platform_resource, "SentinelKept", Map.get(measurements, :kept, 0) * 1.0, ts)
+    dropped = case Map.get(measurements, :dropped, 0) do n when is_number(n) -> n; _ -> 0 end
+    kept = case Map.get(measurements, :kept, 0) do n when is_number(n) -> n; _ -> 0 end
+    record(@platform_resource, "SentinelDropped", dropped * 1.0, ts)
+    record(@platform_resource, "SentinelKept", kept * 1.0, ts)
     :ok
   end
 
@@ -361,6 +365,8 @@ defmodule Smalt.Monitor.Metrics do
     schedule_prune()
     {:noreply, state}
   end
+
+  def handle_info(_msg, state), do: {:noreply, state}
 
   defp schedule_prune, do: Process.send_after(self(), :prune, @retention_ms)
 

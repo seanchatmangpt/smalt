@@ -191,7 +191,11 @@ defmodule Smalt.Monitor.AppInsights do
       :undefined ->
         # 3-tuple heir form: table survives its creating process (shadow-table
         # silent-disarm class, v26.10.19).
-        :ets.new(@table, [:set, :named_table, :public, {:heir, Process.whereis(:init), []}])
+        try do
+          :ets.new(@table, [:set, :named_table, :public, {:heir, Process.whereis(:init), []}])
+        rescue
+          ArgumentError -> :ok
+        end
 
       _ ->
         :ok

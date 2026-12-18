@@ -190,7 +190,7 @@ defmodule Smalt.Messaging.EventGrid do
   @spec status(String.t() | atom(), term()) ::
           {non_neg_integer(), nil | {term(), term(), integer(), pos_integer()}, boolean()}
   def status(topic, name) do
-    GenServer.call(server(), {:status, topic, name})
+    GenServer.call(server(), {:status, topic, name}, @call_timeout)
   end
 
   @doc "Drops a topic (test seam)."
@@ -198,7 +198,7 @@ defmodule Smalt.Messaging.EventGrid do
   def reset(topic) do
     case Process.whereis(@name) do
       nil -> :ok
-      pid -> GenServer.call(pid, {:reset, topic})
+      pid -> GenServer.call(pid, {:reset, topic}, @call_timeout)
     end
   end
 
@@ -235,6 +235,7 @@ defmodule Smalt.Messaging.EventGrid do
         # eventDeliverySchema of the existing subscription is honored (the
         # recovery subscribe cannot mutate it).
         if prev[:monitor], do: Process.demonitor(prev.monitor, [:flush])
+        if prev[:backoff_ref], do: Process.cancel_timer(prev.backoff_ref)
 
         # Redelivery: the un-acked inflight event (same id) goes back on the
         # queue so the recovered subscriber receives it (at-least-once). The
@@ -246,6 +247,7 @@ defmodule Smalt.Messaging.EventGrid do
             |> Map.put(:alive?, true)
             |> Map.put(:pid, pid)
             |> Map.put(:monitor, Process.monitor(pid))
+            |> Map.put(:backoff_ref, nil)
             |> Map.put(:inflight, nil)
             |> Map.update!(:queue, &:queue.in({id, ev, ts, attempts}, &1))
 
@@ -254,6 +256,7 @@ defmodule Smalt.Messaging.EventGrid do
             |> Map.put(:alive?, true)
             |> Map.put(:pid, pid)
             |> Map.put(:monitor, Process.monitor(pid))
+            |> Map.put(:backoff_ref, nil)
             |> Map.put(:inflight, nil)
         end
       end
@@ -268,7 +271,7 @@ defmodule Smalt.Messaging.EventGrid do
     t =
       case t.subscribers[name] do
         %{inflight: {^id, _ev, _ts, _attempts}} = sub ->
-          put_in(t.subscribers[name], %{sub | inflight: nil})
+          put_in(t.subscribers[name], %{sub | inflight: nil, queued: MapSet.delete(sub.queued, id)})
 
         _ ->
           t
@@ -280,7 +283,7 @@ defmodule Smalt.Messaging.EventGrid do
   def handle_call({:status, topic, name}, _from, state) do
     t = topic_state(state, topic)
     sub = t.subscribers[name]
-    {:reply, sub_status(sub), put_topic(state, topic, t)}
+    {:reply, sub_status(sub), state}
   end
 
   def handle_call({:reset, topic}, _from, state) do

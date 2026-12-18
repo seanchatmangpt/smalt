@@ -200,6 +200,8 @@ defmodule Smalt.ConfidentialLedger.Service do
     {:noreply, state}
   end
 
+  def handle_info(_msg, state), do: {:noreply, state}
+
   @impl true
   def handle_call({:append, contents}, _from, state) do
     case sink_mode(state.sink) do
@@ -493,18 +495,23 @@ defmodule Smalt.ConfidentialLedger.Service do
             nil
           end
 
-        {:ok,
-         %{
-           "transactions" =>
-             Enum.map(page, fn id ->
+        case Enum.reduce_while(page, {:ok, []}, fn id, {:ok, acc} ->
                case lookup(state, id) do
-                 {:ok, t} -> t
-                 _ -> nil
+                 {:ok, t} -> {:cont, {:ok, [t | acc]}}
+                 {:error, {:integrity, _}} = err -> {:halt, err}
+                 {:error, :not_found} -> {:cont, {:ok, acc}}
                end
-             end)
-             |> Enum.reject(&is_nil/1),
-           "nextRangeLink" => next
-         }}
+             end) do
+          {:ok, rev_txs} ->
+            {:ok,
+             %{
+               "transactions" => Enum.reverse(rev_txs),
+               "nextRangeLink" => next
+             }}
+
+          {:error, {:integrity, _}} = err ->
+            err
+        end
 
       [reason | _] ->
         {:error, {:integrity, reason}}

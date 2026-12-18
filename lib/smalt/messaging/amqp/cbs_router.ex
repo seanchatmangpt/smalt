@@ -145,7 +145,7 @@ defmodule Smalt.Amqp.CbsRouter do
       |> :ets.tab2list()
       |> Enum.filter(fn {{_, _}, %{expires: expires}} -> expires <= now end)
 
-    Enum.each(expired, fn key -> :ets.delete(table, key) end)
+    Enum.each(expired, fn {key, _} -> :ets.delete(table, key) end)
     length(expired)
   end
 
@@ -157,11 +157,11 @@ defmodule Smalt.Amqp.CbsRouter do
       |> :ets.tab2list()
       |> Enum.map(fn {{owner, _}, _} -> owner end)
       |> Enum.uniq()
-      |> Enum.reject(&Process.alive?/1)
+      |> Enum.filter(fn owner -> is_pid(owner) and not Process.alive?(owner) end)
 
     Enum.each(
       table |> :ets.tab2list() |> Enum.filter(fn {{owner, _}, _} -> owner in dead end),
-      fn key ->
+      fn {key, _} ->
         :ets.delete(table, key)
       end
     )

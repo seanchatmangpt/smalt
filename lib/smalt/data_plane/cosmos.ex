@@ -684,14 +684,10 @@ defmodule Smalt.DataPlane.Cosmos do
   defp meta_records(pred) do
     # Tuple keys sort above every binary in term order, so they are invisible
     # to Store.list_prefix/2 binary scans; enumerate the table directly.
-    Stream.unfold(:ets.first(@pk_meta_table), fn
-      :"$end_of_table" -> nil
-      key -> {key, :ets.next(@pk_meta_table, key)}
-    end)
-    |> Enum.filter(pred)
-    |> Enum.map(fn key ->
-      {:ok, val} = Store.get(@pk_meta_table, key)
-      val
+    @pk_meta_table
+    |> :ets.tab2list()
+    |> Enum.flat_map(fn {key, val} ->
+      if pred.(key), do: [val], else: []
     end)
   end
 

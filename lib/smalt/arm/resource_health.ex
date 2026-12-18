@@ -139,14 +139,18 @@ defmodule Smalt.Arm.ResourceHealth do
 
   defp ensure_table do
     if :ets.info(@table) == :undefined do
-      :ets.new(@table, [
-        :set,
-        :public,
-        :named_table,
-        {:heir, Process.whereis(:init), []},
-        read_concurrency: true,
-        write_concurrency: true
-      ])
+      try do
+        :ets.new(@table, [
+          :set,
+          :public,
+          :named_table,
+          {:heir, Process.whereis(:init), []},
+          read_concurrency: true,
+          write_concurrency: true
+        ])
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok

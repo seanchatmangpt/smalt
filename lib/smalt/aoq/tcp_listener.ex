@@ -180,6 +180,9 @@ defmodule Smalt.Aoq.TcpListener do
   def handle_info({:EXIT, pid, reason}, %{acceptor: pid} = state),
     do: {:stop, {:acceptor_exit, reason}, state}
 
+  def handle_info({:EXIT, pid, reason}, %{tasks: pid} = state),
+    do: {:stop, {:tasks_exit, reason}, state}
+
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
   def handle_info(_msg, state), do: {:noreply, state}
 
@@ -276,10 +279,15 @@ defmodule Smalt.Aoq.TcpListener do
       {:ok, sock} ->
         case :ssl.handshake(sock, idle_ms) do
           {:ok, tls_sock} ->
-            {:ok, pid} =
-              Task.Supervisor.start_child(tasks, fn -> ws_session(tls_sock, sink, idle_ms) end)
+            case Task.Supervisor.start_child(tasks, fn -> ws_session(tls_sock, sink, idle_ms) end) do
+              {:ok, _pid} ->
+                :ok
 
-            _ = pid
+              {:error, reason} ->
+                :ssl.close(tls_sock)
+                :logger.warning("AoQ TCP-443 session start refused: ~p", [reason])
+            end
+
             accept_loop(lsock, tasks, sink, idle_ms, deadline)
 
           {:error, reason} ->

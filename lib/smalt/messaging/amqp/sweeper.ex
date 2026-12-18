@@ -150,6 +150,9 @@ defmodule Smalt.Amqp.Sweeper do
 
           Smalt.Amqp.LockManager.get(token) == :error ->
             Smalt.Store.put(:smalt_sb_locks, token, lock)
+
+          true ->
+            :ok
         end
       end)
     end

@@ -32,13 +32,17 @@ defmodule Smalt.Arm.Deployments do
   defp ensure_one(table) do
     case :ets.info(table) do
       :undefined ->
-        :ets.new(table, [
-          :named_table,
-          :set,
-          :public,
-          {:read_concurrency, true},
-          {:heir, Process.whereis(:init), []}
-        ])
+        try do
+          :ets.new(table, [
+            :named_table,
+            :set,
+            :public,
+            {:read_concurrency, true},
+            {:heir, Process.whereis(:init), []}
+          ])
+        rescue
+          ArgumentError -> :ok
+        end
 
         :ok
 

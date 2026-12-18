@@ -260,13 +260,23 @@ defmodule Smalt.Aoq.Admission do
     end
   end
 
-  defp ledger_table do
+  defp ledger_table(attempts \\ 3) do
     case :ets.whereis(@ledger_table) do
       :undefined ->
         try do
           :ets.new(@ledger_table, [:named_table, :public, :set])
         rescue
-          ArgumentError -> @ledger_table
+          ArgumentError ->
+            case :ets.whereis(@ledger_table) do
+              tid when is_reference(tid) ->
+                tid
+
+              :undefined when attempts > 1 ->
+                ledger_table(attempts - 1)
+
+              :undefined ->
+                @ledger_table
+            end
         end
 
       tid when is_reference(tid) ->

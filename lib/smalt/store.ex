@@ -238,7 +238,7 @@ defmodule Smalt.Store do
     end
 
     GenServer.call(
-      Smalt.Store.Partition.whereis_owner(__MODULE__, table),
+      Smalt.Store.Partition.name_for(__MODULE__, Smalt.Store.Partition.owner_of(table)),
       {:insert_new, table, key, value},
       @call_timeout
     )
@@ -462,7 +462,7 @@ defmodule Smalt.Store do
     end
 
     GenServer.call(
-      Smalt.Store.Partition.whereis_owner(__MODULE__, table),
+      Smalt.Store.Partition.name_for(__MODULE__, Smalt.Store.Partition.owner_of(table)),
       {:cas, table, key, expect, new},
       @call_timeout
     )
@@ -484,7 +484,7 @@ defmodule Smalt.Store do
     end
 
     GenServer.call(
-      Smalt.Store.Partition.whereis_owner(__MODULE__, table),
+      Smalt.Store.Partition.name_for(__MODULE__, Smalt.Store.Partition.owner_of(table)),
       {:cas_delete, table, key, expect},
       @call_timeout
     )
@@ -545,7 +545,7 @@ defmodule Smalt.Store do
     end
 
     GenServer.call(
-      Smalt.Store.Partition.whereis_owner(__MODULE__, table),
+      Smalt.Store.Partition.name_for(__MODULE__, Smalt.Store.Partition.owner_of(table)),
       {:next_seq, table, key, seed_fun},
       @call_timeout
     )

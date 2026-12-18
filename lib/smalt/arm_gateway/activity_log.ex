@@ -317,13 +317,17 @@ defmodule Smalt.ArmGateway.ActivityLog do
   defp ensure_ring do
     case :ets.info(@ring) do
       :undefined ->
-        :ets.new(@ring, [
-          :named_table,
-          :ordered_set,
-          :public,
-          {:heir, Process.whereis(:init), []},
-          {:read_concurrency, true}
-        ])
+        try do
+          :ets.new(@ring, [
+            :named_table,
+            :ordered_set,
+            :public,
+            {:heir, Process.whereis(:init), []},
+            {:read_concurrency, true}
+          ])
+        rescue
+          ArgumentError -> :ok
+        end
 
         :ok
 

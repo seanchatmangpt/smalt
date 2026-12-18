@@ -133,6 +133,14 @@ defmodule Smalt.Amqp.Listener do
 
   def handle_info(_other, state), do: {:noreply, state}
 
+  @impl true
+  def terminate(_reason, %{lsock: lsock}) when not is_nil(lsock) do
+    :gen_tcp.close(lsock)
+    :ok
+  end
+
+  def terminate(_reason, _state), do: :ok
+
   # -- Internals ----------------------------------------------------------------
 
   defp schedule_accept(state, delay_ms) do
@@ -159,8 +167,11 @@ defmodule Smalt.Amqp.Listener do
       }
 
       case DynamicSupervisor.start_child(sup, child) do
-        {:ok, _pid} ->
-          :ok
+        {:ok, pid} ->
+          case :gen_tcp.controlling_process(socket, pid) do
+            :ok -> :ok
+            {:error, _reason} -> :gen_tcp.close(socket)
+          end
 
         {:error, reason} ->
           :gen_tcp.close(socket)

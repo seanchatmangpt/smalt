@@ -135,7 +135,11 @@ defmodule Smalt.Arm.EhArm do
   def partition_count(props) when is_map(props) do
     case props do
       %{"partitionCount" => n} when is_integer(n) and n > 0 -> n
-      %{"partitionCount" => n} when is_binary(n) -> String.to_integer(n)
+      %{"partitionCount" => n} when is_binary(n) ->
+        case Integer.parse(n) do
+          {count, ""} when count > 0 -> count
+          _ -> 0
+        end
       %{"partitionIds" => ids} when is_list(ids) -> length(ids)
       _ -> 0
     end

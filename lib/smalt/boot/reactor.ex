@@ -14,7 +14,7 @@ defmodule Smalt.Boot.Reactor.ResolvePlanes do
   ## Examples
 
       iex> Smalt.Boot.Reactor.ResolvePlanes.resolve([:data, :aoq, :nope])
-      {:ok, [Smalt.Plane.DataSupervisor, Smalt.Plane.DataSupervisor]}
+      {:ok, [Smalt.Plane.DataSupervisor]}
 
       iex> Smalt.Boot.Reactor.ResolvePlanes.resolve(:bogus)
       {:error, {:invalid_planes, :bogus}}
@@ -41,15 +41,23 @@ defmodule Smalt.Boot.Reactor.ResolvePlanes do
   def resolve([]), do: {:error, {:invalid_planes, []}}
 
   def resolve(planes) when is_list(planes) do
-    {:ok,
-     Enum.flat_map(planes, fn
-       :data -> [Smalt.Plane.DataSupervisor]
-       :control -> [Smalt.Plane.ControlSupervisor]
-       :integration -> [Smalt.Plane.IntegrationSupervisor]
-       :identity -> [Smalt.Plane.IdentitySupervisor]
-       :aoq -> [Smalt.Plane.DataSupervisor]
-       _ -> []
-     end)}
+    resolved =
+      planes
+      |> Enum.flat_map(fn
+        :data -> [Smalt.Plane.DataSupervisor]
+        :control -> [Smalt.Plane.ControlSupervisor]
+        :integration -> [Smalt.Plane.IntegrationSupervisor]
+        :identity -> [Smalt.Plane.IdentitySupervisor]
+        :aoq -> [Smalt.Plane.DataSupervisor]
+        _ -> []
+      end)
+      |> Enum.uniq()
+
+    if resolved == [] do
+      {:error, {:invalid_planes, planes}}
+    else
+      {:ok, resolved}
+    end
   end
 
   def resolve(other), do: {:error, {:invalid_planes, other}}

@@ -692,15 +692,19 @@ defmodule Smalt.Messaging.EventHubs do
       if is_nil(sup) do
         false
       else
-        {:dictionary, dict} = :erlang.process_info(holder, :dictionary)
+        case :erlang.process_info(holder, :dictionary) do
+          {:dictionary, dict} ->
+            ancestors =
+              case List.keyfind(dict, :"$ancestors", 0) do
+                {:"$ancestors", anc} -> anc
+                nil -> []
+              end
 
-        ancestors =
-          case List.keyfind(dict, :"$ancestors", 0) do
-            {:"$ancestors", anc} -> anc
-            nil -> []
-          end
+            sup not in ancestors
 
-        sup not in ancestors
+          :undefined ->
+            false
+        end
       end
     end
 

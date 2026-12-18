@@ -158,7 +158,7 @@ defmodule Smalt.Amqp.Connection.Session do
     # GAP-A2-02: release epoch registrations held by this session's links.
     state.links
     |> Map.filter(fn {_h, l} -> l.channel == ch end)
-    |> Enum.each(&Link.eh_epoch_release/1)
+    |> Enum.each(fn {_k, l} -> Link.eh_epoch_release(l) end)
 
     # SHIM-COURT: retire this session's in-flight outbound deliveries so a
     # re-begin (next_out restarts at 0) cannot collide delivery-ids and let

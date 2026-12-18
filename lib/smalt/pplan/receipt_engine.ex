@@ -110,8 +110,12 @@ defmodule Smalt.PPlan.ReceiptEngine do
     name = dets_name(run_id)
 
     case :dets.info(name) do
-      :undefined -> :ok
-      _ -> :dets.close(name)
+      :undefined ->
+        :ok
+
+      _ ->
+        _ = :dets.sync(name)
+        :dets.close(name)
     end
 
     :ok
@@ -148,7 +152,7 @@ defmodule Smalt.PPlan.ReceiptEngine do
     }
 
     step = %{step | hash: step_hash(step)}
-    :dets.insert(dets_name(run_id), {run_id, step})
+    :ok = :dets.insert(dets_name(run_id), {run_id, step})
     step
   end
 

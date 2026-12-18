@@ -359,14 +359,33 @@ defmodule Smalt.POWL2.Executor do
         end)
       end)
 
-    results =
-      Enum.map(tasks, fn task ->
-        Task.await(task, max(dl - System.monotonic_time(:millisecond), 1))
-      end)
+    try do
+      timeout = max(dl - System.monotonic_time(:millisecond), 1)
+      yielded = Task.yield_many(tasks, timeout)
 
-    consolidate(results, ctx)
-  catch
-    :exit, reason -> {:error, {:partial_order_deadline_or_exit, reason}, ctx, []}
+      results =
+        Enum.reduce_while(yielded, {:ok, []}, fn
+          {_task, {:ok, res}}, {:ok, acc} ->
+            {:cont, {:ok, [res | acc]}}
+
+          {_task, {:exit, reason}}, _acc ->
+            Enum.each(tasks, &Task.shutdown(&1, :brutal_kill))
+            {:halt, {:error, {:partial_order_deadline_or_exit, reason}, ctx, []}}
+
+          {_task, nil}, _acc ->
+            Enum.each(tasks, &Task.shutdown(&1, :brutal_kill))
+            {:halt, {:error, {:partial_order_deadline_or_exit, :timeout}, ctx, []}}
+        end)
+
+      case results do
+        {:ok, rev} -> consolidate(Enum.reverse(rev), ctx)
+        {:error, _, _, _} = err -> err
+      end
+    catch
+      :exit, reason ->
+        Enum.each(tasks, &Task.shutdown(&1, :brutal_kill))
+        {:error, {:partial_order_deadline_or_exit, reason}, ctx, []}
+    end
   end
 
   defp consolidate(results, ctx) do

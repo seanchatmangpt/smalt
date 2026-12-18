@@ -52,7 +52,9 @@ defmodule Smalt.DataPlane.AppConfigEvents do
   def server do
     case Process.whereis(@name) do
       nil ->
-        case start_link([]) do
+        # Start unlinked so an ephemeral request caller's abnormal exit never
+        # kills the singleton registry and wipes all subscriptions/events.
+        case GenServer.start(__MODULE__, :ok, name: @name) do
           {:ok, pid} -> pid
           {:error, {:already_started, pid}} -> pid
         end
@@ -119,14 +121,30 @@ defmodule Smalt.DataPlane.AppConfigEvents do
   # -- Server -------------------------------------------------------------------
 
   @impl true
-  def init(:ok), do: {:ok, %{subs: %{}, events: :queue.new(), count: 0}}
+  def init(:ok), do: {:ok, %{subs: %{}, monitors: %{}, sub_refs: %{}, events: :queue.new(), count: 0}}
 
   @impl true
+  def handle_call({:subscribe, name, {:pid, pid} = ep}, _from, state) when is_pid(pid) do
+    state = demonitor_sub(state, name)
+    ref = Process.monitor(pid)
+
+    state = %{
+      state
+      | subs: Map.put(state.subs, name, ep),
+        monitors: Map.put(state.monitors, ref, name),
+        sub_refs: Map.put(state.sub_refs, name, ref)
+    }
+
+    {:reply, :ok, state}
+  end
+
   def handle_call({:subscribe, name, ep}, _from, state) do
+    state = demonitor_sub(state, name)
     {:reply, :ok, put_in(state.subs[name], ep)}
   end
 
   def handle_call({:unsubscribe, name}, _from, state) do
+    state = demonitor_sub(state, name)
     {:reply, :ok, %{state | subs: Map.delete(state.subs, name)}}
   end
 
@@ -135,7 +153,10 @@ defmodule Smalt.DataPlane.AppConfigEvents do
   def handle_call(:events, _from, state),
     do: {:reply, state.events |> :queue.to_list() |> Enum.reverse(), state}
 
-  def handle_call(:reset, _from, _state), do: {:reply, :ok, %{subs: %{}, events: :queue.new(), count: 0}}
+  def handle_call(:reset, _from, state) do
+    Enum.each(state.monitors, fn {ref, _name} -> Process.demonitor(ref, [:flush]) end)
+    {:reply, :ok, %{subs: %{}, monitors: %{}, sub_refs: %{}, events: :queue.new(), count: 0}}
+  end
 
   def handle_call({:emit, event}, _from, state) do
     {deliveries, state} =
@@ -155,6 +176,36 @@ defmodule Smalt.DataPlane.AppConfigEvents do
 
     state = record(state, event)
     {:reply, deliveries, state}
+  end
+
+  @impl true
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
+    case Map.pop(state.monitors, ref) do
+      {nil, _} ->
+        {:noreply, state}
+
+      {name, monitors} ->
+        {:noreply,
+         %{
+           state
+           | subs: Map.delete(state.subs, name),
+             monitors: monitors,
+             sub_refs: Map.delete(state.sub_refs, name)
+         }}
+    end
+  end
+
+  def handle_info(_msg, state), do: {:noreply, state}
+
+  defp demonitor_sub(state, name) do
+    case Map.pop(state.sub_refs, name) do
+      {nil, _} ->
+        state
+
+      {ref, sub_refs} ->
+        Process.demonitor(ref, [:flush])
+        %{state | monitors: Map.delete(state.monitors, ref), sub_refs: sub_refs}
+    end
   end
 
   defp outcome(_st, _event), do: {:error, {:unsupported, :http_delivery_airgap}}

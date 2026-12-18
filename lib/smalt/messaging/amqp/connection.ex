@@ -301,7 +301,7 @@ defmodule Smalt.Amqp.Connection do
 
       state.links
       |> Map.filter(fn {_h, l} -> l.channel == ch end)
-      |> Enum.each(&Link.eh_epoch_release/1)
+      |> Enum.each(fn {_k, l} -> Link.eh_epoch_release(l) end)
 
       session =
         case state.session do
@@ -354,6 +354,16 @@ defmodule Smalt.Amqp.Connection do
            is_binary(link[:session_id]) and link[:session_id] != "" do
         try do
           Smalt.Amqp.LockManager.session_release(link[:address], link[:session_id])
+        rescue
+          _ -> :ok
+        catch
+          :exit, _ -> :ok
+        end
+      end
+
+      if is_map(link) and link[:kind] == :eventhubs do
+        try do
+          Link.eh_epoch_release(link)
         rescue
           _ -> :ok
         catch

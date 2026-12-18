@@ -46,6 +46,7 @@ defmodule Smalt.Amqp10.Connection do
       parent = self()
 
       pid = spawn_link(fn -> :proc_lib.set_label({__MODULE__, :listener, port})
+                            send(parent, {:amqp10_listener_ready, self()})
                             accept_loop(lsock, opts, parent) end)
 
       receive do

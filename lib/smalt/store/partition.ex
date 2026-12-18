@@ -56,7 +56,15 @@ defmodule Smalt.Store.Partition do
         # supervisor can leave a child momentarily registered; the respawned
         # ensemble kills the orphan and starts fresh. (Tables heir'd to the
         # dead lineage are deleted and replay restores them.)
+        ref = Process.monitor(orphan)
         Process.exit(orphan, :kill)
+
+        receive do
+          {:DOWN, ^ref, :process, ^orphan, _reason} -> :ok
+        after
+          5_000 -> Process.demonitor(ref, [:flush])
+        end
+
         GenServer.start_link(__MODULE__, {base, i}, name: name)
     end
   end

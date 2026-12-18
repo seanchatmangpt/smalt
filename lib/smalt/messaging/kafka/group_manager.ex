@@ -208,7 +208,13 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
     Process.set_label(%{service: :kafka, role: :group_manager})
 
     for t <- [@groups_table, @offsets_table] do
-      if :ets.whereis(t) == :undefined, do: :ets.new(t, [:set, :named_table, :public])
+      if :ets.whereis(t) == :undefined do
+        try do
+          :ets.new(t, [:set, :named_table, :public])
+        rescue
+          ArgumentError -> :ok
+        end
+      end
     end
 
     # Restore persisted offsets from OffsetJournal (crash recovery)
@@ -218,8 +224,9 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
           :ets.insert(@offsets_table, {key, off})
         end
       end
-    rescue
-      _ -> :ok
+    catch
+      kind, reason ->
+        Logger.warning("[kafka] offset journal restore failed: #{kind} #{inspect(reason)}")
     end
 
     Process.send_after(self(), :sweep, @sweep_interval_ms)
@@ -333,8 +340,9 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
           if Process.whereis(Smalt.Messaging.OffsetJournal) != nil do
             Smalt.Messaging.OffsetJournal.commit(:kafka, group, topic, p, off)
           end
-        rescue
-          _ -> :ok
+        catch
+          kind, reason ->
+            Logger.warning("[kafka] offset journal commit failed for #{group}/#{topic}/#{p}: #{kind} #{inspect(reason)}")
         end
       end
     end

@@ -111,6 +111,9 @@ defmodule Smalt.Aoq.Quic.Listener do
   def handle_info({:EXIT, pid, reason}, %{acceptor: pid} = state),
     do: {:stop, {:acceptor_exit, reason}, state}
 
+  def handle_info({:EXIT, pid, reason}, %{tasks: pid} = state),
+    do: {:stop, {:tasks_exit, reason}, state}
+
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
   def handle_info(_msg, state), do: {:noreply, state}
 
@@ -178,8 +181,14 @@ defmodule Smalt.Aoq.Quic.Listener do
   defp accept_loop(listener, tasks, handler, timeout) do
     case Quic.accept(listener, timeout) do
       {:ok, conn} ->
-        {:ok, pid} = Task.Supervisor.start_child(tasks, fn -> handler.(conn) end)
-        _ = pid
+        case Task.Supervisor.start_child(tasks, fn -> handler.(conn) end) do
+          {:ok, _pid} ->
+            :ok
+
+          {:error, reason} ->
+            :logger.warning("AoQ QUIC session start refused: ~p", [reason])
+        end
+
         accept_loop(listener, tasks, handler, timeout)
 
       {:error, _timeout_or_refusal} ->

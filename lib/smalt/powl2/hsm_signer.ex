@@ -66,4 +66,5 @@ defmodule Smalt.Powl2.HsmSigner do
 
   def handle_call(:priv, _from, st), do: {:reply, st.priv, st}
   def handle_call(:pub, _from, st), do: {:reply, st.pub, st}
+  def handle_info(_msg, st), do: {:noreply, st}
 end

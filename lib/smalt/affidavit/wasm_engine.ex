@@ -439,6 +439,21 @@ defmodule Smalt.Affidavit.WasmEngine do
     {:reply, run_seal(delta, tariff, modality, lease, state), state}
   end
 
+  @impl true
+  def terminate(_reason, %{instance: instance}) when is_pid(instance) do
+    if Process.alive?(instance) do
+      try do
+        GenServer.stop(instance, :shutdown, 5_000)
+      catch
+        :exit, _ -> :ok
+      end
+    end
+
+    :ok
+  end
+
+  def terminate(_reason, _state), do: :ok
+
   # af_alloc -> write request -> af_call -> read response -> af_free
   #
   # Host-side payload cap (SHIM-COURT fence-2): an over-limit request must be

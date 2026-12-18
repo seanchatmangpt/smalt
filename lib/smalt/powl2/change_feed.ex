@@ -120,7 +120,7 @@ defmodule Smalt.POWL2.ChangeFeed do
   end
 
   defp cdc_meta(docs, cdc, seq) do
-    %{docs: docs, cdc: cdc, seq: seq, sub: nil, paused: false, last_sent: 0}
+    %{docs: docs, cdc: cdc, seq: seq, sub: nil, sub_ref: nil, paused: false, last_sent: 0}
   end
 
   # -- CAS put (serialized through the statem: race-free check-then-write) ----
@@ -150,8 +150,9 @@ defmodule Smalt.POWL2.ChangeFeed do
 
   @impl true
   def handle_event({:call, from}, {:subscribe, pid}, _state, data) when is_pid(pid) do
-    Process.monitor(pid)
-    {:keep_state, %{data | sub: pid}, [{:reply, from, :ok}, {:next_event, :internal, :drain}]}
+    if is_reference(data.sub_ref), do: Process.demonitor(data.sub_ref, [:flush])
+    ref = Process.monitor(pid)
+    {:keep_state, %{data | sub: pid, sub_ref: ref}, [{:reply, from, :ok}, {:next_event, :internal, :drain}]}
   end
 
   @impl true
@@ -206,6 +207,13 @@ defmodule Smalt.POWL2.ChangeFeed do
         {:next_state, :idle, data}
     end
   end
+
+  @impl true
+  def handle_event(:info, {:DOWN, ref, :process, pid, _reason}, _state, %{sub: pid, sub_ref: ref} = data) do
+    {:next_state, :idle, %{data | sub: nil, sub_ref: nil}}
+  end
+
+  def handle_event(:info, _msg, _state, _data), do: :keep_state_and_data
 
   # ---------------------------------------------------------------------------
   # Internals

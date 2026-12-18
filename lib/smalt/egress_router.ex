@@ -2292,11 +2292,11 @@ defmodule Smalt.EgressRouter do
 
     try do
       Smalt.Messaging.EventGrid.publish("appconfig", event)
-    rescue
-      e ->
+    catch
+      kind, reason ->
         Logger.error(
           "kv change event publish failed (kv write unaffected): " <>
-            "eventType=#{event_type} key=#{inspect(event[:data][:key])} error=#{inspect(e)}"
+            "eventType=#{event_type} key=#{inspect(event[:data][:key])} #{kind}=#{inspect(reason)}"
         )
     end
 

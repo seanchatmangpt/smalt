@@ -30,6 +30,8 @@ defmodule Smalt.EgressRouter.Peers do
   here so the control-plane router carries a single call site.
   """
 
+  require Logger
+
   @loopback_hosts ~w(127.0.0.1 localhost ::1)
   @counter_table :smalt_egress_guard
   @sb_bridge_queue "resourcewritesuccess"
@@ -80,12 +82,16 @@ defmodule Smalt.EgressRouter.Peers do
   @spec refused_connects :: non_neg_integer()
   def refused_connects do
     ensure_table()
-    :ets.lookup_element(@counter_table, :refused, 2)
+
+    case :ets.lookup(@counter_table, :refused) do
+      [{:refused, n}] -> n
+      [] -> 0
+    end
   end
 
   defp refuse(url, host) do
     ensure_table()
-    :ets.update_counter(@counter_table, :refused, {2, 1})
+    :ets.update_counter(@counter_table, :refused, {2, 1}, {:refused, 0})
 
     :telemetry.execute(
       [:smalt, :egress, :refused],
@@ -279,7 +285,12 @@ defmodule Smalt.EgressRouter.Peers do
     try do
       Smalt.Messaging.EventGrid.publish("resources", event)
     catch
-      _, _ -> :ok
+      kind, reason ->
+        Logger.warning(
+          "egress resource-write EventGrid publish failed: #{kind} #{inspect(reason)}"
+        )
+
+        :ok
     end
 
     # Service Bus bridge: the event body enqueued on the integration plane's
@@ -287,7 +298,12 @@ defmodule Smalt.EgressRouter.Peers do
     try do
       Smalt.Amqp.QueueStore.enqueue(@sb_bridge_queue, Jason.encode!(event))
     catch
-      _, _ -> :ok
+      kind, reason ->
+        Logger.warning(
+          "egress resource-write QueueStore enqueue failed: #{kind} #{inspect(reason)}"
+        )
+
+        :ok
     end
 
     :ok

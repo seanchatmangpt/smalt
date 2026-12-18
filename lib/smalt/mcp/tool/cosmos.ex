@@ -82,7 +82,8 @@ defmodule Smalt.Mcp.Tool.Cosmos do
   end
 
   def invoke("cosmos.stats", _args) do
-    if :ets.info(:smalt_cosmos_docs) == :undefined do
+    if :ets.info(:smalt_cosmos_docs) == :undefined or
+         :ets.info(:smalt_cosmos_pk_meta) == :undefined do
       {:refusal, "STORE_NOT_READY", "refused: cosmos store tables not initialized"}
     else
       # pk_meta keys are tuples ({0,db} / {1,db,coll}); term order puts tuples
