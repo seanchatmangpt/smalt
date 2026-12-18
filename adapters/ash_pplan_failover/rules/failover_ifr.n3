@@ -1,0 +1,194 @@
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix odrl:    <http://www.w3.org/ns/odrl/2/> .
+@prefix earl:    <http://www.w3.org/ns/earl#> .
+@prefix log:     <http://www.w3.org/2000/10/swap/log#> .
+@prefix math:    <http://www.w3.org/2000/10/swap/math#> .
+@prefix string:  <http://www.w3.org/2000/10/swap/string#> .
+
+# N3-01: Active-active multi-master forbidden (0xE812)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:prohibition ?proh .
+    ?proh   odrl:constraint ?c .
+    ?c      odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.7> ;
+            odrl:rightOperand true .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE812" ;
+            rdfs:comment "active_active_allowed=true violates single-writer conservation" .
+} .
+
+# N3-02: DCAT forbidden (0xE881)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?c .
+    ?c      odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.10> ;
+            odrl:rightOperand true .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE881" ;
+            rdfs:comment "dcat_enabled=true violates DCAT=false invariant" .
+} .
+
+# N3-03: Separate archive credentials required (CP-9(3), 0xE812)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:duty ?duty .
+    ?duty   odrl:constraint ?c .
+    ?c      odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.6> ;
+            odrl:rightOperand false .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE812" ;
+            rdfs:comment "separate_credentials=false violates CP-9(3)" .
+} .
+
+# N3-04: Dual-auth deletion requires >= 2 signers (CP-9(7), 0xE550)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:duty ?duty .
+    ?duty   odrl:action odrl:delete ;
+            odrl:constraint ?c .
+    ?c      odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.12> ;
+            odrl:rightOperand ?n .
+    ?n math:lessThan 2 .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE550" ;
+            rdfs:comment "CP-9(7) deletion duty requires at least 2 distinct signers" .
+} .
+
+# N3-05: Profile mutual exclusion (0.20.1 vs 0.20.2, 0xE824)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?c1 ;
+            odrl:constraint ?c2 .
+    ?c1     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.9> ;
+            odrl:rightOperand <urn:oid:1.3.6.1.4.1.0.20.1> .
+    ?c2     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.9> ;
+            odrl:rightOperand <urn:oid:1.3.6.1.4.1.0.20.2> .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE824" ;
+            rdfs:comment "Simultaneous CNSA2-NSS and EU-NATO-HYBRID activation forbidden" .
+} .
+
+# N3-06: Reject unknown crypto profile OID (0xE824)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?c .
+    ?c      odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.9> ;
+            odrl:rightOperand ?oid .
+    ?oid log:notEqualTo <urn:oid:1.3.6.1.4.1.0.20.1> .
+    ?oid log:notEqualTo <urn:oid:1.3.6.1.4.1.0.20.2> .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE824" ;
+            rdfs:comment "Unknown crypto_profile_oid" .
+} .
+
+# N3-07: Phase 0 workstation custody cannot claim GA eligibility (0xE548)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?cg ;
+            odrl:constraint ?ck .
+    ?cg     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.11> ;
+            odrl:rightOperand true .
+    ?ck     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.13> ;
+            odrl:rightOperand "PHASE0_WORKSTATION"^^xsd:string .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE548" ;
+            rdfs:comment "ga_eligible=true forbidden without FIPS 140-3 Level 3/4 HSM" .
+} .
+
+# N3-08: Mode A requires RPO == 0 ms (0xE812)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?cm ;
+            odrl:constraint ?cr .
+    ?cm     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.1> ;
+            odrl:rightOperand "MODE_A_SYNC_WITNESS" .
+    ?cr     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.2> ;
+            odrl:rightOperand ?rpo .
+    ?rpo math:greaterThan 0 .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE812" ;
+            rdfs:comment "MODE_A_SYNC_WITNESS requires rpo_max_ms <= 0" .
+} .
+
+# N3-09: Positive private HTTP namespace detector (0xE881)
+{
+    ?s ?p ?o .
+    ?p log:uri ?pu .
+    ?pu string:matches "^https?://" .
+    ?pu string:notMatches "^https?://(www\\.w3\\.org|purl\\.org/dc/terms|purl\\.org/net/p-plan|spdx\\.org/rdf/terms|qudt\\.org/vocab/unit)[/#]" .
+} => {
+    ?s earl:outcome earl:failed ;
+       dcterms:identifier "0xE881" ;
+       rdfs:comment "Non-allowlisted HTTP/HTTPS predicate IRI detected" .
+} .
+
+# N3-10: Grill decision #6 — 0.20.1 (HSM-only LMS) cannot pair with PHASE0_WORKSTATION (0xE548)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?cp ;
+            odrl:constraint ?ck .
+    ?cp     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.9> ;
+            odrl:rightOperand <urn:oid:1.3.6.1.4.1.0.20.1> .
+    ?ck     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.13> ;
+            odrl:rightOperand "PHASE0_WORKSTATION"^^xsd:string .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE548" ;
+            rdfs:comment "PROFILE-CNSA2-NSS (0.20.1) requires HSM custody; default Phase 0 profile is 0.20.2" .
+} .
+
+# N3-11: Grill decision #4 — mandatory real AoQ QUIC/TLS 1.3 + ML-KEM-1024 transport (0xE820)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?ct .
+    ?ct     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.19> ;
+            odrl:rightOperand ?tp .
+    ?tp log:notEqualTo "AOQ_QUIC_MLKEM1024" .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE820" ;
+            rdfs:comment "transport_profile must equal AOQ_QUIC_MLKEM1024" .
+} .
+
+# N3-12: Grill decision #5 — Store.Wal + AOD2 mirror and volatile claim_undo/4 (0xE812)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?cl .
+    ?cl     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.20> ;
+            odrl:rightOperand ?log .
+    ?log log:notEqualTo "STORE_WAL_AOD2_MIRROR" .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE812" ;
+            rdfs:comment "local_commit_log must equal STORE_WAL_AOD2_MIRROR" .
+} .
+
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?cv .
+    ?cv     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.21> ;
+            odrl:rightOperand false .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE812" ;
+            rdfs:comment "claim_undo_volatile must remain true per AshPPlan.Reactor.Durable.Store" .
+} .

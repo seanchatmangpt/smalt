@@ -1,0 +1,148 @@
+% Stratified Datalog Rules for ~/smalt/adapters/ash_pplan_failover
+% Strata 0 -> 3. Zero negative cycles. PTIME termination.
+
+% Stratum 0: Reference tables
+allowed_mode("MODE_A_SYNC_WITNESS").
+allowed_mode("MODE_B_ASYNC_WORM").
+allowed_mode("MODE_C_WARM_STANDBY").
+
+allowed_profile("urn:oid:1.3.6.1.4.1.0.20.1").
+allowed_profile("urn:oid:1.3.6.1.4.1.0.20.2").
+
+allowed_witness("CONDITIONAL_PUT_WORM").
+allowed_transport("AOQ_QUIC_MLKEM1024").
+allowed_local_log("STORE_WAL_AOD2_MIRROR").
+
+required_sink_for_mode("MODE_A_SYNC_WITNESS", "SYNC_WITNESS").
+required_sink_for_mode("MODE_B_ASYNC_WORM",   "WORM_ARCHIVE").
+required_sink_for_mode("MODE_C_WARM_STANDBY", "WARM_STANDBY").
+
+% Stratum 1: Positive reachability and step classification
+reaches(X, Y) :- precedes(X, Y).
+reaches(X, Z) :- precedes(X, Y), reaches(Y, Z).
+
+cyclic_plan(Plan) :- step(X, Plan), reaches(X, X).
+
+step_has_key(Step) :-
+    step_constraint(Step, "urn:oid:1.3.6.1.4.1.0.20.4.17", "true").
+
+sink_step(Step, Role) :-
+    step_constraint(Step, "urn:oid:1.3.6.1.4.1.0.20.4.16", Role).
+
+reaches_required_sink(Step, Role) :-
+    step(Step, Plan),
+    sink_step(Sink, Role),
+    step(Sink, Plan),
+    reaches(Step, Sink).
+
+policy_has_mode(Policy, Mode) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.1", Mode).
+
+policy_has_profile(Policy, Profile) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.9", Profile).
+
+policy_has_witness(Policy, Witness) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.18", Witness).
+
+policy_has_transport(Policy, Transport) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.19", Transport).
+
+policy_has_local_log(Policy, Log) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.20", Log).
+
+has_volatile_claim_undo(Policy) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.21", "true").
+
+has_dual_auth(Policy) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.5", "true").
+
+has_separate_creds(Policy) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.6", "true").
+
+% Stratum 2: Stratified negation (safety violations)
+refusal(Policy, "0xE890") :-
+    policy_target(Policy, Plan),
+    cyclic_plan(Plan).
+
+refusal(Policy, "0xE891") :-
+    policy_target(Policy, Plan),
+    step(Step, Plan),
+    not sink_step(Step, _),
+    not step_has_key(Step).
+
+refusal(Policy, "0xE812") :-
+    policy(Policy),
+    policy_target(Policy, _),
+    policy_has_mode(Policy, Mode),
+    not allowed_mode(Mode).
+
+refusal(Policy, "0xE812") :-
+    policy(Policy),
+    policy_target(Policy, Plan),
+    policy_has_mode(Policy, Mode),
+    required_sink_for_mode(Mode, Role),
+    step(Step, Plan),
+    not sink_step(Step, Role),
+    not reaches_required_sink(Step, Role).
+
+refusal(Policy, "0xE812") :-
+    policy(Policy),
+    not has_separate_creds(Policy).
+
+refusal(Policy, "0xE812") :-
+    policy(Policy),
+    policy_has_witness(Policy, W),
+    not allowed_witness(W).
+
+refusal(Policy, "0xE812") :-
+    policy(Policy),
+    policy_has_local_log(Policy, L),
+    not allowed_local_log(L).
+
+refusal(Policy, "0xE812") :-
+    policy(Policy),
+    not has_volatile_claim_undo(Policy).
+
+refusal(Policy, "0xE820") :-
+    policy(Policy),
+    policy_has_transport(Policy, T),
+    not allowed_transport(T).
+
+refusal(Policy, "0xE548") :-
+    policy(Policy),
+    policy_has_profile(Policy, "urn:oid:1.3.6.1.4.1.0.20.1"),
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.13", "PHASE0_WORKSTATION").
+
+refusal(Policy, "0xE550") :-
+    policy(Policy),
+    not has_dual_auth(Policy).
+
+refusal(Policy, "0xE824") :-
+    policy(Policy),
+    policy_has_profile(Policy, P1),
+    policy_has_profile(Policy, P2),
+    P1 != P2.
+
+refusal(Policy, "0xE824") :-
+    policy(Policy),
+    policy_has_profile(Policy, P),
+    not allowed_profile(P).
+
+refusal(Policy, "0xE605") :-
+    assertion(_, Policy, _, "http://www.w3.org/ns/earl#failed").
+
+% Stratum 3: Final admission verdict
+has_refusal(Policy) :- refusal(Policy, _).
+
+ifr_admitted(Policy) :-
+    policy(Policy),
+    not has_refusal(Policy).
+
+ga_blocked(Policy) :-
+    assertion(_, Policy, _, "http://www.w3.org/ns/earl#untested").
+ga_blocked(Policy) :-
+    constraint(Policy, "urn:oid:1.3.6.1.4.1.0.20.4.13", "PHASE0_WORKSTATION").
+
+ga_eligible(Policy) :-
+    ifr_admitted(Policy),
+    not ga_blocked(Policy).
