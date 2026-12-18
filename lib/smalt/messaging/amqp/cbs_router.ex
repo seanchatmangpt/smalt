@@ -90,8 +90,25 @@ defmodule Smalt.Amqp.CbsRouter do
     Process.set_label(%{service: :amqp, role: :cbs_router})
     table =
       case opts[:table] do
-        nil -> :ets.new(:smalt_cbs_claims, [:set, :private, keypos: 1])
-        t -> t
+        nil ->
+          heir_opt =
+            case Process.whereis(:init) do
+              init when is_pid(init) -> [{:heir, init, []}]
+              _ -> []
+            end
+
+          try do
+            :ets.new(:smalt_cbs_claims, [:set, :private, keypos: 1] ++ heir_opt)
+          rescue
+            ArgumentError ->
+              case :ets.whereis(:smalt_cbs_claims) do
+                :undefined -> :ets.new(:smalt_cbs_claims, [:set, :private, keypos: 1])
+                tid -> tid
+              end
+          end
+
+        t ->
+          t
       end
 
     {:ok, %__MODULE__{table: table, audience_config: opts[:audience_config]}}

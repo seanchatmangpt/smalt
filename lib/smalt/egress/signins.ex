@@ -33,6 +33,7 @@ defmodule Smalt.Egress.SignIns do
   # band/bor below are Bitwise macros; without this import the module fails
   # to compile at all.
   import Bitwise
+  require Logger
 
   @typedoc "One recorded STS mint event (newest-first ring member)."
   @type mint_event :: %{
@@ -66,7 +67,19 @@ defmodule Smalt.Egress.SignIns do
     :ets.insert(@ring_key, {rem(seq, @cap), seq, event})
     :ok
   rescue
-    _ -> :ok
+    e in ArgumentError ->
+      Logger.warning(
+        "Smalt.Egress.SignIns.record_mint failed (ETS table unavailable): #{Exception.message(e)}"
+      )
+
+      :ok
+
+    e ->
+      Logger.warning(
+        "Smalt.Egress.SignIns.record_mint unexpected error: #{Exception.format(:error, e, __STACKTRACE__)}"
+      )
+
+      :ok
   end
 
   @doc "Recorded mint events, newest first."
@@ -90,7 +103,19 @@ defmodule Smalt.Egress.SignIns do
     :ets.delete_all_objects(@ring_key)
     :ok
   rescue
-    _ -> :ok
+    e in ArgumentError ->
+      Logger.warning(
+        "Smalt.Egress.SignIns.clear failed (ETS table unavailable): #{Exception.message(e)}"
+      )
+
+      :ok
+
+    e ->
+      Logger.warning(
+        "Smalt.Egress.SignIns.clear unexpected error: #{Exception.format(:error, e, __STACKTRACE__)}"
+      )
+
+      :ok
   end
 
   # Lazy init — no application.ex edit (C9 lane law). A lost init race is
@@ -98,11 +123,33 @@ defmodule Smalt.Egress.SignIns do
   defp ensure_ring do
     if :ets.whereis(@ring_key) == :undefined do
       try do
-        :ets.new(@ring_key, [:named_table, :public, :set, read_concurrency: true])
+        opts = [:named_table, :public, :set, read_concurrency: true]
+
+        opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []} | opts]
+            _ -> opts
+          end
+
+        :ets.new(@ring_key, opts)
         :persistent_term.put(@seq_key, :atomics.new(1, signed: false))
       rescue
-        # Lost the :ets.new race — the winner's table is the ring.
-        _ -> :ok
+        e in ArgumentError ->
+          # Lost the :ets.new race — the winner's table is the ring.
+          if :ets.whereis(@ring_key) == :undefined do
+            Logger.warning(
+              "Smalt.Egress.SignIns.ensure_ring failed: #{Exception.message(e)}"
+            )
+          end
+
+          :ok
+
+        e ->
+          Logger.warning(
+            "Smalt.Egress.SignIns.ensure_ring unexpected error: #{Exception.format(:error, e, __STACKTRACE__)}"
+          )
+
+          :ok
       end
     end
   end

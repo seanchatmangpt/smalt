@@ -117,7 +117,7 @@ def main():
 
     print("  [PASS] Closed-world admission boundaries verified: unmapped vendor attributes fail-closed")
     print("------------------------------------------------------------------------")
-    print("  VERDICT: ALIVE [GREEN] (public-cloud-core.ttl fully admitted)")
+    print(f"  VERDICT: ALIVE [GREEN] (public-cloud-core.ttl: {len(shapes)} closed admission shapes verified)")
     print("========================================================================")
 
 if __name__ == "__main__":

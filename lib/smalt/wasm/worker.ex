@@ -41,6 +41,8 @@ defmodule Smalt.Wasm.Worker do
 
   use GenServer, restart: :temporary
 
+  require Logger
+
   @default_timeout_ms 5_000
   @default_limit_bytes 67_108_864
   @abi_max_request_bytes 16 * 1024 * 1024
@@ -246,9 +248,19 @@ defmodule Smalt.Wasm.Worker do
       try do
         Port.close(port)
       rescue
-        _ -> :ok
+        e in ArgumentError ->
+          Logger.warning(
+            "Smalt.Wasm.Worker: Port.close failed during terminate: #{Exception.message(e)}"
+          )
+
+          :ok
       catch
-        :exit, _ -> :ok
+        :exit, reason ->
+          Logger.warning(
+            "Smalt.Wasm.Worker: Port.close exited during terminate: #{inspect(reason)}"
+          )
+
+          :ok
       end
 
       if os_pid, do: kill_os_pid(os_pid)

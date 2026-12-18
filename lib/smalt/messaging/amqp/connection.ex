@@ -355,9 +355,15 @@ defmodule Smalt.Amqp.Connection do
         try do
           Smalt.Amqp.LockManager.session_release(link[:address], link[:session_id])
         rescue
-          _ -> :ok
+          e ->
+            Logger.warning(
+              "[amqp-conn] session_release failed during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{Exception.message(e)}"
+            )
         catch
-          :exit, _ -> :ok
+          :exit, reason ->
+            Logger.warning(
+              "[amqp-conn] session_release exited during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{inspect(reason)}"
+            )
         end
       end
 
@@ -365,9 +371,15 @@ defmodule Smalt.Amqp.Connection do
         try do
           Link.eh_epoch_release(link)
         rescue
-          _ -> :ok
+          e ->
+            Logger.warning(
+              "[amqp-conn] eh_epoch_release failed during terminate for #{inspect(link[:address])}: #{Exception.message(e)}"
+            )
         catch
-          :exit, _ -> :ok
+          :exit, reason ->
+            Logger.warning(
+              "[amqp-conn] eh_epoch_release exited during terminate for #{inspect(link[:address])}: #{inspect(reason)}"
+            )
         end
       end
     end)

@@ -263,8 +263,14 @@ defmodule Smalt.Aoq.Admission do
   defp ledger_table(attempts \\ 3) do
     case :ets.whereis(@ledger_table) do
       :undefined ->
+        heir =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
         try do
-          :ets.new(@ledger_table, [:named_table, :public, :set])
+          :ets.new(@ledger_table, [:named_table, :public, :set] ++ heir)
         rescue
           ArgumentError ->
             case :ets.whereis(@ledger_table) do

@@ -207,10 +207,16 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
   def init(_opts) do
     Process.set_label(%{service: :kafka, role: :group_manager})
 
+    heir_opt =
+      case Process.whereis(:init) do
+        init when is_pid(init) -> [{:heir, init, []}]
+        _ -> []
+      end
+
     for t <- [@groups_table, @offsets_table] do
       if :ets.whereis(t) == :undefined do
         try do
-          :ets.new(t, [:set, :named_table, :public])
+          :ets.new(t, [:set, :named_table, :public] ++ heir_opt)
         rescue
           ArgumentError -> :ok
         end

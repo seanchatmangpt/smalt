@@ -256,13 +256,31 @@ defmodule Smalt.EgressRouter.Peers do
 
   defp ensure_table do
     if :ets.info(@counter_table) == :undefined do
-      # Named public table; races on first-touch are benign (both arms
-      # create the same shape; loser's :error is ignored).
+      # Named public table; races on first-touch are benign when another
+      # caller creates the same table first (ArgumentError), while other
+      # failures are logged instead of swallowed.
+      heir =
+        case Process.whereis(:init) do
+          pid when is_pid(pid) -> [{:heir, pid, []}]
+          nil -> []
+        end
+
+      opts = [:named_table, :public, :set, write_concurrency: true] ++ heir
+
       try do
-        :ets.new(@counter_table, [:named_table, :public, :set, write_concurrency: true])
+        :ets.new(@counter_table, opts)
         :ets.insert(@counter_table, {:refused, 0})
+      rescue
+        ArgumentError ->
+          if :ets.info(@counter_table) == :undefined do
+            Logger.warning("egress guard ETS table creation failed with ArgumentError")
+          end
+
+          :ok
       catch
-        _, _ -> :ok
+        kind, reason ->
+          Logger.warning("egress guard ETS table setup failed: #{kind} #{inspect(reason)}")
+          :ok
       end
     end
   end

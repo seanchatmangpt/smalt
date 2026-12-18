@@ -19,7 +19,18 @@ defmodule ExposureLens.MeteringTap do
   def start_table(table \\ @table) do
     case :ets.whereis(table) do
       :undefined ->
-        :ets.new(table, [:named_table, :public, :set, {:write_concurrency, true}])
+        heir =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
+        try do
+          :ets.new(table, [:named_table, :public, :set, {:write_concurrency, true}] ++ heir)
+        rescue
+          ArgumentError ->
+            table
+        end
 
       _tid ->
         table

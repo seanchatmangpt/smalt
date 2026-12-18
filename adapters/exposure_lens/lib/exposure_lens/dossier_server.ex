@@ -288,8 +288,9 @@ defmodule ExposureLens.DossierServer do
   defp recover_from_wal(wal_path, aod2_path) do
     case File.read(wal_path) do
       {:ok, bin} ->
-        with :ok <- verify_aod2_if_present(bin, aod2_path),
-             {:ok, term} <- safe_decode_wal(bin) do
+        with {:ok, aod2_epoch} <- verify_aod2_if_present(bin, aod2_path),
+             {:ok, term} <- safe_decode_wal(bin),
+             :ok <- verify_aod2_epoch(aod2_epoch, term.lease_epoch) do
           {:ok, term}
         end
 
@@ -310,26 +311,40 @@ defmodule ExposureLens.DossierServer do
     ArgumentError -> {:error, {0xE503, :corrupt_wal}}
   end
 
-  defp verify_aod2_if_present(_wal_bin, nil), do: :ok
+  defp verify_aod2_if_present(_wal_bin, nil), do: {:ok, :unconfigured}
 
   defp verify_aod2_if_present(wal_bin, aod2_path) do
     case File.read(aod2_path) do
-      {:ok, <<"AOD2\0\0\0\0", _epoch::unsigned-big-64, digest::binary-size(64), _pad::binary>> = footer}
-      when byte_size(footer) == 4_800 ->
-        if :crypto.hash(:sha512, wal_bin) == digest do
-          :ok
-        else
-          {:error, {0xE503, :wal_aod2_digest_mismatch}}
+      {:ok,
+       <<"AOD2\0\0\0\0", epoch::unsigned-big-64, digest::binary-size(64),
+         pad::binary-size(4_720)>>} ->
+        computed = :crypto.hash(:sha512, wal_bin)
+
+        cond do
+          pad != :binary.copy(<<0>>, 4_720) ->
+            {:error, {0xE503, :wal_aod2_nonzero_padding}}
+
+          not :crypto.hash_equals(computed, digest) ->
+            {:error, {0xE503, :wal_aod2_digest_mismatch}}
+
+          true ->
+            {:ok, epoch}
         end
 
       {:ok, _bad_footer} ->
         {:error, {0xE503, :wal_aod2_digest_mismatch}}
 
       {:error, :enoent} ->
-        :ok
+        {:error, {0xE503, :wal_aod2_missing}}
 
       {:error, _reason} ->
         {:error, {0xE503, :wal_aod2_digest_mismatch}}
     end
   end
+
+  defp verify_aod2_epoch(:unconfigured, _lease_epoch), do: :ok
+  defp verify_aod2_epoch(epoch, epoch), do: :ok
+
+  defp verify_aod2_epoch(_aod2_epoch, _lease_epoch),
+    do: {:error, {0xE503, :wal_aod2_epoch_mismatch}}
 end

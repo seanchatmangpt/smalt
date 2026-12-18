@@ -19,6 +19,8 @@ defmodule Smalt.Storage.ShmRing do
 
   use GenServer
 
+  require Logger
+
   @shm_header_offset 1024
   @default_frame_bytes 4096
   @default_slots 64
@@ -381,7 +383,12 @@ defmodule Smalt.Storage.ShmRing do
     if Port.info(port) != nil, do: Port.close(port)
     :ok
   catch
-    _, _ -> :ok
+    kind, reason ->
+      Logger.warning(
+        "Smalt.Storage.ShmRing failed to close port: kind=#{inspect(kind)} reason=#{inspect(reason)}"
+      )
+
+      :ok
   end
 
   defp writable_dir?(dir) do

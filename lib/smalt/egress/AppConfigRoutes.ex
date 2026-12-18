@@ -14,6 +14,7 @@ defmodule Smalt.Egress.AppConfigRoutes do
   LABEL selectors additionally stay exact.)
   """
   use Plug.Router
+  require Logger
   # public_secret_record/list_secret_record are local (they shadow the
   # EgressRouter originals), so they are excluded from the import.
   import Smalt.EgressRouter,
@@ -396,7 +397,12 @@ defmodule Smalt.Egress.AppConfigRoutes do
   defp emit_kv_event(record, change \\ :modified) do
     Smalt.DataPlane.AppConfigEvents.emit(record["key"], record["label"], record["etag"], change)
   catch
-    _, _ -> :ok
+    kind, reason ->
+      Logger.warning(
+        "AppConfigEvents.emit failed for #{record["key"]} (label #{record["label"]}, change #{change}): #{kind}: #{inspect(reason)}"
+      )
+
+      :ok
   end
 
   defp kv_write(conn, key, label, _existing) do

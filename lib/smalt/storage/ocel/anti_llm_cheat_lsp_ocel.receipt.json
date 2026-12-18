@@ -1,0 +1,6 @@
+{
+  "digest": "3658bce9531b0a33d2a1baf5270d6ebdb9521085e66410055e7404592afd273e",
+  "digest_algorithm": "BLAKE3",
+  "boundary": "crates/anti-llm-cheat-lsp/ocel",
+  "checkpoint": "OCEL-COMPAT-001"
+}

@@ -162,13 +162,26 @@ defmodule Smalt.Amqp.Sweeper do
 
   defp ensure_tombstone_table do
     if :ets.info(@tombstone_table) == :undefined do
-      :ets.new(@tombstone_table, [
-        :set,
-        :public,
-        :named_table,
-        read_concurrency: true,
-        write_concurrency: true
-      ])
+      heir_opt =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @tombstone_table,
+          [
+            :set,
+            :public,
+            :named_table,
+            read_concurrency: true,
+            write_concurrency: true
+          ] ++ heir_opt
+        )
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok
