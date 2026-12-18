@@ -13,6 +13,8 @@ defmodule Smalt.FFB.MsHttpServer do
 
   use Supervisor
 
+  require Logger
+
   alias Smalt.FFB.MsWireCompat
   alias Smalt.Raid.SovereignRaid
 
@@ -218,7 +220,18 @@ defmodule Smalt.FFB.MsHttpServer do
       try do
         Supervisor.stop(pid, :shutdown, 5_000)
       catch
-        :exit, _ -> :ok
+        :exit, reason when reason in [:noproc, :normal, :shutdown] ->
+          :ok
+
+        :exit, {:noproc, _} ->
+          :ok
+
+        :exit, reason ->
+          Logger.warning(
+            "Smalt.FFB.MsHttpServer.stop/1 unexpected exit for #{inspect(pid)}: #{inspect(reason)}"
+          )
+
+          :ok
       end
     end
 

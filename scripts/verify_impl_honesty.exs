@@ -3,16 +3,21 @@
 # adapters/exposure_lens/lib/.
 #
 # Usage:
-#   elixir scripts/verify_impl_honesty.exs [--max-to-atom N] [--max-sleep N]
+#   elixir scripts/verify_impl_honesty.exs [--max-to-atom N] [--max-sleep N] [--max-broad-swallow N]
 #
 # Checks (comments excluded):
 #   1. Silent swallows (`rescue _ -> :ok`, `catch _, _ -> :ok`)
 #      -> HARD FAIL if > 0
-#   2. Live `String.to_atom` / `:erlang.binary_to_atom` / `List.to_atom` calls
+#   2. Broad silent swallows:
+#      - `rescue _ -> nil|[]|%{}|false|0|""|:error`
+#      - `catch :exit, _ -> :ok|nil|[]|%{}|false`
+#      - `catch _, _ -> nil|[]|%{}|false`
+#      -> INFO/WARN by default; FAIL if > --max-broad-swallow N when flag is given
+#   3. Live `String.to_atom` / `:erlang.binary_to_atom` / `List.to_atom` calls
 #      -> prints exact count & hits; FAIL if > --max-to-atom N (default: 10)
-#   3. `Process.sleep(` calls
+#   4. `Process.sleep(` calls
 #      -> prints exact count & hits; FAIL if > --max-sleep N (default: 6)
-#   4. `:ets.new(` total vs with `:heir`
+#   5. `:ets.new(` total vs with `:heir`
 #      -> prints exact counts and coverage % (informational ratchet)
 
 defmodule ImplHonesty do
@@ -21,8 +26,17 @@ defmodule ImplHonesty do
   @target_dirs ["lib/smalt", "adapters/exposure_lens/lib"]
 
   @swallow_rules [
-    {:silent_rescue_ok, ~r/\brescue\s+_[a-zA-Z0-9_]*\s*->\s*:ok\b/, "silent rescue _ -> :ok"},
-    {:silent_catch_ok, ~r/\bcatch\s+_[a-zA-Z0-9_]*\s*,\s*_[a-zA-Z0-9_]*\s*->\s*:ok\b/, "silent catch _, _ -> :ok"}
+    {:silent_rescue_ok, :hard, ~r/\brescue\s+_[a-zA-Z0-9_]*\s*->\s*:ok\b/, "silent rescue _ -> :ok"},
+    {:silent_catch_ok, :hard, ~r/\bcatch\s+_[a-zA-Z0-9_]*\s*,\s*_[a-zA-Z0-9_]*\s*->\s*:ok\b/, "silent catch _, _ -> :ok"},
+    {:broad_rescue_default, :broad,
+     ~r/\brescue\s+_[a-zA-Z0-9_]*\s*->\s*(?:(?:nil|false|0|:error)(?![a-zA-Z0-9_?!:.])|\[\s*\]|%\{\s*\}|"")/,
+     "broad silent rescue _ -> nil|[]|%{}|false|0|\"\"|:error"},
+    {:broad_catch_exit, :broad,
+     ~r/\bcatch\s+:exit\s*,\s*_[a-zA-Z0-9_]*\s*->\s*(?:(?::ok|nil|false)(?![a-zA-Z0-9_?!:.])|\[\s*\]|%\{\s*\})/,
+     "broad silent catch :exit, _ -> :ok|nil|[]|%{}|false"},
+    {:broad_catch_default, :broad,
+     ~r/\bcatch\s+_[a-zA-Z0-9_]*\s*,\s*_[a-zA-Z0-9_]*\s*->\s*(?:(?:nil|false)(?![a-zA-Z0-9_?!:.])|\[\s*\]|%\{\s*\})/,
+     "broad silent catch _, _ -> nil|[]|%{}|false"}
   ]
 
   @to_atom_re ~r/\b(?:String\s*\.\s*to_atom|:erlang\s*\.\s*binary_to_atom|List\s*\.\s*to_atom)\s*\(/
@@ -46,16 +60,19 @@ defmodule ImplHonesty do
     results = Enum.map(files, &scan_file(&1, root))
 
     swallows = Enum.flat_map(results, & &1.swallows)
+    hard_swallows = Enum.filter(swallows, fn {_, _, _, sev, _, _} -> sev == :hard end)
+    broad_swallows = Enum.filter(swallows, fn {_, _, _, sev, _, _} -> sev == :broad end)
     to_atoms = Enum.flat_map(results, & &1.to_atoms)
     sleeps = Enum.flat_map(results, & &1.sleeps)
     ets_calls = Enum.flat_map(results, & &1.ets_calls)
 
-    swallow_ok? = report_swallows(swallows)
+    swallow_ok? = report_swallows(hard_swallows)
+    broad_ok? = report_broad_swallows(broad_swallows, opts.max_broad_swallow)
     to_atom_ok? = report_capped("to_atom calls", to_atoms, opts.max_to_atom)
     sleep_ok? = report_capped("Process.sleep calls", sleeps, opts.max_sleep)
     report_ets(ets_calls)
 
-    if swallow_ok? and to_atom_ok? and sleep_ok? do
+    if swallow_ok? and broad_ok? and to_atom_ok? and sleep_ok? do
       IO.puts("\nSTATUS: HONEST_PASS")
       System.halt(0)
     else
@@ -67,13 +84,13 @@ defmodule ImplHonesty do
   defp parse_args!(argv) do
     {parsed, rest, invalid} =
       OptionParser.parse(argv,
-        strict: [max_to_atom: :integer, max_sleep: :integer]
+        strict: [max_to_atom: :integer, max_sleep: :integer, max_broad_swallow: :integer]
       )
 
     if invalid != [] or rest != [] do
       IO.puts(
         :stderr,
-        "Usage: elixir scripts/verify_impl_honesty.exs [--max-to-atom N] [--max-sleep N]"
+        "Usage: elixir scripts/verify_impl_honesty.exs [--max-to-atom N] [--max-sleep N] [--max-broad-swallow N]"
       )
 
       System.halt(2)
@@ -81,13 +98,14 @@ defmodule ImplHonesty do
 
     max_to_atom = Keyword.get(parsed, :max_to_atom, @default_max_to_atom)
     max_sleep = Keyword.get(parsed, :max_sleep, @default_max_sleep)
+    max_broad_swallow = Keyword.get(parsed, :max_broad_swallow)
 
-    if max_to_atom < 0 or max_sleep < 0 do
+    if max_to_atom < 0 or max_sleep < 0 or (is_integer(max_broad_swallow) and max_broad_swallow < 0) do
       IO.puts(:stderr, "FAIL: thresholds must be non-negative integers")
       System.halt(2)
     end
 
-    %{max_to_atom: max_to_atom, max_sleep: max_sleep}
+    %{max_to_atom: max_to_atom, max_sleep: max_sleep, max_broad_swallow: max_broad_swallow}
   end
 
   defp collect_files(root) do
@@ -108,11 +126,11 @@ defmodule ImplHonesty do
     indexed_code = Enum.with_index(code_lines, 1)
 
     swallows =
-      Enum.flat_map(@swallow_rules, fn {id, re, desc} ->
+      Enum.flat_map(@swallow_rules, fn {id, severity, re, desc} ->
         Regex.scan(re, code_text, return: :index)
         |> Enum.map(fn [{offset, _len} | _] ->
           idx = line_at(code_text, offset)
-          {rel, idx, id, desc, raw_lines |> Enum.at(idx - 1, "") |> String.trim()}
+          {rel, idx, id, severity, desc, raw_lines |> Enum.at(idx - 1, "") |> String.trim()}
         end)
       end)
 
@@ -335,11 +353,39 @@ defmodule ImplHonesty do
   defp report_swallows(hits) do
     IO.puts(:stderr, "FAIL [silent_swallows]: #{length(hits)} hit(s) (max: 0)")
 
-    Enum.each(hits, fn {rel, idx, id, desc, text} ->
+    Enum.each(hits, fn {rel, idx, id, _sev, desc, text} ->
       IO.puts(:stderr, "  [#{id}] #{rel}:#{idx} — #{desc}\n    #{text}")
     end)
 
     false
+  end
+
+  defp report_broad_swallows(hits, nil) do
+    count = length(hits)
+    label = if count == 0, do: "INFO", else: "WARN"
+
+    IO.puts("\n#{label} [broad_silent_swallows]: #{count} hit(s) (uncapped; pass --max-broad-swallow N to enforce)")
+
+    Enum.each(hits, fn {rel, idx, id, _sev, desc, text} ->
+      IO.puts("  [#{id}] #{rel}:#{idx} — #{desc}\n    #{text}")
+    end)
+
+    true
+  end
+
+  defp report_broad_swallows(hits, max_allowed) do
+    count = length(hits)
+    ok? = count <= max_allowed
+    status = if ok?, do: "PASS", else: "FAIL"
+    stream = if ok?, do: :stdio, else: :stderr
+
+    IO.puts(stream, "\n#{status} [broad_silent_swallows]: #{count} hit(s) (max: #{max_allowed})")
+
+    Enum.each(hits, fn {rel, idx, id, _sev, desc, text} ->
+      IO.puts(stream, "  [#{id}] #{rel}:#{idx} — #{desc}\n    #{text}")
+    end)
+
+    ok?
   end
 
   defp report_capped(label, hits, max_allowed) do

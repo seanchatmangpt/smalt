@@ -55,6 +55,8 @@ defmodule Smalt.PPlan.Task do
 
   use GenServer
 
+  require Logger
+
   alias Smalt.Store
 
   @table :smalt_pplan_tasks
@@ -170,7 +172,18 @@ defmodule Smalt.PPlan.Task do
             GenServer.call(pid, :ready, 5_000)
         end
       catch
-        :exit, _ -> nil
+        :exit, reason when reason in [:noproc, :normal, :shutdown] ->
+          nil
+
+        :exit, {:noproc, _} ->
+          nil
+
+        :exit, reason ->
+          Logger.warning(
+            "Smalt.PPlan.Task.wait_table/1 unexpected exit waiting for :ready: #{inspect(reason)}"
+          )
+
+          nil
       end
 
       if :ets.info(@table) != :undefined, do: :ok, else: wait_table(tries - 1)

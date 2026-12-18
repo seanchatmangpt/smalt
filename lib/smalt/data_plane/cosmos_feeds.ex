@@ -22,6 +22,8 @@ defmodule Smalt.DataPlane.CosmosFeeds do
   router-split) is 3-5 lines at the query/list arms.
   """
 
+  require Logger
+
   @max_item_count_cap 1000
   @token_version 3
 
@@ -130,7 +132,15 @@ defmodule Smalt.DataPlane.CosmosFeeds do
     try do
       {:ok, :erlang.binary_to_term(bin, [:safe])}
     rescue
-      _ -> :error
+      ArgumentError ->
+        :error
+
+      e ->
+        Logger.warning(
+          "cosmos_feeds continuation decode failed unexpectedly: #{Exception.message(e)}"
+        )
+
+        :error
     end
   end
 

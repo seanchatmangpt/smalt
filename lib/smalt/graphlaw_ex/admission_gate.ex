@@ -61,6 +61,8 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
   pure gate reads it for completeness but it does not affect the decision.
   """
 
+  require Logger
+
   @envelope_keys ~w(admitted_mutation payload_bytes receipt_blake3 engine_digest ocel_frame)a
   @max_payload 16 * 1024 * 1024
 
@@ -238,7 +240,16 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
   defp persistent_digest(key) do
     :persistent_term.get(key, nil)
   rescue
-    _ -> nil
+    ArgumentError ->
+      nil
+
+    exception ->
+      Logger.warning(
+        "Smalt.GraphlawEx.AdmissionGate.persistent_digest/1 unexpected error for key=#{inspect(key)}: " <>
+          Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      nil
   end
 
   defp fail_closed?(cfg), do: Keyword.get(cfg, :fail_closed, true)

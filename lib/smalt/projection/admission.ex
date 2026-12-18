@@ -34,6 +34,8 @@ defmodule Smalt.Projection.Admission do
   matter-isolation contract (metadata keys `event/verdict/code/route` only).
   """
 
+  require Logger
+
   alias Smalt.Ocel.DeviationAdmission
   alias Smalt.Projection.Identity
   alias Smalt.Store
@@ -369,9 +371,21 @@ defmodule Smalt.Projection.Admission do
           try do
             fun.()
           rescue
-            _ -> nil
+            exception ->
+              Logger.warning(
+                "Smalt.Projection.Admission.timestamp/0 clock function failed: " <>
+                  Exception.format(:error, exception, __STACKTRACE__)
+              )
+
+              nil
           catch
-            _, _ -> nil
+            kind, reason ->
+              Logger.warning(
+                "Smalt.Projection.Admission.timestamp/0 clock function #{kind}: " <>
+                  Exception.format(kind, reason, __STACKTRACE__)
+              )
+
+              nil
           end
 
         iso when is_binary(iso) ->

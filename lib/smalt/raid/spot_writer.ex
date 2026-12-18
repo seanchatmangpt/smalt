@@ -440,7 +440,18 @@ defmodule Smalt.Raid.SpotWriter do
   catch
     # An exit from the HTTP client (e.g. a dead pool) must read as "no notice", not
     # crash the probe Task and, through its link, the writer.
-    :exit, _ -> false
+    :exit, reason when reason in [:noproc, :normal, :shutdown] ->
+      false
+
+    :exit, {:noproc, _} ->
+      false
+
+    :exit, reason ->
+      Logger.warning(
+        "Smalt.Raid.SpotWriter.preempted?/1 unexpected exit probing #{url}: #{inspect(reason)}"
+      )
+
+      false
   end
 
   @max_backoff_ms 1_000

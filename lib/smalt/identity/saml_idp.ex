@@ -28,6 +28,8 @@ defmodule Smalt.Identity.SamlIdp do
 
   use Plug.Router
 
+  require Logger
+
   alias Smalt.Identity.SamlSlo
 
   import Record
@@ -215,9 +217,21 @@ defmodule Smalt.Identity.SamlIdp do
       :ok = :zlib.inflateInit(z, -15)
       inflate_loop(z, :zlib.safeInflate(z, raw), 0, [])
     rescue
-      _ -> nil
+      e in ErlangError ->
+        if e.original in [:data_error, :buf_error, :stream_error, :need_dict] do
+          nil
+        else
+          Logger.warning("saml_idp safe_inflate failed unexpectedly: #{Exception.message(e)}")
+          nil
+        end
+
+      e ->
+        Logger.warning("saml_idp safe_inflate failed unexpectedly: #{Exception.message(e)}")
+        nil
     catch
-      _, _ -> nil
+      kind, reason ->
+        Logger.warning("saml_idp safe_inflate caught unexpected #{kind}: #{inspect(reason)}")
+        nil
     after
       :zlib.close(z)
     end

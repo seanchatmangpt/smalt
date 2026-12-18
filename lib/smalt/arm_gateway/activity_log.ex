@@ -110,7 +110,12 @@ defmodule Smalt.ArmGateway.ActivityLog do
         nil
     end
   rescue
-    _ -> nil
+    e ->
+      Logger.warning(
+        "Smalt.ArmGateway.ActivityLog: appid_from_jwt failed unexpectedly: #{Exception.message(e)}"
+      )
+
+      nil
   end
 
   defp correlation_id(conn) do

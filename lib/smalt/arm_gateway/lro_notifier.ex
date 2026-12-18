@@ -27,6 +27,7 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
   """
 
   use GenServer
+  require Logger
 
   alias Smalt.ArmGateway.LRO
   alias Smalt.ArmGateway.LRO.Sweeper
@@ -73,7 +74,24 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
     try do
       GenServer.call(__MODULE__, {:unregister, op_id, ref})
     catch
-      :exit, _ -> :ok
+      :exit, {:noproc, _} ->
+        :ok
+
+      :exit, {:shutdown, _} ->
+        :ok
+
+      :exit, :shutdown ->
+        :ok
+
+      :exit, :normal ->
+        :ok
+
+      :exit, reason ->
+        Logger.warning(
+          "Smalt.ArmGateway.LRO.Notifier: unexpected exit during unregister: #{inspect(reason)}"
+        )
+
+        :ok
     end
   end
 

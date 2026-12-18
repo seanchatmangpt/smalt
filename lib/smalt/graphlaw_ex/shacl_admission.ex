@@ -39,6 +39,8 @@ defmodule Smalt.GraphlawEx.ShaclAdmission do
   # with the ARM-coupled fence semantics moving into SHACL shapes owned by lane 8
   # in public-cloud-core.ttl.
 
+  require Logger
+
   @digest_key :gl_engine_digest
   @shapes_relpath "ontologies/public-cloud-core.ttl"
   @manifest_relpath "graphlaw/MANIFEST.json"
@@ -92,7 +94,16 @@ defmodule Smalt.GraphlawEx.ShaclAdmission do
   def pinned_digest do
     :persistent_term.get(@digest_key, nil)
   rescue
-    _ -> nil
+    ArgumentError ->
+      nil
+
+    exception ->
+      Logger.warning(
+        "Smalt.GraphlawEx.ShaclAdmission.pinned_digest/0 unexpected error: " <>
+          Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      nil
   end
 
   defp put_pin(digest) do

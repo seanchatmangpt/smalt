@@ -105,7 +105,12 @@ defmodule Smalt.EgressRouter.Peers do
   defp safe_parse(url) do
     URI.parse(url)
   rescue
-    _ -> nil
+    ArgumentError ->
+      nil
+
+    e ->
+      Logger.warning("egress peers safe_parse failed unexpectedly: #{Exception.message(e)}")
+      nil
   end
 
   # Raw-authority roundtrip (spoof defense): URI.parse silently drops

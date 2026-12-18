@@ -11,6 +11,8 @@ defmodule Smalt.Amqp.SasVerifier do
   Returns `{:ok, claims}` or `{:error, {status_code, description}}`.
   """
 
+  require Logger
+
   @max_token_bytes 8_192
   @max_audience_chars 1_024
   @max_token_lifetime 86_400
@@ -411,7 +413,12 @@ defmodule Smalt.Amqp.SasVerifier do
     try do
       Smalt.Amqp.SbAuthRules.skn_exists?(skn)
     rescue
-      _ -> false
+      ArgumentError ->
+        false
+
+      e ->
+        Logger.warning("sas_verifier rule_skn? failed unexpectedly: #{Exception.message(e)}")
+        false
     end
   end
 end

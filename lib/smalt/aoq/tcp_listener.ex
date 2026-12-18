@@ -78,6 +78,7 @@ defmodule Smalt.Aoq.TcpListener do
   """
 
   use GenServer
+  require Logger
 
   alias Smalt.Aoq.WireLaw
 
@@ -259,7 +260,18 @@ defmodule Smalt.Aoq.TcpListener do
           :public_key.der_decode(type, der)
           {type, der}
         rescue
-          _ -> nil
+          %MatchError{term: {:error, {:asn1, _}}} ->
+            nil
+
+          %ErlangError{original: {:asn1, _}} ->
+            nil
+
+          e ->
+            Logger.warning(
+              "AoQ TCP-443: unexpected error decoding DER key as #{inspect(type)}: #{Exception.message(e)}"
+            )
+
+            nil
         end
       end)
 

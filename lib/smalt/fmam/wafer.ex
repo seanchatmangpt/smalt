@@ -21,6 +21,8 @@ defmodule Smalt.Fmam.Wafer do
 
   use GenServer
 
+  require Logger
+
   import Bitwise
 
   alias Smalt.Storage.AOD
@@ -78,7 +80,18 @@ defmodule Smalt.Fmam.Wafer do
       try do
         GenServer.stop(server, :shutdown, 5_000)
       catch
-        :exit, _ -> :ok
+        :exit, reason when reason in [:noproc, :normal, :shutdown] ->
+          :ok
+
+        :exit, {:noproc, _} ->
+          :ok
+
+        :exit, reason ->
+          Logger.warning(
+            "Smalt.Fmam.Wafer.stop/1 unexpected exit for #{inspect(server)}: #{inspect(reason)}"
+          )
+
+          :ok
       end
     end
   end
@@ -166,7 +179,18 @@ defmodule Smalt.Fmam.Wafer do
     if Process.alive?(instance), do: GenServer.stop(instance, :shutdown, 2_000)
     :ok
   catch
-    :exit, _ -> :ok
+    :exit, reason when reason in [:noproc, :normal, :shutdown] ->
+      :ok
+
+    :exit, {:noproc, _} ->
+      :ok
+
+    :exit, reason ->
+      Logger.warning(
+        "Smalt.Fmam.Wafer.terminate/2 unexpected exit stopping instance #{inspect(instance)}: #{inspect(reason)}"
+      )
+
+      :ok
   end
 
   def terminate(_reason, _state), do: :ok

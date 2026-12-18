@@ -34,6 +34,8 @@ defmodule Smalt.TLS do
   development only and is not trusted by any real client trust store.
   """
 
+  require Logger
+
   # ASN.1 OTP records are plain tuples; we build them positionally.
   # OTPTBSCertificate: version, serialNumber, signature, issuer, validity,
   #   subject, subjectPublicKeyInfo, issuerUniqueID, subjectUniqueID, extensions
@@ -455,7 +457,15 @@ defmodule Smalt.TLS do
     # subjectPublicKey in the OTP view is the decoded 'RSAPublicKey' record
     match?(^key_pub, elem(spki, 2))
   catch
-    _, _ -> false
+    :error, {:badmatch, {:error, {:asn1, _}}} ->
+      false
+
+    :exit, {:asn1, _} ->
+      false
+
+    kind, reason ->
+      Logger.warning("tls safe_spki_match failed unexpectedly: #{kind} #{inspect(reason)}")
+      false
   end
 
   # Accept both traditional RSA ("RSA PRIVATE KEY") and PKCS#8 ("PRIVATE

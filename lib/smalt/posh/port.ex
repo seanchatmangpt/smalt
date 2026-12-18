@@ -23,6 +23,8 @@ defmodule Smalt.Posh.Port do
 
   use GenServer
 
+  require Logger
+
   @boot_timeout_ms 5_000
   @boot_poll_ms 20
 
@@ -61,7 +63,18 @@ defmodule Smalt.Posh.Port do
     try do
       GenServer.stop(server, :normal)
     catch
-      :exit, _ -> :ok
+      :exit, reason when reason in [:noproc, :normal, :shutdown] ->
+        :ok
+
+      :exit, {:noproc, _} ->
+        :ok
+
+      :exit, reason ->
+        Logger.warning(
+          "Smalt.Posh.Port.stop/1 unexpected exit for #{inspect(server)}: #{inspect(reason)}"
+        )
+
+        :ok
     end
   end
 

@@ -8,6 +8,8 @@ defmodule Smalt.DataPlane.PartitionKey do
   document at the collection's partition key path.
   """
 
+  require Logger
+
   @header "x-ms-documentdb-partitionkey"
 
   @doc """
@@ -53,7 +55,15 @@ defmodule Smalt.DataPlane.PartitionKey do
         :error
     end
   rescue
-    _ -> :error
+    Jason.DecodeError ->
+      :error
+
+    ArgumentError ->
+      :error
+
+    e ->
+      Logger.warning("partition_key parse_parts failed unexpectedly: #{Exception.message(e)}")
+      :error
   end
 
   def parse_parts(_), do: :error

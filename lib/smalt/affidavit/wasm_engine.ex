@@ -445,7 +445,18 @@ defmodule Smalt.Affidavit.WasmEngine do
       try do
         GenServer.stop(instance, :shutdown, 5_000)
       catch
-        :exit, _ -> :ok
+        :exit, reason when reason in [:noproc, :normal, :shutdown] ->
+          :ok
+
+        :exit, {:shutdown, _} ->
+          :ok
+
+        :exit, reason ->
+          Logger.warning(
+            "Smalt.Affidavit.WasmEngine unexpected exit stopping instance #{inspect(instance)}: #{inspect(reason)}"
+          )
+
+          :ok
       end
     end
 
@@ -684,7 +695,12 @@ defmodule Smalt.Affidavit.WasmEngine do
             :error
         end
       rescue
-        _ -> :error
+        e ->
+          Logger.warning(
+            "Smalt.Affidavit.WasmEngine blake3 failed: #{Exception.format(:error, e, __STACKTRACE__)}"
+          )
+
+          :error
       after
         File.rm_rf(dir)
       end
