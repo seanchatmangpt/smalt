@@ -125,7 +125,15 @@ defmodule Smalt.Storage.ShmRing do
       try do
         GenServer.stop(server, :shutdown, 5_000)
       catch
-        :exit, _ -> :ok
+        :exit, :noproc ->
+          :ok
+
+        :exit, {:noproc, _} ->
+          :ok
+
+        :exit, reason ->
+          Logger.warning("ShmRing.stop exited unexpectedly: #{inspect(reason)}")
+          :ok
       end
     end
   end

@@ -311,6 +311,7 @@ defmodule Smalt.DataPlane.Functions do
   def sync_triggers(site, host_json, functions) when is_map(site) and is_list(functions) do
     with {:ok, site, published?} <- store_host_json(site, host_json),
          {:ok, site} <- upsert_functions(site, functions) do
+      site = if published? and functions == [], do: persist(site), else: site
       {:ok, site, published?}
     end
   end

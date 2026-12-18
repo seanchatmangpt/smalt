@@ -700,8 +700,17 @@ defmodule Smalt.Amqp.Connection.Link do
   defp eh_epoch_table do
     case :ets.info(:smalt_eh_epochs) do
       :undefined ->
+        heir_opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
         try do
-          :ets.new(:smalt_eh_epochs, [:named_table, :public, :set, read_concurrency: true])
+          :ets.new(
+            :smalt_eh_epochs,
+            [:named_table, :public, :set, read_concurrency: true] ++ heir_opts
+          )
         rescue
           ArgumentError -> :smalt_eh_epochs
         end

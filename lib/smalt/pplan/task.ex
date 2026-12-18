@@ -432,13 +432,27 @@ defmodule Smalt.PPlan.Task do
   @impl true
   def init(:ok) do
     if :ets.info(@table) == :undefined do
-      :ets.new(@table, [
-        :ordered_set,
-        :public,
-        :named_table,
-        read_concurrency: true,
-        write_concurrency: true
-      ])
+      heir_opt =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @table,
+          [
+            :ordered_set,
+            :public,
+            :named_table,
+            read_concurrency: true,
+            write_concurrency: true
+          ] ++ heir_opt
+        )
+      rescue
+        e in ArgumentError ->
+          if :ets.info(@table) == :undefined, do: reraise(e, __STACKTRACE__)
+      end
     end
 
     # Table creation is synchronous inside init; the continue marks the

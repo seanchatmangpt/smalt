@@ -799,8 +799,25 @@ defmodule Smalt.POWL2.LawCompiler do
   @spec guard_table!(atom()) :: :ets.table()
   def guard_table!(name) when is_atom(name) do
     case :ets.whereis(name) do
-      :undefined -> :ets.new(name, [:named_table, :set, :public, read_concurrency: true])
-      tid -> tid
+      :undefined ->
+        heir_opt =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
+        try do
+          :ets.new(name, [:named_table, :set, :public, read_concurrency: true] ++ heir_opt)
+        rescue
+          e in ArgumentError ->
+            case :ets.whereis(name) do
+              :undefined -> reraise e, __STACKTRACE__
+              tid -> tid
+            end
+        end
+
+      tid ->
+        tid
     end
   end
 

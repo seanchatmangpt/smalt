@@ -78,8 +78,14 @@ defmodule Smalt.Messaging.OffsetJournal do
 
     # Create in-memory ETS cache
     if :ets.info(@ets_table) == :undefined do
+      heir_opt =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
       try do
-        :ets.new(@ets_table, [:set, :public, :named_table, read_concurrency: true])
+        :ets.new(@ets_table, [:set, :public, :named_table, read_concurrency: true] ++ heir_opt)
       rescue
         ArgumentError -> :ok
       end

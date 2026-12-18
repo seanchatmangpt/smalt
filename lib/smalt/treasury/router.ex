@@ -172,7 +172,20 @@ defmodule Smalt.Treasury.Store do
 
   @impl true
   def init(t) do
-    if :ets.whereis(t) == :undefined, do: :ets.new(t, [:named_table, :public, :set])
+    if :ets.whereis(t) == :undefined do
+      heir_opt =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(t, [:named_table, :public, :set] ++ heir_opt)
+      rescue
+        ArgumentError -> :ok
+      end
+    end
+
     {:ok, t}
   end
 end

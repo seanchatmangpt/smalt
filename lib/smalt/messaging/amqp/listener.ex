@@ -155,41 +155,46 @@ defmodule Smalt.Amqp.Listener do
   defp start_connection(socket, state) do
     sup = state.conn_sup
 
-    if conn_sup_alive?(sup) and not cap_reached?(sup, state.lane) do
-      child = %{
-        id: {:connection, make_ref()},
-        # Minimal cross-lane unblock (disclosed by the wire-test lane):
-        # Smalt.Amqp.Connection.start_link/1 takes a single opts keyword list
-        # with a required :socket key; the previous 2-arg form crashed every
-        # accepted connection in init (socket closed before header exchange).
-        start: {Smalt.Amqp.Connection, :start_link, [[socket: socket, mode: state.mode]]},
-        restart: :temporary
-      }
+    cond do
+      not conn_sup_alive?(sup) ->
+        :gen_tcp.close(socket)
 
-      case DynamicSupervisor.start_child(sup, child) do
-        {:ok, pid} ->
-          case :gen_tcp.controlling_process(socket, pid) do
-            :ok -> :ok
-            {:error, _reason} -> :gen_tcp.close(socket)
-          end
+        log_once({__MODULE__, :conn_sup_down}, fn ->
+          Logger.warning(
+            "[amqp] conn supervisor #{inspect(sup)} not running; dropping accepted socket"
+          )
+        end)
 
-        {:error, reason} ->
-          :gen_tcp.close(socket)
+      cap_reached?(sup, state.lane) ->
+        :gen_tcp.close(socket)
 
-          log_once({__MODULE__, :conn_start_failed}, fn ->
-            Logger.warning(
-              "[amqp] could not start Smalt.Amqp.Connection for #{state.lane} socket: #{inspect(reason)}"
-            )
-          end)
-      end
-    else
-      :gen_tcp.close(socket)
+      true ->
+        child = %{
+          id: {:connection, make_ref()},
+          # Minimal cross-lane unblock (disclosed by the wire-test lane):
+          # Smalt.Amqp.Connection.start_link/1 takes a single opts keyword list
+          # with a required :socket key; the previous 2-arg form crashed every
+          # accepted connection in init (socket closed before header exchange).
+          start: {Smalt.Amqp.Connection, :start_link, [[socket: socket, mode: state.mode]]},
+          restart: :temporary
+        }
 
-      log_once({__MODULE__, :conn_sup_down}, fn ->
-        Logger.warning(
-          "[amqp] conn supervisor #{inspect(sup)} not running; dropping accepted socket"
-        )
-      end)
+        case DynamicSupervisor.start_child(sup, child) do
+          {:ok, pid} ->
+            case :gen_tcp.controlling_process(socket, pid) do
+              :ok -> :ok
+              {:error, _reason} -> :gen_tcp.close(socket)
+            end
+
+          {:error, reason} ->
+            :gen_tcp.close(socket)
+
+            log_once({__MODULE__, :conn_start_failed}, fn ->
+              Logger.warning(
+                "[amqp] could not start Smalt.Amqp.Connection for #{state.lane} socket: #{inspect(reason)}"
+              )
+            end)
+        end
     end
 
     :ok

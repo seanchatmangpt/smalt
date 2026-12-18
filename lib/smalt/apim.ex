@@ -251,14 +251,14 @@ defmodule Smalt.Apim do
         true ->
           table = ensure_table()
           window = div(System.system_time(:second), window_s)
-          ets_key = {scope, conn.remote_ip, window}
+          ets_key = {scope, window_s, conn.remote_ip, window}
           count = :ets.update_counter(table, ets_key, {2, 1}, {ets_key, 0})
 
           if count > limit do
             {:refuse, 429, "TooManyRequests",
              "Rate limit exceeded: #{count} requests > limit #{limit} in window"}
           else
-            prune_previous_windows(table, scope, window)
+            prune_previous_windows(table, scope, window_s, window)
             :ok
           end
       end
@@ -271,12 +271,13 @@ defmodule Smalt.Apim do
     {:refuse, 500, "InvalidRateLimitPolicy", "Rate limit policy options must be a keyword list"}
   end
 
-  # Rows of this scope from windows before the current one can never be read
-  # again; delete them on write (same precedent as data_plane/apim_gateway.ex).
+  # Rows of this scope and window duration from windows before the current one
+  # can never be read again; delete them on write (same precedent as
+  # data_plane/apim_gateway.ex).
   @doc false
-  def prune_previous_windows(table, scope, window) do
+  def prune_previous_windows(table, scope, window_s, window) do
     :ets.select_delete(table, [
-      {{{scope, :_, :"$1"}, :_}, [{:<, :"$1", window}], [true]}
+      {{{scope, window_s, :_, :"$1"}, :_}, [{:<, :"$1", window}], [true]}
     ])
   end
 

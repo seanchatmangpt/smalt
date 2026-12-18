@@ -93,7 +93,21 @@ defmodule Smalt.Egress.SignIns do
     |> Enum.take(@cap)
     |> Enum.map(&elem(&1, 2))
   rescue
-    _ -> []
+    e in ArgumentError ->
+      if :ets.whereis(@ring_key) != :undefined do
+        Logger.warning(
+          "Smalt.Egress.SignIns.events failed (ETS table unavailable): #{Exception.message(e)}"
+        )
+      end
+
+      []
+
+    e ->
+      Logger.warning(
+        "Smalt.Egress.SignIns.events unexpected error: #{Exception.format(:error, e, __STACKTRACE__)}"
+      )
+
+      []
   end
 
   @doc "Clear the ring (courts use this to pin an exact row count)."
