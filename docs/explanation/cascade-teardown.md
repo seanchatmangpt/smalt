@@ -1,5 +1,12 @@
 # cascade teardown
 
+> **STATUS: historical.** This doc describes the ontological cascade
+> surface removed in the v26.10.19 clean-room reset (64f60996):
+> router-level cascade_sweep/do_rg_delete, the arm_cascade_teardown fence,
+> and the cascade_edges projection are gone; @tables is now projected.
+> The cascade concept survives per-provider (container_apps delete_cascade,
+> blob/vault capture-then-sweep). Kept for design rationale only.
+
 **The 27-Table Topology, Capture-then-Sweep, D127 Scoping, NFR-4**
 
 Understanding-oriented. Code: `lib/smalt/arm_gateway/router.ex`

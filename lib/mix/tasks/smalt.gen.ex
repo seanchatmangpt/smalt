@@ -2,7 +2,7 @@ defmodule Mix.Tasks.Smalt.Gen do
   @shortdoc "Regenerate every projected artifact from the pack ontologies"
 
   @moduledoc """
-  Regenerates all six projected artifacts (W1a/W1b/W2a/W2b).
+  Regenerates all five projected artifacts (W1a/W1b/W2a/W2b).
 
   Why a task and not the old alias chain: an alias invoking
   `ggen_igniter.sync` more than once only executes the FIRST stanza —
@@ -11,6 +11,8 @@ defmodule Mix.Tasks.Smalt.Gen do
   silently skipped (witnessed 2026-10-17, W2a: `mix smalt.gen` after an
   ontology strategy reclassification left `lib/smalt/store_tables.ex`
   stale). `Mix.Task.rerun/2` forces each stanza.
+  (the cascade stanza was removed with the v26.10.19 clean-room reset,
+  64f60996; five stanzas remain)
 
   After each render the artifact is `mix format`ed (replay identity is
   fenced against the canonical-formatted form by the per-artifact
