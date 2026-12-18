@@ -1,0 +1,42 @@
+PREFIX odrl: <http://www.w3.org/ns/odrl/2/>
+PREFIX rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+
+SELECT ?drop_threshold_bps
+       ?obs_window_days
+       ?materiality_floor_minor
+       ?software_regime_flag
+       ?asu_2025_06_mandatory_utc
+       ?eu_data_act_cutoff_utc
+       ?contract_scope_class
+       ?crypto_profile_oid
+       ?ga_eligible
+       ?key_custody_level
+       ?auto_renewal_notice_days
+       ?preservation_hold_active
+       ?egress_canary_max_leaks
+       ?dcat_enabled
+       ?drift_refusal
+       ?ifr_refusal
+       ?entitlement_mode
+WHERE {
+  ?root rdf:type odrl:Set .
+  ?root odrl:permission ?perm .
+
+  ?perm odrl:constraint ?c1 . ?c1 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.1>  ; odrl:rightOperand ?drop_threshold_bps .
+  ?perm odrl:constraint ?c2 . ?c2 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.2>  ; odrl:rightOperand ?obs_window_days .
+  ?perm odrl:constraint ?c3 . ?c3 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.3>  ; odrl:rightOperand ?materiality_floor_minor .
+  ?perm odrl:constraint ?c4 . ?c4 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.4>  ; odrl:rightOperand ?software_regime_flag .
+  ?perm odrl:constraint ?c5 . ?c5 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.5>  ; odrl:rightOperand ?asu_2025_06_mandatory_utc .
+  ?perm odrl:constraint ?c6 . ?c6 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.6>  ; odrl:rightOperand ?eu_data_act_cutoff_utc .
+  ?perm odrl:constraint ?c7 . ?c7 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.7>  ; odrl:rightOperand ?contract_scope_class .
+  ?perm odrl:constraint ?c8 . ?c8 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.8>  ; odrl:rightOperand ?crypto_profile_oid .
+  ?perm odrl:constraint ?c9 . ?c9 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.9>  ; odrl:rightOperand ?ga_eligible .
+  ?perm odrl:constraint ?c10 . ?c10 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.10> ; odrl:rightOperand ?key_custody_level .
+  ?perm odrl:constraint ?c11 . ?c11 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.11> ; odrl:rightOperand ?auto_renewal_notice_days .
+  ?perm odrl:constraint ?c19 . ?c19 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.19> ; odrl:rightOperand ?preservation_hold_active .
+  ?perm odrl:constraint ?c22 . ?c22 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.22> ; odrl:rightOperand ?egress_canary_max_leaks .
+  ?perm odrl:constraint ?c23 . ?c23 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.23> ; odrl:rightOperand ?dcat_enabled .
+  ?perm odrl:constraint ?c24 . ?c24 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.24> ; odrl:rightOperand ?drift_refusal .
+  ?perm odrl:constraint ?c25 . ?c25 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.25> ; odrl:rightOperand ?ifr_refusal .
+  ?perm odrl:constraint ?c26 . ?c26 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.26> ; odrl:rightOperand ?entitlement_mode .
+}

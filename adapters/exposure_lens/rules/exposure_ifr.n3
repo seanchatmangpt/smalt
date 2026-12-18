@@ -1,0 +1,84 @@
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix odrl: <http://www.w3.org/ns/odrl/2/> .
+@prefix earl: <http://www.w3.org/ns/earl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+# Notation3 IFR rules for EYE v11.23.1 — adapters/exposure_lens
+# Zero blank nodes, zero private HTTP IRIs.
+
+# 0xE881: DCAT must remain false
+{
+    ?c odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.23> .
+    ?c odrl:rightOperand "true"^^xsd:boolean .
+} => {
+    <urn:uuid:0193c8a0-e201-7000-8000-000000000e81>
+        rdf:type earl:Assertion ;
+        earl:outcome earl:failed ;
+        rdfs:label "0xE881 DCAT must be false" .
+} .
+
+# 0xE824: Mutual exclusion between 0.20.1 and 0.20.2 crypto profiles
+{
+    ?c1 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.8> .
+    ?c1 odrl:rightOperand "urn:oid:1.3.6.1.4.1.0.20.1"^^xsd:string .
+    ?c2 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.8> .
+    ?c2 odrl:rightOperand "urn:oid:1.3.6.1.4.1.0.20.2"^^xsd:string .
+} => {
+    <urn:uuid:0193c8a0-e201-7000-8000-000000000e24>
+        rdf:type earl:Assertion ;
+        earl:outcome earl:failed ;
+        rdfs:label "0xE824 conflicting crypto profiles 0.20.1 and 0.20.2" .
+} .
+
+# 0xE548: 0.20.1 forbidden under PHASE0_WORKSTATION custody
+{
+    ?c1 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.8> .
+    ?c1 odrl:rightOperand "urn:oid:1.3.6.1.4.1.0.20.1"^^xsd:string .
+    ?c2 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.10> .
+    ?c2 odrl:rightOperand "PHASE0_WORKSTATION"^^xsd:string .
+} => {
+    <urn:uuid:0193c8a0-e201-7000-8000-000000000e48>
+        rdf:type earl:Assertion ;
+        earl:outcome earl:failed ;
+        rdfs:label "0xE548 0.20.1 forbidden with PHASE0_WORKSTATION" .
+} .
+
+# 0xE548: ga_eligible cannot be true under PHASE0_WORKSTATION custody
+{
+    ?c1 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.9> .
+    ?c1 odrl:rightOperand "true"^^xsd:boolean .
+    ?c2 odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.10> .
+    ?c2 odrl:rightOperand "PHASE0_WORKSTATION"^^xsd:string .
+} => {
+    <urn:uuid:0193c8a0-e201-7000-8000-000000000e49>
+        rdf:type earl:Assertion ;
+        earl:outcome earl:failed ;
+        rdfs:label "0xE548 ga_eligible true forbidden with PHASE0_WORKSTATION" .
+} .
+
+# 0xEA12: Preservation hold active blocks destructive delete
+{
+    ?c odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.19> .
+    ?c odrl:rightOperand "true"^^xsd:boolean .
+    ?p odrl:action odrl:delete .
+    ?p rdf:type odrl:Permission .
+} => {
+    <urn:uuid:0193c8a0-e201-7000-8000-00000000ea12>
+        rdf:type earl:Assertion ;
+        earl:outcome earl:failed ;
+        rdfs:label "0xEA12 delete permission forbidden under preservation hold" .
+} .
+
+# Positive witness marker when policy root exists with valid profile 0.20.2
+{
+    ?c odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.8> .
+    ?c odrl:rightOperand "urn:oid:1.3.6.1.4.1.0.20.2"^^xsd:string .
+    ?d odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.5.23> .
+    ?d odrl:rightOperand "false"^^xsd:boolean .
+} => {
+    <urn:uuid:0193c8a0-e201-7000-8000-0000000000ff>
+        rdf:type earl:Assertion ;
+        earl:outcome earl:passed ;
+        rdfs:label "PASS exposure_lens base profile and DCAT invariants" .
+} .

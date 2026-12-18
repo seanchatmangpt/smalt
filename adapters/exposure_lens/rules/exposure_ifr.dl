@@ -1,0 +1,56 @@
+% Stratified Datalog rules (Strata 0..3) — adapters/exposure_lens
+% Note: GAP-APPL-12 remains open locally (dl_dualroute.rs reports stratified=false).
+% These rules are checked logically in Elixir and marked earl:untested for CLI parity.
+
+% Stratum 0: base facts
+% event(DossierId, Kind, Epoch).
+% commitment(DossierId, LeaseClass, WormVerified, GdprReceipt, KeyExportable, ControlGaps).
+
+% Stratum 1: derived state markers
+ias36_evaluated(D, E) :- event(D, "IAS36_EVALUATED", E).
+open_drop_trigger(D)  :- event(D, "DROP_TRIGGER_OPEN", _), \+ event(D, "DROP_TRIGGER_CLOSED", _).
+
+% Stratum 2: refusal derivations
+% 0xEA01: retirement blocked on open drop trigger
+refuse(D, "0xEA01") :-
+    event(D, "RETIRE_ATTEMPT", _),
+    open_drop_trigger(D).
+
+% 0xEA03: IAS 37 onerous provision before IAS 36 evaluation
+refuse(D, "0xEA03") :-
+    event(D, "IAS37_PROVISION", E37),
+    \+ ias36_before(D, E37).
+
+ias36_before(D, E37) :-
+    ias36_evaluated(D, E36),
+    E36 < E37.
+
+% 0xEA06: LEASE_SCOPE routed into ASC 420-10
+refuse(D, "0xEA06") :-
+    commitment(D, "LEASE_SCOPE", _, _, _, _),
+    event(D, "ROUTE_ASC_420", _).
+
+% 0xEA10: unmapped control inheritance at GA
+refuse(D, "0xEA10") :-
+    commitment(D, _, _, _, _, Gaps),
+    event(D, "PROMOTE_GA", _),
+    Gaps > 0.
+
+% 0xEA11: teardown lacking WORM parity or GDPR Art. 28 receipt
+refuse(D, "0xEA11") :-
+    event(D, "TEARDOWN_REQUEST", _),
+    commitment(D, _, false, _, _, _).
+
+refuse(D, "0xEA11") :-
+    event(D, "TEARDOWN_REQUEST", _),
+    commitment(D, _, _, false, _, _).
+
+% 0xEA13: cutover lacking exportable key verification
+refuse(D, "0xEA13") :-
+    event(D, "CUTOVER_REQUEST", _),
+    commitment(D, _, _, _, false, _).
+
+% Stratum 3: admission clearance
+teardown_cleared(D) :-
+    event(D, "TEARDOWN_REQUEST", _),
+    \+ refuse(D, _).

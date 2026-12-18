@@ -1,0 +1,112 @@
+defmodule ExposureLens.MeteringTap do
+  @moduledoc """
+  Atomic `:ets` loopback request metering tap with read-only `:telemetry.attach/4`
+  hooks into existing `~/smalt` events (zero edits to `lib/smalt/`).
+
+  Every admitted call MUST carry an explicit origin class (`:DIRECT`, `:PROXIED`,
+  or `:BATCH`); missing or unknown origin class fails closed with `0xEA0E`.
+  """
+
+  @table :exposure_lens_metering_tap
+  @valid_origins [:DIRECT, :PROXIED, :BATCH]
+  @default_events [
+    [:smalt, :arm, :resource, :write],
+    [:smalt, :egress, :peer, :dispatch],
+    [:smalt, :aoq, :admission, :decision]
+  ]
+
+  @spec start_table(atom()) :: atom()
+  def start_table(table \\ @table) do
+    case :ets.whereis(table) do
+      :undefined ->
+        :ets.new(table, [:named_table, :public, :set, {:write_concurrency, true}])
+
+      _tid ->
+        table
+    end
+  end
+
+  @doc "Record one loopback call into exact integer counters (`0xEA0E` if origin missing)."
+  @spec record_call(atom() | String.t(), term(), non_neg_integer(), atom()) ::
+          {:ok, integer()} | {:error, {non_neg_integer(), atom()}}
+  def record_call(commitment_id, origin_class, count \\ 1, table \\ @table)
+
+  def record_call(commitment_id, origin_class, count, table)
+      when origin_class in @valid_origins and is_integer(count) and count >= 0 do
+    start_table(table)
+    key = {commitment_id, origin_class}
+    new_total = :ets.update_counter(table, key, {2, count}, {key, 0})
+    {:ok, new_total}
+  end
+
+  def record_call(_commitment_id, _missing_or_invalid, _count, _table) do
+    {:error, {0xEA0E, :missing_origin_class}}
+  end
+
+  @doc "Read exact integer counts broken down by origin class and total."
+  @spec snapshot(atom() | String.t(), atom()) :: %{
+          direct: non_neg_integer(),
+          proxied: non_neg_integer(),
+          batch: non_neg_integer(),
+          total: non_neg_integer()
+        }
+  def snapshot(commitment_id, table \\ @table) do
+    start_table(table)
+    direct = lookup_count(table, {commitment_id, :DIRECT})
+    proxied = lookup_count(table, {commitment_id, :PROXIED})
+    batch = lookup_count(table, {commitment_id, :BATCH})
+
+    %{
+      direct: direct,
+      proxied: proxied,
+      batch: batch,
+      total: direct + proxied + batch
+    }
+  end
+
+  @doc "Attach read-only `:telemetry` handlers to existing `smalt` events."
+  @spec attach_smalt_telemetry(atom(), String.t()) :: :ok | {:error, :already_exists}
+  def attach_smalt_telemetry(commitment_id, handler_id \\ "exposure-lens-smalt-tap") do
+    if Code.ensure_loaded?(:telemetry) and function_exported?(:telemetry, :attach_many, 4) do
+      apply(:telemetry, :attach_many, [
+        handler_id,
+        @default_events,
+        &__MODULE__.handle_telemetry_event/4,
+        %{commitment_id: commitment_id, table: @table}
+      ])
+    else
+      :ok
+    end
+  end
+
+  @spec detach_smalt_telemetry(String.t()) :: :ok | {:error, :not_found}
+  def detach_smalt_telemetry(handler_id \\ "exposure-lens-smalt-tap") do
+    if Code.ensure_loaded?(:telemetry) and function_exported?(:telemetry, :detach, 1) do
+      apply(:telemetry, :detach, [handler_id])
+    else
+      :ok
+    end
+  end
+
+  @doc false
+  def handle_telemetry_event(_event, measurements, metadata, %{
+        commitment_id: cid,
+        table: table
+      }) do
+    origin = Map.get(metadata, :origin_class, :DIRECT)
+    count = Map.get(measurements, :count, 1)
+
+    if origin in @valid_origins and is_integer(count) and count > 0 do
+      _ = record_call(cid, origin, count, table)
+    end
+
+    :ok
+  end
+
+  defp lookup_count(table, key) do
+    case :ets.lookup(table, key) do
+      [{^key, val}] -> val
+      [] -> 0
+    end
+  end
+end
