@@ -1,0 +1,6 @@
+apiVersion: v2
+name: smalt
+description: SMALT sovereign multi-cloud control-plane, data-plane, and vendor-exit defense substrate
+type: application
+version: 26.12.18
+appVersion: "26.12.18"

@@ -67,6 +67,7 @@ defmodule Smalt.GCP.Storage do
     with {:ok, _} <- get_bucket(st, bucket),
          :ok <- valid_name(name),
          cur = st.objects[{bucket, name}],
+         :ok <- check_worm(cur, pre["now"]),
          :ok <- check_pre(cur, pre) do
       {st, g} = bump(st)
       obj = %{
@@ -76,9 +77,60 @@ defmodule Smalt.GCP.Storage do
         metadata: Map.get(meta, "metadata", %{}),
         md5: Base.encode64(:crypto.hash(:md5, data)),
         crc32c: Base.encode64(<<:erlang.crc32(data)::32>>),
+        temporary_hold: Map.get(meta, "temporaryHold", cur && cur[:temporary_hold] || false),
+        event_based_hold: Map.get(meta, "eventBasedHold", cur && cur[:event_based_hold] || false),
+        retention_expiration: Map.get(meta, "retentionExpirationTime", cur && cur[:retention_expiration]),
         updated: now_iso()
       }
       {:ok, put_in(st.objects[{bucket, name}], obj), obj}
+    end
+  end
+
+  def set_object_hold(st, bucket, name, opts) when is_map(opts) do
+    with {:ok, obj} <- get_object(st, bucket, name) do
+      obj2 =
+        obj
+        |> Map.put(:temporary_hold, Map.get(opts, :temporary_hold, Map.get(obj, :temporary_hold, false)))
+        |> Map.put(:event_based_hold, Map.get(opts, :event_based_hold, Map.get(obj, :event_based_hold, false)))
+
+      {:ok, put_in(st.objects[{bucket, name}], obj2), obj2}
+    end
+  end
+
+  def set_object_retention(st, bucket, name, retention_iso) when is_binary(retention_iso) do
+    with {:ok, obj} <- get_object(st, bucket, name) do
+      obj2 = Map.put(obj, :retention_expiration, retention_iso)
+      {:ok, put_in(st.objects[{bucket, name}], obj2), obj2}
+    end
+  end
+
+  defp check_worm(nil, _now_opt), do: :ok
+
+  defp check_worm(obj, now_opt) do
+    cond do
+      Map.get(obj, :temporary_hold, false) == true ->
+        err(403, "forbidden", "Object is under temporaryHold and cannot be modified or deleted.")
+
+      Map.get(obj, :event_based_hold, false) == true ->
+        err(403, "forbidden", "Object is under eventBasedHold and cannot be modified or deleted.")
+
+      is_binary(Map.get(obj, :retention_expiration)) ->
+        now_dt = now_opt || DateTime.utc_now()
+
+        case DateTime.from_iso8601(obj.retention_expiration) do
+          {:ok, ret_dt, _} ->
+            if DateTime.compare(ret_dt, now_dt) == :gt do
+              err(403, "forbidden", "Object is under retention policy until #{obj.retention_expiration}.")
+            else
+              :ok
+            end
+
+          _ ->
+            :ok
+        end
+
+      true ->
+        :ok
     end
   end
 
@@ -94,7 +146,8 @@ defmodule Smalt.GCP.Storage do
 
   def delete_object(st, bucket, name, pre \\ %{}) do
     with {:ok, _} <- get_bucket(st, bucket),
-         {:ok, _} <- get_object(st, bucket, name, pre) do
+         {:ok, obj} <- get_object(st, bucket, name, pre),
+         :ok <- check_worm(obj, pre["now"]) do
       {:ok, %{st | objects: Map.delete(st.objects, {bucket, name})}}
     end
   end

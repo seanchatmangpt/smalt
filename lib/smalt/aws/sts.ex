@@ -62,21 +62,54 @@ defmodule Smalt.AWS.STS do
      resp("GetCallerIdentity", "<Arn>#{esc(id.arn)}</Arn><UserId>#{esc(id.user_id)}</UserId><Account>#{esc(id.account)}</Account>")}
   end
 
-  def dispatch(%{"Action" => "AssumeRole"} = p, _akid, _identities) do
+  def verify_session_token(akid, provided_token) when is_binary(akid) and is_binary(provided_token) do
+    case Store.get(@table, {:aws_sts, akid}) do
+      {:ok, %{token: expected, expires: e}} ->
+        if e > System.os_time(:second) and byte_size(expected) == byte_size(provided_token) and
+             Plug.Crypto.secure_compare(expected, provided_token) do
+          :ok
+        else
+          :error
+        end
+
+      :error ->
+        :error
+    end
+  end
+
+  defp role_allowed?(role_arn, caller_akid) do
+    strict? =
+      Application.get_env(:smalt, :env) == :prod or
+        Application.get_env(:smalt, :cluster) == true or
+        Application.get_env(:smalt, :strict_sts, false)
+
+    if strict? do
+      allowed = Application.get_env(:smalt, :aws_sts_trust_policies, %{})
+      caller_akid in Map.get(allowed, role_arn, [])
+    else
+      true
+    end
+  end
+
+  def dispatch(%{"Action" => "AssumeRole"} = p, caller_akid, _identities) do
     with arn when is_binary(arn) <- p["RoleArn"],
          name when is_binary(name) <- p["RoleSessionName"],
          true <- Regex.match?(~r/^[\w+=,.@-]{2,64}$/, name),
          dur when dur in 900..43200 <- parse_dur(p["DurationSeconds"]) do
-      c = assume_role(arn, name, dur)
-      exp = c.expires |> DateTime.from_unix!() |> DateTime.to_iso8601()
+      if role_allowed?(arn, caller_akid) do
+        c = assume_role(arn, name, dur)
+        exp = c.expires |> DateTime.from_unix!() |> DateTime.to_iso8601()
 
-      {200,
-       resp(
-         "AssumeRole",
-         "<Credentials><AccessKeyId>#{c.akid}</AccessKeyId><SecretAccessKey>#{c.secret}</SecretAccessKey>" <>
-           "<SessionToken>#{c.token}</SessionToken><Expiration>#{exp}</Expiration></Credentials>" <>
-           "<AssumedRoleUser><AssumedRoleId>#{esc(c.user_id)}</AssumedRoleId><Arn>#{esc(c.arn)}</Arn></AssumedRoleUser>"
-       )}
+        {200,
+         resp(
+           "AssumeRole",
+           "<Credentials><AccessKeyId>#{c.akid}</AccessKeyId><SecretAccessKey>#{c.secret}</SecretAccessKey>" <>
+             "<SessionToken>#{c.token}</SessionToken><Expiration>#{exp}</Expiration></Credentials>" <>
+             "<AssumedRoleUser><AssumedRoleId>#{esc(c.user_id)}</AssumedRoleId><Arn>#{esc(c.arn)}</Arn></AssumedRoleUser>"
+         )}
+      else
+        {403, error_xml("AccessDenied", "Caller is not authorized to assume role #{arn}", "Sender")}
+      end
     else
       _ -> {400, error_xml("ValidationError", "Invalid RoleArn, RoleSessionName or DurationSeconds", "Sender")}
     end

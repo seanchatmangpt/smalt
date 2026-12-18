@@ -33,13 +33,56 @@ defmodule Smalt.AWS.S3 do
 
   def list_buckets(st), do: st.buckets |> Enum.map(fn {n, b} -> {n, b.created} end) |> Enum.sort()
 
-  @doc "opts: if_match, if_none_match (\"*\" or etag), content_type, meta"
+  @doc "opts: if_match, if_none_match (\"*\" or etag), content_type, meta, legal_hold, retain_until, now"
   def put_object(st, b, k, body, opts \\ %{}) do
     with :ok <- head_bucket(st, b),
-         :ok <- precondition(st.objects[{b, k}], opts) do
-      o = %{body: body, etag: etag(body), size: byte_size(body), modified: now(),
-            content_type: opts[:content_type] || "binary/octet-stream", meta: opts[:meta] || %{}}
+         cur = st.objects[{b, k}],
+         :ok <- worm_guard(cur, opts[:now], :overwrite),
+         :ok <- precondition(cur, opts) do
+      o = %{
+        body: body,
+        etag: etag(body),
+        size: byte_size(body),
+        modified: opts[:now] || now(),
+        content_type: opts[:content_type] || "binary/octet-stream",
+        meta: opts[:meta] || %{},
+        legal_hold: Map.get(opts, :legal_hold, cur && cur[:legal_hold] || false),
+        retain_until: Map.get(opts, :retain_until, cur && cur[:retain_until])
+      }
       {:ok, put_in(st.objects[{b, k}], o), o}
+    end
+  end
+
+  def put_object_legal_hold(st, b, k, status) when status in [:ON, :OFF, true, false] do
+    with {:ok, o} <- get_object(st, b, k) do
+      hold = status in [:ON, true]
+      o2 = Map.put(o, :legal_hold, hold)
+      {:ok, put_in(st.objects[{b, k}], o2), o2}
+    end
+  end
+
+  def put_object_retention(st, b, k, %DateTime{} = retain_until) do
+    with {:ok, o} <- get_object(st, b, k) do
+      o2 = Map.put(o, :retain_until, retain_until)
+      {:ok, put_in(st.objects[{b, k}], o2), o2}
+    end
+  end
+
+  defp worm_guard(nil, _now_opt, _op), do: :ok
+
+  defp worm_guard(cur, now_opt, _op) do
+    ts = now_opt || now()
+
+    cond do
+      Map.get(cur, :legal_hold, false) == true ->
+        err(403, "AccessDenied", "Object is under WORM legal hold and cannot be modified or deleted.")
+
+      match?(%DateTime{}, Map.get(cur, :retain_until)) and
+          DateTime.compare(cur.retain_until, ts) == :gt ->
+        err(403, "AccessDenied", "Object is under WORM retention until #{DateTime.to_iso8601(cur.retain_until)}.")
+
+      true ->
+        :ok
     end
   end
 
@@ -63,7 +106,9 @@ defmodule Smalt.AWS.S3 do
 
   def delete_object(st, b, k, opts \\ %{}) do
     with :ok <- head_bucket(st, b),
-         :ok <- if(opts[:if_match], do: precondition(st.objects[{b, k}], opts), else: :ok) do
+         cur = st.objects[{b, k}],
+         :ok <- worm_guard(cur, opts[:now], :delete),
+         :ok <- if(opts[:if_match], do: precondition(cur, opts), else: :ok) do
       {:ok, %{st | objects: Map.delete(st.objects, {b, k})}}
     end
   end
