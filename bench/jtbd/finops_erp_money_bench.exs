@@ -340,12 +340,21 @@ defmodule FinOpsErpMoneyBench do
     assert_eq!(Money.fmt(exp_s64), s64 <> ".00", "64B fmt round-trip")
     assert_eq!(Money.to_cents(s65), {:error, :bad_amount}, "65B refused")
     assert_eq!(Money.to_cents(s64_ws), {:ok, exp_s64}, "64B trimmed ok")
-    # Note: byte_size cap is applied AFTER String.trim/1, so leading spaces bypass byte_size check
-    assert_eq!(
-      Money.to_cents(String.duplicate(" ", 1000) <> "1.00"),
-      {:ok, 100},
-      "cap checked post-trim (known behavior)"
-    )
+    # Impl-02: raw byte_size cap (128B) checked BEFORE String.trim/1 (O(1) DoS guard)
+    pad128 = String.duplicate(" ", 62) <> "1.00" <> String.duplicate(" ", 62)
+    pad129 = String.duplicate(" ", 63) <> "1.00" <> String.duplicate(" ", 62)
+    huge_ws = String.duplicate(" ", 1_000_000) <> "1.00"
+
+    assert_eq!(byte_size(pad128), 128, "pad128 fixture size")
+    assert_eq!(byte_size(pad129), 129, "pad129 fixture size")
+    assert_eq!(Money.to_cents(pad128), {:ok, 100}, "128B padded valid input ok")
+    assert_eq!(Money.to_cents(pad129), {:error, :bad_amount}, "129B padded input refused")
+
+    t_ws0 = :erlang.monotonic_time(:nanosecond)
+    huge_ws_res = Money.to_cents(huge_ws)
+    huge_ws_ns = :erlang.monotonic_time(:nanosecond) - t_ws0
+    assert_eq!(huge_ws_res, {:error, :bad_amount}, "1MB leading spaces refused pre-trim")
+    assert!(huge_ws_ns < 1_000_000, "1MB leading spaces rejected in <1ms (got #{huge_ws_ns}ns)")
 
     # Malformed strings & bad types (leading +, trailing dot, leading dot, 3 decimals, etc.)
     for bad <- [
@@ -506,6 +515,7 @@ defmodule FinOpsErpMoneyBench do
     total_iters = Enum.reduce([r1, r2, r3, r4, r5, r6, r7], 0, &(&1.iterations + &2))
 
     IO.puts("  --------------------------------------  -------  ------------  --------  --------  --------")
+    IO.puts("  1MB WS REJECT    : #{huge_ws_ns} ns (< 1_000_000 ns O(1) pre-trim guard)")
     IO.puts("  BENCH ITERATIONS : #{total_iters} (excludes baseline row)")
     IO.puts("  UNIQUE ASSERTIONS: #{assert_count}")
     IO.puts("  STATUS           : PASS")

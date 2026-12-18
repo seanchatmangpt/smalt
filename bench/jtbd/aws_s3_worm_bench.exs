@@ -76,7 +76,7 @@ defmodule BenchHelper do
         "rpcs=#{String.pad_leading(Integer.to_string(s.total_rpcs), 6)}  " <>
         "wall=#{String.pad_leading(:erlang.float_to_binary(s.wall_ms, decimals: 2), 7)}ms  " <>
         "sum_w=#{String.pad_leading(:erlang.float_to_binary(s.sum_worker_ms, decimals: 2), 8)}ms  " <>
-        "par=#{String.pad_leading(:erlang.float_to_binary(s.par_ratio, decimals: 2), 4)}x  " <>
+        "wait=#{String.pad_leading(:erlang.float_to_binary(s.par_ratio, decimals: 2), 5)}x  " <>
         "cyc/s=#{String.pad_leading(:erlang.float_to_binary(s.cycles_per_sec, decimals: 1), 9)}  " <>
         "rpc/s=#{String.pad_leading(:erlang.float_to_binary(s.rpcs_per_sec, decimals: 1), 10)}  " <>
         "p50=#{String.pad_leading(:erlang.float_to_binary(s.p50_us, decimals: 2), 7)}us  " <>
@@ -103,14 +103,18 @@ IO.puts("")
 
 # ---------------------------------------------------------------------------
 # 1. Pure functional WORM Legal-Hold + Multipart JTBD lifecycle benchmark
-#    (Fresh S3 state per cycle; 24 S3 calls per cycle)
+#    (Fresh S3 state per cycle; 28 S3 calls per cycle)
 # ---------------------------------------------------------------------------
 iterations_pure = 500
-pure_calls_per_cycle = 24
+pure_calls_per_cycle = 28
 payload_v1 = :binary.copy("A", 1024)
 payload_v2 = :binary.copy("B", 1024)
 part1_body = :binary.copy("P", 512)
 part2_body = :binary.copy("Q", 256)
+expected_mp_digest =
+  :crypto.hash(:md5, :crypto.hash(:md5, part1_body) <> :crypto.hash(:md5, part2_body))
+  |> Base.encode16(case: :lower)
+expected_mp_etag = "\"#{expected_mp_digest}-2\""
 
 # Warmup
 for _ <- 1..10 do
@@ -168,6 +172,14 @@ pure_samples =
       "InvalidPartOrder",
       assertions,
       "multipart out-of-order parts rejected"
+    )
+
+    BenchHelper.assert_err_status!(
+      S3.complete_multipart(st, upl_id, [{1, e1}, {1, e1}], %{min_part: 0, now: base_now}),
+      400,
+      "InvalidPartOrder",
+      assertions,
+      "multipart duplicate part numbers rejected"
     )
 
     BenchHelper.assert_err_status!(
@@ -236,7 +248,8 @@ pure_samples =
     BenchHelper.assert_eq!(o_mp.size, byte_size(part1_body) + byte_size(part2_body), assertions, "multipart size")
     BenchHelper.assert_eq!(o_mp.legal_hold, false, assertions, "multipart legal_hold preserved")
     BenchHelper.assert_eq!(o_mp.retain_until, ret_t2, assertions, "retain_until preserved on merge")
-    BenchHelper.assert_eq!(String.ends_with?(o_mp.etag, "-2\""), true, assertions, "multipart etag suffix")
+    BenchHelper.assert_eq!(o_mp.etag, expected_mp_etag, assertions, "multipart exact etag")
+    BenchHelper.assert_eq!(o_mp.content_type, "application/octet-stream", assertions, "multipart content_type preserved")
     BenchHelper.assert_eq!(map_size(st.uploads), 0, assertions, "multipart upload consumed")
 
     BenchHelper.assert_err_status!(
@@ -265,6 +278,66 @@ pure_samples =
 
 pure_elapsed = System.monotonic_time(:microsecond) - pure_start
 pure_stats = BenchHelper.stats(pure_samples, iterations_pure, pure_calls_per_cycle, pure_elapsed)
+
+# ---------------------------------------------------------------------------
+# 1b. Explicit Impl-05 regression assertions (multipart WORM option merge)
+# ---------------------------------------------------------------------------
+impl05_st = S3.new()
+{:ok, impl05_st} = S3.create_bucket(impl05_st, "impl05-worm")
+
+# (a) Duplicate part numbers -> exact 400 InvalidPartOrder
+{:ok, impl05_st, dup_upl} = S3.create_multipart(impl05_st, "impl05-worm", "dup-parts.bin")
+{:ok, impl05_st, dup_e1} = S3.upload_part(impl05_st, dup_upl, 1, "dup-part-body")
+BenchHelper.assert_err_status!(
+  S3.complete_multipart(impl05_st, dup_upl, [{1, dup_e1}, {1, dup_e1}], %{min_part: 0, now: base_now}),
+  400,
+  "InvalidPartOrder",
+  assertions,
+  "impl05 duplicate part numbers"
+)
+{:ok, impl05_st} = S3.abort_multipart(impl05_st, dup_upl)
+BenchHelper.assert_eq!(map_size(impl05_st.uploads), 0, assertions, "impl05 dup upload aborted")
+
+# (b) complete_multipart/4 with longer u.opts[:retain_until] and shorter opts[:retain_until]
+#     must keep the LONGER timestamp.
+{:ok, impl05_st, ret_upl} =
+  S3.create_multipart(impl05_st, "impl05-worm", "ret-merge.bin", %{retain_until: ret_t2})
+{:ok, impl05_st, ret_e1} = S3.upload_part(impl05_st, ret_upl, 1, "ret-merge-body")
+{:ok, impl05_st, ret_obj} =
+  S3.complete_multipart(impl05_st, ret_upl, [{1, ret_e1}], %{
+    min_part: 0,
+    now: base_now,
+    retain_until: ret_short
+  })
+BenchHelper.assert_eq!(ret_obj.retain_until, ret_t2, assertions, "impl05 keeps longer u.opts retain_until over shorter opts retain_until")
+BenchHelper.assert_err_status!(
+  S3.delete_object(impl05_st, "impl05-worm", "ret-merge.bin", %{now: base_now}),
+  403,
+  "AccessDenied",
+  assertions,
+  "impl05 retained multipart delete blocked"
+)
+
+# (c) complete_multipart/4 with u.opts[:legal_hold] == :ON and opts[:legal_hold] == false
+#     must keep legal_hold: true.
+{:ok, impl05_st, hold_upl} =
+  S3.create_multipart(impl05_st, "impl05-worm", "hold-merge.bin", %{legal_hold: :ON})
+{:ok, impl05_st, hold_e1} = S3.upload_part(impl05_st, hold_upl, 1, "hold-merge-body")
+{:ok, impl05_st, hold_obj} =
+  S3.complete_multipart(impl05_st, hold_upl, [{1, hold_e1}], %{
+    min_part: 0,
+    now: base_now,
+    legal_hold: false
+  })
+BenchHelper.assert_eq!(hold_obj.legal_hold, true, assertions, "impl05 keeps u.opts legal_hold :ON over opts legal_hold false")
+BenchHelper.assert_err_status!(
+  S3.delete_object(impl05_st, "impl05-worm", "hold-merge.bin", %{now: base_now}),
+  403,
+  "AccessDenied",
+  assertions,
+  "impl05 legal-hold multipart delete blocked"
+)
+BenchHelper.assert_eq!(map_size(impl05_st.uploads), 0, assertions, "impl05 all uploads consumed")
 
 # ---------------------------------------------------------------------------
 # 2a. Concurrent Smalt.AWS.S3.Server Agent benchmark (DISJOINT keys)
@@ -617,7 +690,9 @@ BenchHelper.print_stats("Concurrent SAME-KEY Race (16w x 20)", race_stats)
 total_assertions = :counters.get(assertions, 1)
 IO.puts("")
 IO.puts("Assertions passed: #{total_assertions}")
+IO.puts("Impl-05 checks: dup_parts=400 InvalidPartOrder, retain_until=max(u.opts,opts), legal_hold=u.opts(:ON) overrides opts(false)")
 IO.puts("Disjoint keys verified: #{total_concurrent_cycles}/#{total_concurrent_cycles} objects intact")
 IO.puts("Same-key race verified: if_none_match=#{race1_ok} ok/#{race1_412} 412, retention_max=#{DateTime.to_iso8601(expected_max_ret)}, shared_multipart=#{race3_ok} ok/#{race3_404} 404")
+IO.puts("Note: wait=sum_w/wall measures client queue wait stacking on a single serialized Agent, NOT parallel speedup.")
 IO.puts("Process hygiene: mailboxes=0, proc_delta=#{final_proc_count - initial_proc_count}, server_exit=normal")
 IO.puts("STATUS: OK")

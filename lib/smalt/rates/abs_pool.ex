@@ -24,12 +24,23 @@ defmodule Smalt.Rates.AbsPool do
     %{"type" => "PoolBackedSecurity", "pool_id" => id, "principal_cents" => principal_cents, "receivables" => recs}
   end
 
-  def balanced?(%{"principal_cents" => p, "receivables" => r}) when is_integer(p) and is_list(r) do
-    Enum.all?(r, &(is_map(&1) and is_integer(&1["principal_cents"]))) and
-      Enum.sum(Enum.map(r, & &1["principal_cents"])) == p
+  def balanced?(%{"principal_cents" => p, "receivables" => r})
+      when is_integer(p) and p >= 0 and is_list(r) do
+    balanced_sum(r, 0, p)
   end
 
   def balanced?(_), do: false
+
+  defp balanced_sum([], acc, target), do: acc == target
+
+  defp balanced_sum([item | rest], acc, target) when is_map(item) do
+    case Map.get(item, "principal_cents") do
+      v when is_integer(v) and v >= 0 -> balanced_sum(rest, acc + v, target)
+      _ -> false
+    end
+  end
+
+  defp balanced_sum(_, _, _), do: false
 
   @doc """
   Tranches: list of {name, share_bps, spread_bps}; shares must total 10_000.
@@ -39,7 +50,7 @@ defmodule Smalt.Rates.AbsPool do
   receives the remainder cents, so tranche interest sums exactly to pool-level interest.
   """
   def price(pool, tranches, sofr_bps \\ NyFed.latest_bps(:sofr)) do
-    p = if is_map(pool), do: pool["principal_cents"]
+    p = if is_map(pool), do: Map.get(pool, "principal_cents")
 
     if not is_integer(p) or p < 0,
       do: raise(ArgumentError, "principal_cents must be a non-negative integer")
@@ -47,14 +58,9 @@ defmodule Smalt.Rates.AbsPool do
     if not is_integer(sofr_bps),
       do: raise(ArgumentError, "sofr_bps must be an integer")
 
-    if not is_list(tranches) or
-         not Enum.all?(tranches, fn
-           {_, s, sp} -> is_integer(s) and s >= 0 and is_integer(sp)
-           _ -> false
-         end),
-       do: raise(ArgumentError, "tranches must be {name, non_neg_share_bps, spread_bps} tuples")
+    share_sum = validate_tranches!(tranches, 0)
 
-    if Enum.sum(for {_, s, _} <- tranches, do: s) != 10_000,
+    if share_sum != 10_000,
       do: raise(ArgumentError, "shares must sum to 10000 bps")
 
     last = length(tranches) - 1
@@ -81,4 +87,14 @@ defmodule Smalt.Rates.AbsPool do
     assigned = Enum.sum(for r <- init, do: r["monthly_interest_cents"])
     init ++ [Map.put(final, "monthly_interest_cents", pool_interest - assigned)]
   end
+
+  defp validate_tranches!([], sum), do: sum
+
+  defp validate_tranches!([{_, s, sp} | rest], sum)
+       when is_integer(s) and s >= 0 and is_integer(sp) do
+    validate_tranches!(rest, sum + s)
+  end
+
+  defp validate_tranches!(_, _),
+    do: raise(ArgumentError, "tranches must be {name, non_neg_share_bps, spread_bps} tuples")
 end

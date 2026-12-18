@@ -44,7 +44,8 @@ alias ExposureLens.{
   ExitSafetyGate,
   ExposureGate,
   MeteringTap,
-  RoleFence
+  RoleFence,
+  WireCodec
 }
 
 defmodule VendorExitDrillBench do
@@ -112,11 +113,12 @@ defmodule VendorExitDrillBench do
     aod2_bytes = File.read!(aod2_path)
     assert_eq!(byte_size(aod2_bytes), 4_800, "aod2 size == 4800B")
 
-    <<"AOD2\0\0\0\0", epoch::unsigned-big-64, digest::binary-size(64), _pad::binary>> =
+    <<"AOD2\0\0\0\0", epoch::unsigned-big-64, digest::binary-size(64), pad::binary>> =
       aod2_bytes
 
     assert_eq!(epoch, expected_epoch, "aod2 epoch matches lease_epoch")
     assert_eq!(digest, :crypto.hash(:sha512, wal_bytes), "aod2 sha512 matches wal bytes")
+    assert_eq!(pad, :binary.copy(<<0>>, byte_size(pad)), "aod2 trailing padding is all zeros")
     :ok
   end
 
@@ -196,6 +198,9 @@ defmodule VendorExitDrillBench do
       human_counsel_approved: true,
       counsel_principal_id: "counsel-gc-004"
     }
+
+    ets_before = MapSet.new(:ets.all())
+    tmp_dirs_before = MapSet.new(Path.wildcard(Path.join(System.tmp_dir!(), "smalt_vendor_exit_bench_*")))
 
     tmp_root =
       Path.join(
@@ -501,14 +506,8 @@ defmodule VendorExitDrillBench do
       assert_eq!(DossierServer.start_link(tamper_opts), {:error, {0xE503, :wal_aod2_digest_mismatch}}, "probe B tampered WAL fails closed")
       assert_eq!(File.read!(tamper_aod2), orig_aod2, "probe B original AOD2 evidence preserved")
 
-      # Flush any trapped EXIT messages from the killed probe servers
-      receive do
-        {:EXIT, _, _} -> :ok
-      after
-        0 -> :ok
-      end
-
       Process.flag(:trap_exit, old_trap)
+      assert_eq!(Process.info(self(), :messages), {:messages, []}, "probe B no leaked EXIT messages")
 
       # Probe C: lease_epoch stays strictly monotonic across 16 concurrent callers
       conc_opts = [
@@ -577,6 +576,64 @@ defmodule VendorExitDrillBench do
         "probe D accept valid binary adapter_id"
       )
 
+      # Probe E: WireCodec.verify_pccf_v2/1 rejects nonzero trailing padding (0xE501)
+      pccf_payload = "vendor-exit-pccf-v2-payload"
+      {:ok, valid_pccf} = WireCodec.encode_pccf_v2(pccf_payload)
+      assert_eq!(byte_size(valid_pccf), 768, "probe E valid pccf_v2 frame == 768B")
+      assert_eq!(WireCodec.verify_pccf_v2(valid_pccf), {:ok, pccf_payload}, "probe E valid pccf_v2 round-trip")
+
+      # Flip the last padding byte from 0x00 to 0x01 while leaving header+digest+payload intact
+      dirty_pccf_last = binary_part(valid_pccf, 0, 767) <> <<0x01>>
+      assert_eq!(
+        WireCodec.verify_pccf_v2(dirty_pccf_last),
+        {:error, {0xE501, :pccf_nonzero_padding}},
+        "probe E nonzero last padding byte refused"
+      )
+
+      # Flip the first padding byte immediately after payload
+      pad_start = 8 + 64 + 4 + byte_size(pccf_payload)
+      dirty_pccf_first =
+        binary_part(valid_pccf, 0, pad_start) <>
+          <<0xFF>> <>
+          binary_part(valid_pccf, pad_start + 1, 768 - pad_start - 1)
+
+      assert_eq!(
+        WireCodec.verify_pccf_v2(dirty_pccf_first),
+        {:error, {0xE501, :pccf_nonzero_padding}},
+        "probe E nonzero first padding byte refused"
+      )
+
+      # Control: intact zero padding with flipped payload byte fails with 0xE503 digest mismatch
+      tampered_payload_pccf =
+        binary_part(valid_pccf, 0, 76) <>
+          <<"X">> <>
+          binary_part(valid_pccf, 77, 768 - 77)
+
+      assert_eq!(
+        WireCodec.verify_pccf_v2(tampered_payload_pccf),
+        {:error, {0xE503, :pccf_digest_mismatch}},
+        "probe E zero-padded payload tamper refused with 0xE503"
+      )
+
+      # Probe F: WireCodec.encode_cbor/1 rejects invalid UTF-8 binaries (0xE501)
+      # "valid-utf8-✓" is 14 UTF-8 bytes -> major 3, len 14 -> 0x6E
+      assert_eq!(WireCodec.encode_cbor("valid-utf8-✓"), {:ok, <<0x6E, "valid-utf8-✓">>}, "probe F valid utf8 cbor")
+
+      for bad_utf8 <- [
+            <<0xFF, 0xFE>>,
+            <<0xC3, 0x28>>,
+            <<"ok-", 0x80, "-bad">>,
+            %{<<"bad", 0xFF>> => 1},
+            %{"key" => <<0xFE>>},
+            [<<0xC0, 0xAF>>]
+          ] do
+        assert_eq!(
+          WireCodec.encode_cbor(bad_utf8),
+          {:error, {0xE501, :invalid_utf8_cbor_string}},
+          "probe F reject invalid utf8 #{inspect(bad_utf8)}"
+        )
+      end
+
       results = [r_metering, r_exposure, r_role, r_disclosure, r_exit, r_dossier, r_e2e]
 
       IO.puts("")
@@ -592,14 +649,18 @@ defmodule VendorExitDrillBench do
       Enum.each(results, fn r -> IO.puts(format_row(r)) end)
       IO.puts(String.duplicate("-", 112))
       IO.puts("INVARIANTS: ALL PASSED (0 failures)")
-      IO.puts("ADVERSARIAL PROBES: A (mailboxes) + B (WAL/AOD2 tamper) + C (concurrent epoch) + D (CleanRoomLedger) PASSED")
+      IO.puts("ADVERSARIAL PROBES: A (mailboxes) + B (WAL/AOD2 tamper) + C (concurrent epoch) + D (CleanRoomLedger) + E (PccfV2 nonzero pad) + F (CBOR invalid UTF-8) PASSED")
     after
       if :ets.whereis(tap_table) != :undefined, do: :ets.delete(tap_table)
       if :ets.whereis(e2e_table) != :undefined, do: :ets.delete(e2e_table)
       File.rm_rf!(tmp_root)
       assert_true!(not File.exists?(tmp_root), "tmp_root removed")
+      ets_after = MapSet.new(:ets.all())
+      assert_eq!(MapSet.difference(ets_after, ets_before), MapSet.new(), "zero leaked ETS tables")
+      tmp_dirs_after = MapSet.new(Path.wildcard(Path.join(System.tmp_dir!(), "smalt_vendor_exit_bench_*")))
+      assert_eq!(MapSet.difference(tmp_dirs_after, tmp_dirs_before), MapSet.new(), "zero leaked temp dirs")
       assert_eq!(Process.info(self(), :messages), {:messages, []}, "final caller mailbox empty")
-      IO.puts("CLEANUP: temp dir and ETS tables verified removed; caller mailbox empty")
+      IO.puts("CLEANUP: temp dir and ETS tables verified removed (0 leaked); caller mailbox empty")
     end
   end
 end

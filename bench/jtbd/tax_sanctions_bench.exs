@@ -289,6 +289,24 @@ end
 
 for missing <- [nil, ""] do
   TaxSanctionsBench.check(c, Form1099.nec(%{valid_nec | payee_tin: missing}) == {:error, {:missing, [:payee_tin]}}, "NEC missing payee_tin #{inspect(missing)}")
+  TaxSanctionsBench.check(c, Form1099.nec(%{valid_nec | payee_name: missing}) == {:error, {:missing, [:payee_name]}}, "NEC missing payee_name #{inspect(missing)}")
+end
+
+# Impl-04: tax_year range/type validation (1900..2200 integer) and blank/non-binary payee_name
+for ok_year <- [1900, 2200] do
+  TaxSanctionsBench.check(c, match?({:ok, %{tax_year: ^ok_year}}, Form1099.nec(%{valid_nec | tax_year: ok_year})), "NEC valid boundary tax_year #{ok_year}")
+end
+
+bad_tax_years = [1899, 2201, 0, -2026, 2026.0, 2026.5, "2026", :y2026, true]
+
+for bad_y <- bad_tax_years do
+  TaxSanctionsBench.check(c, Form1099.nec(%{valid_nec | tax_year: bad_y}) == {:error, :bad_tax_year}, "NEC bad tax_year #{inspect(bad_y)}")
+end
+
+bad_payee_names = ["   ", "\t\n ", 123, :acme, ["Acme"], %{name: "Acme"}, true, 3.14]
+
+for bad_name <- bad_payee_names do
+  TaxSanctionsBench.check(c, Form1099.nec(%{valid_nec | payee_name: bad_name}) == {:error, :bad_payee_name}, "NEC bad payee_name #{inspect(bad_name)}")
 end
 
 valid_k = %{
@@ -324,6 +342,23 @@ end
 
 TaxSanctionsBench.check(c, Form1099.k(%{valid_k | monthly_gross_cents: [1, 2, 3]}) == {:error, :monthly_gross_must_have_12}, "1099-K 12 months")
 TaxSanctionsBench.check(c, Form1099.nec(%{valid_nec | federal_withheld_cents: 60_001}) == {:error, :bad_withholding}, "NEC over-withholding rejected")
+
+# Impl-04: 1099-K tax_year range/type validation (1900..2200 integer) and blank/non-binary payee_name
+for ok_year <- [1900, 2200] do
+  TaxSanctionsBench.check(c, match?({:ok, %{tax_year: ^ok_year}}, Form1099.k(%{valid_k | tax_year: ok_year})), "1099-K valid boundary tax_year #{ok_year}")
+end
+
+for bad_y <- bad_tax_years do
+  TaxSanctionsBench.check(c, Form1099.k(%{valid_k | tax_year: bad_y}) == {:error, :bad_tax_year}, "1099-K bad tax_year #{inspect(bad_y)}")
+end
+
+for missing <- [nil, ""] do
+  TaxSanctionsBench.check(c, Form1099.k(%{valid_k | payee_name: missing}) == {:error, {:missing, [:payee_name]}}, "1099-K missing payee_name #{inspect(missing)}")
+end
+
+for bad_name <- bad_payee_names do
+  TaxSanctionsBench.check(c, Form1099.k(%{valid_k | payee_name: bad_name}) == {:error, :bad_payee_name}, "1099-K bad payee_name #{inspect(bad_name)}")
+end
 
 r_f1099_nec =
   TaxSanctionsBench.bench("Form1099.nec (valid)", 200, fn _i ->
@@ -374,6 +409,16 @@ TaxSanctionsBench.check(c, nil_raised, "Screening nil query raises FunctionClaus
 # Verify list with nil name & nil aliases does not crash
 res_nil_entry = Screening.screen("Anything At All", [%{id: "N1", name: nil, aliases: nil, program: "P"}])
 TaxSanctionsBench.check(c, res_nil_entry == [], "Screening nil entry safe")
+
+# Impl-04: entries missing :name key must not raise KeyError; clear or match alias
+missing_name_clear = Screening.result("Benign Local Bakery", [%{id: "NO-NAME-1", program: "SDGT"}])
+TaxSanctionsBench.check(c, missing_name_clear == %{status: :clear, hits: []}, "Screening missing :name key (no aliases) returns clear")
+
+missing_name_alias_miss = Screening.result("Benign Local Bakery", [%{id: "NO-NAME-2", aliases: ["Shadow Corp"], program: "SDGT"}])
+TaxSanctionsBench.check(c, missing_name_alias_miss == %{status: :clear, hits: []}, "Screening missing :name key (alias miss) returns clear")
+
+missing_name_alias_hit = Screening.result("Shadow Corp", [%{id: "NO-NAME-3", aliases: ["Shadow Corp"], program: "SDGT"}])
+TaxSanctionsBench.check(c, missing_name_alias_hit.status == :potential_match and missing_name_alias_hit.hits == [%{id: "NO-NAME-3", name: nil, program: "SDGT", score: 1.0}], "Screening missing :name key matches alias")
 
 r_screen =
   TaxSanctionsBench.bench("Screening.result (105 entries)", 200, fn i ->

@@ -21,12 +21,12 @@ defmodule ImplHonesty do
   @target_dirs ["lib/smalt", "adapters/exposure_lens/lib"]
 
   @swallow_rules [
-    {:silent_rescue_ok, ~r/\brescue\s+_\s*->\s*:ok\b/, "silent rescue _ -> :ok"},
-    {:silent_catch_ok, ~r/\bcatch\s+_,\s*_\s*->\s*:ok\b/, "silent catch _, _ -> :ok"}
+    {:silent_rescue_ok, ~r/\brescue\s+_[a-zA-Z0-9_]*\s*->\s*:ok\b/, "silent rescue _ -> :ok"},
+    {:silent_catch_ok, ~r/\bcatch\s+_[a-zA-Z0-9_]*\s*,\s*_[a-zA-Z0-9_]*\s*->\s*:ok\b/, "silent catch _, _ -> :ok"}
   ]
 
-  @to_atom_re ~r/\b(?:String\.to_atom|:erlang\.binary_to_atom|List\.to_atom)\s*\(/
-  @sleep_re ~r/\bProcess\.sleep\s*\(/
+  @to_atom_re ~r/\b(?:String\s*\.\s*to_atom|:erlang\s*\.\s*binary_to_atom|List\s*\.\s*to_atom)\s*\(/
+  @sleep_re ~r/\bProcess\s*\.\s*sleep\s*\(/
   @ets_new_re ~r/:ets\.new\s*\(/
   @heir_re ~r/(?:\{:heir\b|\bheir:)/
 
@@ -104,37 +104,31 @@ defmodule ImplHonesty do
     rel = Path.relative_to(path, root)
     raw_lines = path |> File.read!() |> String.split("\n")
     code_lines = Enum.map(raw_lines, &strip_comment/1)
-
+    code_text = Enum.join(code_lines, "\n")
     indexed_code = Enum.with_index(code_lines, 1)
 
     swallows =
-      Enum.flat_map(indexed_code, fn {line, idx} ->
-        if line == "" do
-          []
-        else
-          Enum.flat_map(@swallow_rules, fn {id, re, desc} ->
-            if Regex.match?(re, line) do
-              [{rel, idx, id, desc, String.trim(Enum.at(raw_lines, idx - 1))}]
-            else
-              []
-            end
-          end)
-        end
+      Enum.flat_map(@swallow_rules, fn {id, re, desc} ->
+        Regex.scan(re, code_text, return: :index)
+        |> Enum.map(fn [{offset, _len} | _] ->
+          idx = line_at(code_text, offset)
+          {rel, idx, id, desc, raw_lines |> Enum.at(idx - 1, "") |> String.trim()}
+        end)
       end)
 
     to_atoms =
-      for {line, idx} <- indexed_code,
-          line != "",
-          Regex.match?(@to_atom_re, line) do
-        {rel, idx, String.trim(Enum.at(raw_lines, idx - 1))}
-      end
+      Regex.scan(@to_atom_re, code_text, return: :index)
+      |> Enum.map(fn [{offset, _len} | _] ->
+        idx = line_at(code_text, offset)
+        {rel, idx, raw_lines |> Enum.at(idx - 1, "") |> String.trim()}
+      end)
 
     sleeps =
-      for {line, idx} <- indexed_code,
-          line != "",
-          Regex.match?(@sleep_re, line) do
-        {rel, idx, String.trim(Enum.at(raw_lines, idx - 1))}
-      end
+      Regex.scan(@sleep_re, code_text, return: :index)
+      |> Enum.map(fn [{offset, _len} | _] ->
+        idx = line_at(code_text, offset)
+        {rel, idx, raw_lines |> Enum.at(idx - 1, "") |> String.trim()}
+      end)
 
     ets_calls =
       for {line, idx} <- indexed_code,
@@ -145,6 +139,11 @@ defmodule ImplHonesty do
       end
 
     %{swallows: swallows, to_atoms: to_atoms, sleeps: sleeps, ets_calls: ets_calls}
+  end
+
+  defp line_at(text, offset) do
+    prefix = binary_part(text, 0, offset)
+    prefix |> :binary.matches("\n") |> length() |> Kernel.+(1)
   end
 
   # Strip Elixir `#` comments outside double-quoted strings.

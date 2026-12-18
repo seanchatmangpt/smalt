@@ -90,8 +90,11 @@ defmodule Smalt.GCP.Storage do
     end
   end
 
+  @hold_keys [:temporary_hold, :event_based_hold]
+
   def set_object_hold(st, bucket, name, opts) when is_map(opts) do
-    with {:ok, obj} <- get_object(st, bucket, name),
+    with :ok <- validate_hold_keys(opts),
+         {:ok, obj} <- get_object(st, bucket, name),
          {:ok, next_temp} <- resolve_hold_flag(opts, :temporary_hold, Map.get(obj, :temporary_hold, false)),
          {:ok, next_event} <- resolve_hold_flag(opts, :event_based_hold, Map.get(obj, :event_based_hold, false)) do
       obj2 =
@@ -100,6 +103,17 @@ defmodule Smalt.GCP.Storage do
         |> Map.put(:event_based_hold, next_event)
 
       {:ok, put_in(st.objects[{bucket, name}], obj2), obj2}
+    end
+  end
+
+  def set_object_hold(_st, _bucket, _name, _opts) do
+    err(400, "invalid", "Hold options must be a map.")
+  end
+
+  defp validate_hold_keys(opts) do
+    case Map.keys(opts) -- @hold_keys do
+      [] -> :ok
+      unknown -> err(400, "invalid", "Unknown hold option key(s): #{inspect(unknown)}.")
     end
   end
 
@@ -251,19 +265,25 @@ defmodule Smalt.GCP.Storage do
   @doc "Compose up to 32 source objects (by name, optional generation) into destination."
   def compose(st, bucket, dest, sources, meta \\ %{}, pre \\ %{}) do
     cond do
+      not is_list(sources) -> err(400, "invalid", "Sources must be a list.")
       sources == [] -> err(400, "invalid", "You must provide at least one source component.")
       length(sources) > 32 -> err(400, "invalid", "The number of source components provided (#{length(sources)}) exceeds the maximum (32)")
       true ->
         with {:ok, _} <- get_bucket(st, bucket),
+             :ok <- valid_name(dest),
              :ok <- check_worm(st.objects[{bucket, dest}], pre["now"]) do
           sources
-          |> Enum.reduce_while({:ok, []}, fn s, {:ok, acc} ->
-            name = s["name"]
-            spre = if s["generation"], do: %{"ifGenerationMatch" => to_string(s["generation"])}, else: %{}
-            case get_object(st, bucket, name, spre) do
-              {:ok, o} -> {:cont, {:ok, [o.data | acc]}}
-              e -> {:halt, e}
-            end
+          |> Enum.reduce_while({:ok, []}, fn
+            s, {:ok, acc} when is_map(s) ->
+              name = s["name"]
+              spre = if s["generation"], do: %{"ifGenerationMatch" => to_string(s["generation"])}, else: %{}
+              case get_object(st, bucket, name, spre) do
+                {:ok, o} -> {:cont, {:ok, [o.data | acc]}}
+                e -> {:halt, e}
+              end
+
+            _s, _acc ->
+              {:halt, err(400, "invalid", "Each source component must be a map with a \"name\" key.")}
           end)
           |> case do
             {:ok, parts} -> put_object(st, bucket, dest, parts |> Enum.reverse() |> IO.iodata_to_binary(), meta, pre)

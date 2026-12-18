@@ -51,9 +51,12 @@ defmodule JtbdBench do
   end
 
   def measure_noop(batches, batch_size, warmup_batches) do
-    measure("noop baseline (loop + fn call)", batches, batch_size, warmup_batches, 0.0, fn ->
-      :ok
-    end)
+    row =
+      measure("noop baseline (loop + fn call)", batches, batch_size, warmup_batches, 0.0, fn ->
+        :ok
+      end)
+
+    %{row | net_p50_us: 0.0}
   end
 
   def measure(name, batches, batch_size, warmup_batches, noop_ns_per_op, fun) do
@@ -238,6 +241,37 @@ JtbdBench.assert_eq(
   "cbor_min_n64_underflow"
 )
 
+# Invalid UTF-8 binary refusal (0xE501 :invalid_utf8_cbor_string)
+invalid_utf8 = <<0xFF, 0xFE>>
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.encode_cbor(invalid_utf8),
+  {:error, {0xE501, :invalid_utf8_cbor_string}},
+  "cbor_invalid_utf8_top_level"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.encode_cbor(%{"bad" => invalid_utf8}),
+  {:error, {0xE501, :invalid_utf8_cbor_string}},
+  "cbor_invalid_utf8_map_value"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.encode_cbor(%{invalid_utf8 => "ok"}),
+  {:error, {0xE501, :invalid_utf8_cbor_string}},
+  "cbor_invalid_utf8_map_key"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.encode_cbor([1, invalid_utf8, 3]),
+  {:error, {0xE501, :invalid_utf8_cbor_string}},
+  "cbor_invalid_utf8_list"
+)
+
 # Improper list refusal
 JtbdBench.assert_eq(
   c,
@@ -285,6 +319,29 @@ short_payload = <<1, 2, 3>>
 {:ok, frame_short} = WireCodec.encode_pccf_v2(short_payload)
 JtbdBench.assert_eq(c, byte_size(frame_short), 768, "pccf_v2_short_frame_size_768")
 JtbdBench.assert_eq(c, WireCodec.verify_pccf_v2(frame_short), {:ok, short_payload}, "pccf_v2_roundtrip_short")
+
+# Short payload with flipped trailing zero-padding byte -> 0xE501 :pccf_nonzero_padding
+# Header is 76B, payload is 3B (offsets 76..78), zero-padding is offsets 79..767.
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_short, 79, 0x01)),
+  {:error, {0xE501, :pccf_nonzero_padding}},
+  "pccf_v2_short_nonzero_pad_first"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_short, 422, 0x80)),
+  {:error, {0xE501, :pccf_nonzero_padding}},
+  "pccf_v2_short_nonzero_pad_mid"
+)
+
+JtbdBench.assert_eq(
+  c,
+  WireCodec.verify_pccf_v2(flip_bit.(frame_short, 767, 0x01)),
+  {:error, {0xE501, :pccf_nonzero_padding}},
+  "pccf_v2_short_nonzero_pad_last"
+)
 
 # Tampered payload bits: first (76), middle (422), and last (767) -> 0xE503
 tampered_frame = flip_bit.(frame_692, 76, 0x01)
@@ -349,7 +406,7 @@ JtbdBench.assert_eq(
   "pccf_v2_tamper_len_bitflip_overflow"
 )
 
-# 2. Bit flip 692 (0x02B4) -> 688 (0x02B0) short slice -> 0xE503 digest mismatch
+# 2. Bit flip 692 (0x02B4) -> 688 (0x02B0) short slice -> 0xE501 nonzero padding
 JtbdBench.assert_eq(
   c,
   WireCodec.verify_pccf_v2(flip_bit.(frame_692, 75, 0x04)),
@@ -357,7 +414,7 @@ JtbdBench.assert_eq(
   "pccf_v2_tamper_len_bitflip_short"
 )
 
-# 3. Explicit len=0 -> 0xE503, len=0xFFFFFFFF -> 0xE501
+# 3. Explicit len=0 -> 0xE501 nonzero padding, len=0xFFFFFFFF -> 0xE501 truncated payload
 <<magic_and_digest::binary-size(72), _len::32, body::binary>> = frame_692
 JtbdBench.assert_eq(
   c,

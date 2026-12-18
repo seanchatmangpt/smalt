@@ -145,8 +145,27 @@ BenchAssert.assert_eq(c, effr_bps, 433, "latest_bps(:effr) expected 433 bps")
 
 sofr_rates = NyFed.ref_rates(:sofr)
 effr_rates = NyFed.ref_rates(:effr)
-BenchAssert.assert_true(c, is_list(sofr_rates["refRates"]) and length(sofr_rates["refRates"]) == 4, "ref_rates(:sofr) shape")
-BenchAssert.assert_true(c, is_list(effr_rates["refRates"]) and length(effr_rates["refRates"]) == 4, "ref_rates(:effr) shape")
+
+for {label, rates_map, exp_type, exp_latest_bps} <- [
+      {:sofr, sofr_rates, "SOFR", sofr_bps},
+      {:effr, effr_rates, "EFFR", effr_bps}
+    ] do
+  rows = rates_map["refRates"]
+  BenchAssert.assert_true(c, is_list(rows) and length(rows) == 4, "ref_rates(#{inspect(label)}) shape")
+  dates = Enum.map(rows, & &1["effectiveDate"])
+  BenchAssert.assert_eq(c, dates, Enum.sort(dates, :desc), "ref_rates(#{inspect(label)}) descending effectiveDate order")
+  BenchAssert.assert_true(c, length(Enum.uniq(dates)) == 4, "ref_rates(#{inspect(label)}) unique dates")
+  BenchAssert.assert_eq(c, round(hd(rows)["percentRate"] * 100), exp_latest_bps, "ref_rates(#{inspect(label)}) latest matches latest_bps")
+
+  for r <- rows do
+    BenchAssert.assert_eq(c, r["type"], exp_type, "ref_rates(#{inspect(label)}) type")
+    BenchAssert.assert_true(
+      c,
+      r["percentPercentile1"] < r["percentRate"] and r["percentRate"] < r["percentPercentile99"],
+      "ref_rates(#{inspect(label)}) percentile ordering"
+    )
+  end
+end
 
 for bad_type <- [:libor, :prime, :sonia, :unknown, :SOFR, "sofr", nil, 430] do
   BenchAssert.assert_raises(
@@ -170,12 +189,14 @@ end
 valid_tranches = [{"AAA", 7_000, 110}, {"BBB", 2_000, 240}, {"EQ", 1_000, 600}]
 valid_pool = AbsPool.pool("NEG", 10_000_000, 4)
 
-# Float / nil / negative / non-map principal
+# Float / nil / negative / non-map / struct principal
 for {label, bad_pool} <- [
       {"float principal 100.5", %{"principal_cents" => 100.5}},
       {"float principal 1000.0", %{"principal_cents" => 1_000.0}},
+      {"neg zero principal -0.0", %{"principal_cents" => -0.0}},
       {"nil principal", %{"principal_cents" => nil}},
       {"missing principal", %{}},
+      {"struct pool Date", Date.utc_today()},
       {"non-map pool nil", nil},
       {"non-map pool int", 10_000_000},
       {"negative principal -1", %{"principal_cents" => -1}},
@@ -190,7 +211,7 @@ for {label, bad_pool} <- [
 end
 
 # Non-integer sofr_bps
-for bad_sofr <- [430.5, 430.0, "430", nil, :sofr] do
+for bad_sofr <- [430.5, 430.0, -0.0, "430", nil, :sofr] do
   BenchAssert.assert_raises(
     c,
     ArgumentError,
@@ -207,8 +228,11 @@ for {label, bad_tranches} <- [
       {"sum > 10000", [{"A", 6_000, 100}, {"B", 4_001, 200}]},
       {"empty tranches", []},
       {"float share", [{"A", 5_000.0, 100}, {"B", 5_000, 200}]},
+      {"neg zero share", [{"A", -0.0, 100}, {"B", 10_000, 200}]},
       {"float spread", [{"A", 5_000, 100.5}, {"B", 5_000, 200}]},
       {"whole float spread 100.0", [{"A", 5_000, 100.0}, {"B", 5_000, 200}]},
+      {"neg zero spread", [{"A", 5_000, -0.0}, {"B", 5_000, 200}]},
+      {"improper tranche list", [{"A", 10_000, 100} | :bad]},
       {"malformed tuple", [{"A", 10_000}]}
     ] do
   BenchAssert.assert_raises(
@@ -223,6 +247,10 @@ end
 BenchAssert.assert_true(c, AbsPool.balanced?(valid_pool), "valid pool is balanced")
 BenchAssert.assert_true(c, not AbsPool.balanced?(%{"principal_cents" => 100, "receivables" => [%{"principal_cents" => 99}]}), "unbalanced pool rejected")
 BenchAssert.assert_true(c, not AbsPool.balanced?(%{"principal_cents" => 100.0, "receivables" => []}), "float principal balanced? false")
+BenchAssert.assert_true(c, not AbsPool.balanced?(%{"principal_cents" => -10, "receivables" => [%{"principal_cents" => -10}]}), "negative pool principal balanced? false")
+BenchAssert.assert_true(c, not AbsPool.balanced?(%{"principal_cents" => 100, "receivables" => [%{"principal_cents" => 150}, %{"principal_cents" => -50}]}), "negative receivable balanced? false")
+BenchAssert.assert_true(c, not AbsPool.balanced?(%{"principal_cents" => 100, "receivables" => [Date.utc_today()]}), "struct receivable balanced? false")
+BenchAssert.assert_true(c, not AbsPool.balanced?(%{"principal_cents" => 100, "receivables" => [%{"principal_cents" => 100} | :bad]}), "improper receivables list balanced? false")
 BenchAssert.assert_true(c, not AbsPool.balanced?(nil), "nil balanced? false")
 
 # ---------------------------------------------------------------------------
@@ -250,9 +278,25 @@ all_neg_rows = AbsPool.price(neg_coupon_pool, all_neg_tranches, 430)
 IndependentOracle.verify_price!(c, "ALL-NEG-COUPON", 100, all_neg_tranches, 430, all_neg_rows)
 BenchAssert.assert_eq(c, Enum.map(all_neg_rows, & &1["monthly_interest_cents"]), [-1, 0], "all-neg floor split sums to pool floor(-7000/120000) == -1")
 
+mixed_neg_tranches = [{"A", 3_333, -431}, {"B", 3_333, -431}, {"C", 3_334, 100}]
+mixed_neg_rows = AbsPool.price(neg_coupon_pool, mixed_neg_tranches, 430)
+IndependentOracle.verify_price!(c, "MIXED-NEG-REMAINDER", 100, mixed_neg_tranches, 430, mixed_neg_rows)
+BenchAssert.assert_eq(c, Enum.map(mixed_neg_rows, & &1["monthly_interest_cents"]), [-1, -1, 2], "mixed-neg floor_div shifts +2 remainder to final tranche")
+
+# Term-ordering check: last tranche gets principal & interest remainders
+perm_fwd = AbsPool.price(%{"principal_cents" => 100}, mixed_neg_tranches, 430)
+perm_rev = AbsPool.price(%{"principal_cents" => 100}, Enum.reverse(mixed_neg_tranches), 430)
+BenchAssert.assert_eq(c, Enum.sum(for r <- perm_fwd, do: r["principal_cents"]), Enum.sum(for r <- perm_rev, do: r["principal_cents"]), "total principal invariant under tranche permutation")
+BenchAssert.assert_eq(c, List.last(perm_fwd)["monthly_interest_cents"], 2, "forward ordering gives +2 remainder to C")
+BenchAssert.assert_eq(c, List.last(perm_rev)["monthly_interest_cents"], 1, "reversed ordering gives +1 remainder to A")
+
 extreme_spread_tranches = [{"A", 4_000, -10_000}, {"B", 4_000, 100_000}, {"C", 2_000, -430}]
 extreme_spread_rows = AbsPool.price(valid_pool, extreme_spread_tranches, 430)
 IndependentOracle.verify_price!(c, "EXTREME-SPREAD", valid_pool["principal_cents"], extreme_spread_tranches, 430, extreme_spread_rows)
+
+huge_signed_tranches = [{"A", 5_000, Integer.pow(10, 50)}, {"B", 5_000, -Integer.pow(10, 50)}]
+huge_signed_rows = AbsPool.price(valid_pool, huge_signed_tranches, 430)
+IndependentOracle.verify_price!(c, "HUGE-SIGNED-SPREAD", valid_pool["principal_cents"], huge_signed_tranches, 430, huge_signed_rows)
 
 neg_sofr_rows = AbsPool.price(valid_pool, valid_tranches, -500)
 IndependentOracle.verify_price!(c, "NEG-SOFR", valid_pool["principal_cents"], valid_tranches, -500, neg_sofr_rows)
@@ -300,10 +344,25 @@ workloads =
 
     n_rec = rem(i, 12) + 1
     pool = if principal_cents > 0, do: AbsPool.pool("P#{i}", principal_cents, n_rec), else: %{"type" => "PoolBackedSecurity", "pool_id" => "P#{i}", "principal_cents" => 0, "receivables" => []}
-    tranches = Enum.at(tranche_schedules, rem(i, length(tranche_schedules)))
-    rate = Enum.at(rates, rem(i, length(rates)))
+    sched_idx = rem(i, length(tranche_schedules))
+    rate_idx = rem(div(i, length(tranche_schedules)), length(rates))
+    tranches = Enum.at(tranche_schedules, sched_idx)
+    rate = Enum.at(rates, rate_idx)
     {pool, tranches, rate}
   end
+
+# Verify all 36 (schedule, rate) pairs are exercised (no co-periodicity blind spot)
+covered_pairs =
+  for i <- 0..(n_runs - 1), into: MapSet.new() do
+    {rem(i, length(tranche_schedules)), rem(div(i, length(tranche_schedules)), length(rates))}
+  end
+
+BenchAssert.assert_eq(
+  c,
+  MapSet.size(covered_pairs),
+  length(tranche_schedules) * length(rates),
+  "workload must cover full (schedule x rate) cartesian grid"
+)
 
 # Verify pool balancing for all positive pools before timing
 for {pool, _, _} <- workloads do
@@ -354,6 +413,7 @@ batch_ops_per_sec =
     t0 = :erlang.monotonic_time(:nanosecond)
     Enum.each(workloads, fn {pool, tranches, rate} -> AbsPool.price(pool, tranches, rate) end)
     elapsed_ns = :erlang.monotonic_time(:nanosecond) - t0
+    BenchAssert.assert_true(c, elapsed_ns > 0, "batch elapsed_ns must be > 0")
     n_runs / (elapsed_ns / 1_000_000_000.0)
   end
 

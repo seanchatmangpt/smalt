@@ -345,9 +345,41 @@ defmodule TreasuryBench do
     eq!(Iso20022.parse_camt053(:bad), {:error, :invalid_xml}, "parse_camt053 rejects non-binary")
 
     # Exact integer parse_amt checks
-    eq!(Iso20022.parse_amt("0.00"), 0, "parse_amt 0.00")
-    eq!(Iso20022.parse_amt("42"), 4200, "parse_amt whole")
-    eq!(Iso20022.parse_amt("999999999.99"), 99_999_999_999, "parse_amt large exact")
+    eq!(Iso20022.parse_amt("0.00"), {:ok, 0}, "parse_amt 0.00")
+    eq!(Iso20022.parse_amt("42"), {:ok, 4200}, "parse_amt whole")
+    eq!(Iso20022.parse_amt("999999999.99"), {:ok, 99_999_999_999}, "parse_amt large exact")
+    eq!(Iso20022.parse_amt(nil), {:error, {:invalid, "Amt"}}, "parse_amt rejects nil")
+    eq!(Iso20022.parse_amt(123), {:error, {:invalid, "Amt"}}, "parse_amt rejects integer")
+
+    # Malformed amounts must return exact {:error, {:invalid, "Amt"}} across parse_amt, parse_pacs008, parse_camt053
+    bad_amts = ["1.5", "1.234", "abc", "", "-1.00", "+1.00", "12.ab"]
+
+    for bad <- bad_amts do
+      eq!(Iso20022.parse_amt(bad), {:error, {:invalid, "Amt"}}, "parse_amt rejects #{inspect(bad)}")
+
+      bad_pacs =
+        "<MsgId>M1</MsgId><EndToEndId>E1</EndToEndId>" <>
+          "<IntrBkSttlmAmt Ccy=\"USD\">#{bad}</IntrBkSttlmAmt>" <>
+          "<Dbtr><Nm>A</Nm></Dbtr><Cdtr><Nm>B</Nm></Cdtr>" <>
+          "<DbtrAgt><MmbId>021000021</MmbId></DbtrAgt><CdtrAgt><MmbId>011000015</MmbId></CdtrAgt>"
+
+      eq!(Iso20022.parse_pacs008(bad_pacs), {:error, {:invalid, "Amt"}}, "parse_pacs008 rejects malformed amt #{inspect(bad)}")
+
+      bad_camt = "<Ntry><Amt Ccy=\"USD\">#{bad}</Amt><CdtDbtInd>CRDT</CdtDbtInd><EndToEndId>E1</EndToEndId></Ntry>"
+      eq!(Iso20022.parse_camt053(bad_camt), {:error, {:invalid, "Amt"}}, "parse_camt053 rejects malformed amt #{inspect(bad)}")
+    end
+
+    # Multi-entry camt.053 must halt on a malformed second entry rather than dropping it
+    good_then_bad_camt =
+      "<Ntry><Amt Ccy=\"USD\">10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><EndToEndId>E-OK</EndToEndId></Ntry>" <>
+        "<Ntry><Amt Ccy=\"USD\">1.234</Amt><CdtDbtInd>DBIT</CdtDbtInd><EndToEndId>E-BAD</EndToEndId></Ntry>"
+
+    eq!(Iso20022.parse_camt053(good_then_bad_camt), {:error, {:invalid, "Amt"}}, "parse_camt053 halts on malformed 2nd entry")
+
+    # Missing required fields in camt.053 entry must fail closed instead of crashing
+    eq!(Iso20022.parse_camt053("<Ntry><CdtDbtInd>CRDT</CdtDbtInd><EndToEndId>E1</EndToEndId></Ntry>"), {:error, {:missing, "Amt"}}, "camt053 missing Amt")
+    eq!(Iso20022.parse_camt053("<Ntry><Amt Ccy=\"USD\">1.00</Amt><EndToEndId>E1</EndToEndId></Ntry>"), {:error, {:missing, "CdtDbtInd"}}, "camt053 missing CdtDbtInd")
+    eq!(Iso20022.parse_camt053("<Ntry><Amt Ccy=\"USD\">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd></Ntry>"), {:error, {:missing, "EndToEndId"}}, "camt053 missing EndToEndId")
 
     a_camt = assertion_count() - a_iso
 

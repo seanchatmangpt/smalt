@@ -103,6 +103,34 @@ defmodule GcpStorageWormBench do
 
     failures = if match?({:fail, _, _}, res1), do: [res1 | failures], else: failures
 
+    # 1b. set_object_hold rejects non-map opts and unknown keys (400, no crash, no silent pass)
+    res1b =
+      run_step("set_object_hold rejects non-map opts and unknown keys (400)", fn ->
+        {:ok, st1b, _} = Storage.put_object(st, bucket, "obj-hold-opts", "v1")
+
+        for bad_opts <- [nil, [], [temporary_hold: true], "true", 123] do
+          assert_400(
+            Storage.set_object_hold(st1b, bucket, "obj-hold-opts", bad_opts),
+            "non-map hold opts #{inspect(bad_opts)}"
+          )
+        end
+
+        for bad_map <- [
+              %{"temporaryHold" => true},
+              %{"eventBasedHold" => true},
+              %{temp_hold: true},
+              %{foo: true},
+              %{temporary_hold: true, extra: false}
+            ] do
+          assert_400(
+            Storage.set_object_hold(st1b, bucket, "obj-hold-opts", bad_map),
+            "unknown key(s) in hold opts #{inspect(bad_map)}"
+          )
+        end
+      end)
+
+    failures = if match?({:fail, _, _}, res1b), do: [res1b | failures], else: failures
+
     # 2. event_based_hold sticky on overwrite, independent of temporary_hold, blocks overwrite/delete/compose
     res2 =
       run_step("event_based_hold sticky + independent + blocks overwrite/delete/compose-dest (403)", fn ->
@@ -303,6 +331,36 @@ defmodule GcpStorageWormBench do
       end)
 
     failures = if match?({:fail, _, _}, res6), do: [res6 | failures], else: failures
+
+    # 6b. compose validates dest/sources (400), blocks held self-dest (403), preserves held source
+    res6b =
+      run_step("compose rejects empty dest/invalid sources (400) + blocks held self-dest (403) + preserves held source", fn ->
+        {:ok, st_c, _} = Storage.set_object_hold(st, bucket, "src-a", %{temporary_hold: true})
+
+        assert_400(
+          Storage.compose(st_c, bucket, "", [%{"name" => "src-a"}]),
+          "compose with empty destination"
+        )
+        assert_400(
+          Storage.compose(st_c, bucket, "dest-bad", nil),
+          "compose with non-list sources"
+        )
+        assert_400(
+          Storage.compose(st_c, bucket, "dest-bad", ["src-a"]),
+          "compose with non-map source entry"
+        )
+        assert_403(
+          Storage.compose(st_c, bucket, "src-a", [%{"name" => "src-a"}, %{"name" => "src-b"}]),
+          "compose self-dest under temporary_hold"
+        )
+
+        {:ok, st_c2, composed} = Storage.compose(st_c, bucket, "dest-from-held", [%{"name" => "src-a"}, %{"name" => "src-b"}])
+        assert!(composed.data == "alpha-beta", "composed data mismatch")
+        {:ok, src_after} = Storage.get_object(st_c2, bucket, "src-a")
+        assert!(src_after.temporary_hold == true, "held source must remain held after compose")
+      end)
+
+    failures = if match?({:fail, _, _}, res6b), do: [res6b | failures], else: failures
 
     failures
   end
