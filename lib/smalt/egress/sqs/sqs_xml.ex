@@ -153,8 +153,6 @@ defmodule Smalt.Egress.Sqs.SqsXml do
   # CreateQueue / SendMessage / empty-payload actions: scalar fields.
   defp result_xml(_action, payload) do
     scalars_to_xml(payload)
-  catch
-    :padding -> ""
   end
 
   defp scalars_to_xml(payload) when is_map(payload) do

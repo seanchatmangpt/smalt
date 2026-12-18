@@ -7,8 +7,9 @@ defmodule Smalt.TaxSanctions.Screening do
 
     list
     |> Enum.flat_map(fn e ->
-      best = [e.name | (Map.get(e, :aliases) || [])] |> Enum.map(&score(q, tokens(&1))) |> Enum.max()
-      if best >= threshold, do: [%{id: e.id, name: e.name, program: e.program, score: best}], else: []
+      entry_name = Map.get(e, :name)
+      best = [entry_name | (Map.get(e, :aliases) || [])] |> Enum.map(&score(q, tokens(&1))) |> Enum.max()
+      if best >= threshold, do: [%{id: e.id, name: entry_name, program: e.program, score: best}], else: []
     end)
     |> Enum.sort_by(&(-&1.score))
   end

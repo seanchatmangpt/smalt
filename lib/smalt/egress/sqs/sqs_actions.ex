@@ -314,6 +314,7 @@ defmodule Smalt.Egress.Sqs.SqsActions do
       opts =
         [message_id: mid]
         |> maybe_sched(now, delay_s)
+        |> put_attrs(attrs)
 
       case QueueStore.enqueue(name, body, opts) do
         {:ok, _} ->

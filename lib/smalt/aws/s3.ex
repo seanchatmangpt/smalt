@@ -217,14 +217,13 @@ defmodule Smalt.AWS.S3 do
         ns = Enum.map(parts, &elem(&1, 0))
 
         cond do
-          parts == [] or ns != Enum.sort(ns) -> err(400, "InvalidPartOrder", "The list of parts was not in ascending order.")
+          parts == [] or ns != Enum.sort(ns) or ns != Enum.uniq(ns) -> err(400, "InvalidPartOrder", "The list of parts was not in ascending order.")
           Enum.any?(parts, fn {n, e} -> u.parts[n] == nil or etag(u.parts[n]) != e end) -> err(400, "InvalidPart", "One or more of the specified parts could not be found.")
           Enum.any?(Enum.drop(ns, -1), fn n -> byte_size(u.parts[n]) < min_part end) -> err(400, "EntityTooSmall", "Your proposed upload is smaller than the minimum allowed object size.")
           true ->
             cur = st.objects[{u.b, u.k}]
 
             with :ok <- worm_guard(cur, opts[:now], :overwrite) do
-              merged_opts = Map.merge(u.opts, opts)
               body = Enum.map_join(ns, "", &u.parts[&1])
               digest = ns |> Enum.map(fn n -> :crypto.hash(:md5, u.parts[n]) end) |> IO.iodata_to_binary() |> then(&:crypto.hash(:md5, &1)) |> Base.encode16(case: :lower)
               o = %{
@@ -234,8 +233,8 @@ defmodule Smalt.AWS.S3 do
                 modified: opts[:now] || now(),
                 content_type: u.opts[:content_type] || "binary/octet-stream",
                 meta: %{},
-                legal_hold: merge_legal_hold(cur, merged_opts),
-                retain_until: merge_retain_until(cur, merged_opts)
+                legal_hold: merge_legal_hold(cur, u.opts) or merge_legal_hold(nil, opts),
+                retain_until: merge_retain_until(%{retain_until: merge_retain_until(cur, u.opts)}, opts)
               }
               {:ok, %{st | objects: Map.put(st.objects, {u.b, u.k}, o), uploads: Map.delete(st.uploads, id)}, o}
             end

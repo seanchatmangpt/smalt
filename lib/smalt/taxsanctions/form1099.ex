@@ -7,6 +7,8 @@ defmodule Smalt.TaxSanctions.Form1099 do
   def nec(%{} = a) do
     with :ok <- req(a, [:payer_tin, :payee_tin, :payee_name, :tax_year, :nonemployee_comp_cents]),
          :ok <- tins(a.payer_tin, a.payee_tin),
+         :ok <- tax_year(a.tax_year),
+         :ok <- payee_name(a.payee_name),
          :ok <- pos(a.nonemployee_comp_cents),
          :ok <- withheld(a, a.nonemployee_comp_cents) do
       {:ok,
@@ -26,6 +28,8 @@ defmodule Smalt.TaxSanctions.Form1099 do
   def k(%{} = a) do
     with :ok <- req(a, [:filer_tin, :payee_tin, :payee_name, :tax_year, :monthly_gross_cents]),
          :ok <- tins(a.filer_tin, a.payee_tin),
+         :ok <- tax_year(a.tax_year),
+         :ok <- payee_name(a.payee_name),
          :ok <- twelve(a.monthly_gross_cents),
          :ok <- months(a.monthly_gross_cents),
          :ok <- withheld(a, Enum.sum(a.monthly_gross_cents)) do
@@ -68,6 +72,15 @@ defmodule Smalt.TaxSanctions.Form1099 do
       _ -> {:error, :bad_withholding}
     end
   end
+
+  defp tax_year(y) when is_integer(y) and y in 1900..2200, do: :ok
+  defp tax_year(_), do: {:error, :bad_tax_year}
+
+  defp payee_name(n) when is_binary(n) do
+    if String.trim(n) != "", do: :ok, else: {:error, :bad_payee_name}
+  end
+
+  defp payee_name(_), do: {:error, :bad_payee_name}
 
   defp pos(n) when is_integer(n) and n >= 0, do: :ok
   defp pos(_), do: {:error, :bad_amount}

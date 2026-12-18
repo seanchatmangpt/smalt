@@ -6,7 +6,11 @@ defmodule Smalt.Erp.Money do
   def to_cents(n) when is_float(n), do: {:error, :binary_float_forbidden}
   def to_cents(nil), do: {:ok, 0}
 
+  @max_raw_amount_bytes 128
   @max_amount_bytes 64
+
+  def to_cents(s) when is_binary(s) and byte_size(s) > @max_raw_amount_bytes,
+    do: {:error, :bad_amount}
 
   def to_cents(s) when is_binary(s) do
     trimmed = String.trim(s)

@@ -184,8 +184,10 @@ defmodule ImplHonesty do
 
   # Determine whether the `:ets.new(...)` call at `start_idx` (0-based) includes `:heir`.
   # Checks the full balanced `:ets.new(...)` call expression spanning multiple lines.
-  # If the call passes a bare variable options argument (e.g. `opts`), also checks
-  # the preceding 15 lines of non-comment code for `{:heir, ...}` / `heir:`.
+  # If the call does not contain a literal `{:heir, ...}` / `heir:` directly, extracts
+  # the second argument (`opts_expr`) and checks whether any variable referenced in it
+  # (e.g. `heir`, `heir_opts`, `opts` built via `case Process.whereis(...) do ... end`)
+  # is bound earlier in the same function to an expression containing `{:heir, ...}` / `heir:`.
   defp ets_call_has_heir?(code_lines, start_idx) do
     call_text = extract_ets_call(code_lines, start_idx)
 
@@ -193,14 +195,87 @@ defmodule ImplHonesty do
       Regex.match?(@heir_re, call_text) ->
         true
 
-      Regex.match?(~r/:ets\.new\s*\([^,]+,\s*[a-z_][a-zA-Z0-9_]*\s*\)/, call_text) ->
-        prev_start = max(start_idx - 15, 0)
-        prev_slice = Enum.slice(code_lines, prev_start, start_idx - prev_start) |> Enum.join("\n")
-        Regex.match?(@heir_re, prev_slice)
-
       true ->
-        false
+        case extract_opts_arg(call_text) do
+          nil ->
+            false
+
+          opts_expr ->
+            vars = extract_identifiers(opts_expr)
+            fn_start = find_enclosing_def(code_lines, start_idx)
+
+            Enum.any?(vars, fn var ->
+              var_bound_with_heir?(code_lines, fn_start, start_idx, var)
+            end)
+        end
     end
+  end
+
+  defp extract_opts_arg(call_text) do
+    case Regex.run(~r/:ets\.new\s*\(/, call_text, return: :index) do
+      [{pos, len}] ->
+        after_open = binary_part(call_text, pos + len, byte_size(call_text) - (pos + len))
+        split_second_arg(after_open, 0, 0, 0, false, false, false)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp split_second_arg("", _p, _b, _c, _in_s, _esc, _found), do: nil
+  defp split_second_arg(<<"\\", r::binary>>, p, b, c, true, false, f), do: split_second_arg(r, p, b, c, true, true, f)
+  defp split_second_arg(<<_::utf8, r::binary>>, p, b, c, true, true, f), do: split_second_arg(r, p, b, c, true, false, f)
+  defp split_second_arg(<<"\"", r::binary>>, p, b, c, s, false, f), do: split_second_arg(r, p, b, c, not s, false, f)
+  defp split_second_arg(<<"(", r::binary>>, p, b, c, false, false, f), do: split_second_arg(r, p + 1, b, c, false, false, f)
+  defp split_second_arg(<<")", _::binary>>, 0, 0, 0, false, false, _f), do: nil
+  defp split_second_arg(<<")", r::binary>>, p, b, c, false, false, f), do: split_second_arg(r, max(p - 1, 0), b, c, false, false, f)
+  defp split_second_arg(<<"[", r::binary>>, p, b, c, false, false, f), do: split_second_arg(r, p, b + 1, c, false, false, f)
+  defp split_second_arg(<<"]", r::binary>>, p, b, c, false, false, f), do: split_second_arg(r, p, max(b - 1, 0), c, false, false, f)
+  defp split_second_arg(<<"{", r::binary>>, p, b, c, false, false, f), do: split_second_arg(r, p, b, c + 1, false, false, f)
+  defp split_second_arg(<<"}", r::binary>>, p, b, c, false, false, f), do: split_second_arg(r, p, b, max(c - 1, 0), false, false, f)
+
+  defp split_second_arg(<<",", rest::binary>>, 0, 0, 0, false, false, false) do
+    rest
+  end
+
+  defp split_second_arg(<<_::utf8, r::binary>>, p, b, c, s, false, f) do
+    split_second_arg(r, p, b, c, s, false, f)
+  end
+
+  defp extract_identifiers(expr) do
+    Regex.scan(~r/(?<![:\w@])[a-z_][a-zA-Z0-9_]*\b/, expr)
+    |> List.flatten()
+    |> Enum.reject(&(&1 in ["true", "false", "nil", "and", "or", "not", "do", "end", "if", "else", "case", "when", "fn"]))
+    |> Enum.uniq()
+  end
+
+  defp find_enclosing_def(code_lines, start_idx) do
+    min_idx = max(start_idx - 80, 0)
+
+    Enum.find_value(start_idx..min_idx//-1, min_idx, fn i ->
+      line = Enum.at(code_lines, i, "")
+      if Regex.match?(~r/^\s*defp?\s+/, line), do: i, else: nil
+    end)
+  end
+
+  defp var_bound_with_heir?(_code_lines, fn_start, call_idx, _var) when fn_start >= call_idx do
+    false
+  end
+
+  defp var_bound_with_heir?(code_lines, fn_start, call_idx, var) do
+    assign_re = Regex.compile!("^\\s*#{Regex.escape(var)}\\s*=(?!=)")
+
+    Enum.any?(fn_start..(call_idx - 1), fn i ->
+      line = Enum.at(code_lines, i, "")
+
+      if Regex.match?(assign_re, line) do
+        slice_end = min(i + 15, call_idx)
+        rhs = Enum.slice(code_lines, i, slice_end - i) |> Enum.join("\n")
+        Regex.match?(@heir_re, rhs)
+      else
+        false
+      end
+    end)
   end
 
   defp extract_ets_call(code_lines, start_idx) do

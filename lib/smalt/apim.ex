@@ -252,18 +252,12 @@ defmodule Smalt.Apim do
           table = ensure_table()
           window = div(System.system_time(:second), window_s)
           ets_key = {scope, conn.remote_ip, window}
+          count = :ets.update_counter(table, ets_key, {2, 1}, {ets_key, 0})
 
-          count =
-            case :ets.lookup(table, ets_key) do
-              [{_, n}] -> n
-              [] -> 0
-            end
-
-          if count >= limit do
+          if count > limit do
             {:refuse, 429, "TooManyRequests",
-             "Rate limit exceeded: #{count + 1} requests > limit #{limit} in window"}
+             "Rate limit exceeded: #{count} requests > limit #{limit} in window"}
           else
-            :ets.insert(table, {ets_key, count + 1})
             prune_previous_windows(table, scope, window)
             :ok
           end
@@ -367,9 +361,15 @@ defmodule Smalt.Apim do
     body = Jason.encode!(%{"error" => %{"code" => code, "message" => msg}})
 
     conn
-    |> put_resp_header("retry-after", "1")
+    |> maybe_put_retry_after(status)
     |> put_resp_content_type("application/json")
     |> send_resp(status, body)
     |> halt()
   end
+
+  defp maybe_put_retry_after(conn, status) when status in [429, 503] do
+    put_resp_header(conn, "retry-after", "1")
+  end
+
+  defp maybe_put_retry_after(conn, _status), do: conn
 end

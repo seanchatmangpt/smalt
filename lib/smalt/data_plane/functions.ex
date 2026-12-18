@@ -82,7 +82,9 @@ defmodule Smalt.DataPlane.Functions do
 
       case Store.get(@table, key) do
         {:ok, existing} ->
-          {:ok, merge_update(existing, body), false}
+          site = merge_update(existing, body)
+          Store.put(@table, key, site)
+          {:ok, site, false}
 
         :error ->
           site = new_site(sub, rg, name, body)

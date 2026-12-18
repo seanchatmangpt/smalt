@@ -289,7 +289,7 @@ defmodule Smalt.Integration.AzureCacheTest do
 
     spec = AzureCache.cache_child_spec(account)
     assert {Cachex, :start_link, [name, [transactions: true]]} = spec.start
-    assert name == String.to_atom("smalt_azure_cache_" <> account)
+    assert name == :smalt_azure_cache_shared
   end
 
   # -- ARM control-plane face ------------------------------------------------------------

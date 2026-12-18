@@ -24,7 +24,7 @@ defmodule Smalt.ErpTest do
   end
 
   test "money parses to integer cents without float drift" do
-    assert {:ok, 1010} = Money.to_cents(10.1)
+    assert {:error, :binary_float_forbidden} = Money.to_cents(10.1)
     assert {:ok, 1} = Money.to_cents("0.01")
     assert {:error, :bad_amount} = Money.to_cents("1e3")
   end

@@ -26,12 +26,15 @@ defmodule Smalt.Treasury.Iso20022 do
   def amt(cents) when is_integer(cents) and cents >= 0,
     do: "#{div(cents, 100)}.#{cents |> rem(100) |> Integer.to_string() |> String.pad_leading(2, "0")}"
 
-  def parse_amt(s) do
-    case String.split(s, ".") do
-      [w] -> String.to_integer(w) * 100
-      [w, f] when byte_size(f) == 2 -> String.to_integer(w) * 100 + String.to_integer(f)
+  def parse_amt(s) when is_binary(s) do
+    case Regex.run(~r/\A([0-9]+)(?:\.([0-9]{2}))?\z/, s) do
+      [_, w] -> {:ok, String.to_integer(w) * 100}
+      [_, w, f] -> {:ok, String.to_integer(w) * 100 + String.to_integer(f)}
+      nil -> {:error, {:invalid, "Amt"}}
     end
   end
+
+  def parse_amt(_), do: {:error, {:invalid, "Amt"}}
 
   @doc "p: msg_id, created_at, debtor{name,account,routing}, creditor{...}, amount_cents, end_to_end_id, currency"
   def pacs008(p) do
@@ -117,8 +120,8 @@ defmodule Smalt.Treasury.Iso20022 do
   end
 
   defp attr_amt(xml, t) do
-    case Regex.run(~r|<#{t} Ccy="[A-Z]{3}">([0-9]+\.[0-9]{2})</#{t}>|, xml) do
-      [_, v] -> {:ok, parse_amt(v)}
+    case Regex.run(~r|<#{t} Ccy="[A-Z]{3}">([^<]*)</#{t}>|, xml) do
+      [_, v] -> parse_amt(v)
       _ -> {:error, {:missing, t}}
     end
   end

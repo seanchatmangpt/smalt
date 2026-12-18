@@ -204,6 +204,12 @@ defmodule Smalt.Store.Partition do
 
   # The four serialized ops; the facade routed the message here via
   # phash2(table, 16), so all ops for table t serialize on this worker.
+  #
+  # WAL ordering (TTV-4/TTV-5): every successful mutation journals BEFORE
+  # applying to ETS (matching Smalt.Store.put/3 and delete/2). The lookup
+  # precondition is checked first so rejected :conflict / :exists calls never
+  # journal, and journal_mutation/4 is fail-safe (always returns :ok), making
+  # journal-before-ETS rollback-free.
 
   @impl true
   def handle_call({:next_seq, table, key, seed_fun}, _from, state) do
@@ -218,14 +224,14 @@ defmodule Smalt.Store.Partition do
     reply =
       case look do
         [{^key, ^expect}] ->
-          :ets.insert(table, {key, new})
-
           Smalt.Store.journal_mutation(
             Smalt.Store.journal_evt_put(),
             table,
             key,
             :erlang.term_to_binary(new)
           )
+
+          :ets.insert(table, {key, new})
 
           :ok
 
@@ -240,14 +246,14 @@ defmodule Smalt.Store.Partition do
     reply =
       case :ets.lookup(table, key) do
         [] ->
-          :ets.insert(table, {key, value})
-
           Smalt.Store.journal_mutation(
             Smalt.Store.journal_evt_put(),
             table,
             key,
             :erlang.term_to_binary(value)
           )
+
+          :ets.insert(table, {key, value})
 
           :ok
 
@@ -262,8 +268,8 @@ defmodule Smalt.Store.Partition do
     reply =
       case :ets.lookup(table, check_key) do
         [{^check_key, ^expect}] ->
-          :ets.delete(table, check_key)
           Smalt.Store.journal_mutation(Smalt.Store.journal_evt_delete(), table, check_key, <<>>)
+          :ets.delete(table, check_key)
           :ok
 
         _ ->
@@ -277,7 +283,6 @@ defmodule Smalt.Store.Partition do
     case :ets.lookup(table, key) do
       [{^key, n}] when is_integer(n) ->
         seq = n + 1
-        :ets.insert(table, {key, seq})
 
         Smalt.Store.journal_mutation(
           Smalt.Store.journal_evt_put(),
@@ -285,12 +290,13 @@ defmodule Smalt.Store.Partition do
           key,
           :erlang.term_to_binary(seq)
         )
+
+        :ets.insert(table, {key, seq})
 
         seq
 
       _ ->
         seq = seed_fun.() + 1
-        :ets.insert(table, {key, seq})
 
         Smalt.Store.journal_mutation(
           Smalt.Store.journal_evt_put(),
@@ -298,6 +304,8 @@ defmodule Smalt.Store.Partition do
           key,
           :erlang.term_to_binary(seq)
         )
+
+        :ets.insert(table, {key, seq})
 
         seq
     end
