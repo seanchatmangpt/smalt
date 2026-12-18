@@ -21,11 +21,11 @@
     "../ggen-marketplace/packs/smalt-substrate-pack/templates/config.ex.eex=>lib/smalt/config.ex": {
       "out_template": "lib/smalt/config.ex",
       "outputs": {
-        "/Users/sac/smalt/lib/smalt/config.ex": "sha256:0380b0b17fd44e7715ac39e52c3a8a925aeadfb9ac96fcae5b11d4c16b276058"
+        "/Users/sac/smalt/lib/smalt/config.ex": "sha256:f05c4273260676421d8f5de27b7363254c518471777ea54189c9ba3e94d2017f"
       },
       "pack_dir": "../ggen-marketplace/packs/smalt-substrate-pack",
       "template": "../ggen-marketplace/packs/smalt-substrate-pack/templates/config.ex.eex",
-      "updated_at": "2026-10-30T23:27:50.877890Z"
+      "updated_at": "2026-12-18T00:41:21.671229Z"
     },
     "../ggen-marketplace/packs/smalt-substrate-pack/templates/defaults.ex.eex=>tmp/defaults_projected.ex": {
       "out_template": "tmp/defaults_projected.ex",
@@ -57,11 +57,11 @@
     "../ggen-marketplace/packs/smalt-substrate-pack/templates/store_tables.ex.eex=>lib/smalt/store_tables.ex": {
       "out_template": "lib/smalt/store_tables.ex",
       "outputs": {
-        "/Users/sac/smalt/lib/smalt/store_tables.ex": "sha256:5542f039b86edbd16ab7828990bb2013512ead77b15f4f525f8011e7f9f553c1"
+        "/Users/sac/smalt/lib/smalt/store_tables.ex": "sha256:495f1f48f9f1547864c3ae1c38839f597baacbd153f09c1071bc168a569449f1"
       },
       "pack_dir": "../ggen-marketplace/packs/smalt-substrate-pack",
       "template": "../ggen-marketplace/packs/smalt-substrate-pack/templates/store_tables.ex.eex",
-      "updated_at": "2026-11-14T19:45:49.501217Z"
+      "updated_at": "2026-12-18T00:41:19.399765Z"
     },
     "/Users/sac/ggen-marketplace/packs/ash-extension-pack/templates/extension.ex.tmpl=>/Users/sac/smalt/lib/smalt/ash_extension/generated_extension.ex": {
       "out_template": "/Users/sac/smalt/lib/smalt/ash_extension/generated_extension.ex",

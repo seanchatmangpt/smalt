@@ -26,7 +26,7 @@ defmodule Smalt.StoreTables do
 
   Replay identity is fenced by test/store_tables_replay_identity_test.exs;
   coverage of every :smalt_ atom referenced in lib/ is fenced by the same
-  test (verify/store-shadow-tables.unbound.rq encodes the ontology side).
+  test (verify/store_shadow_tables.unbound.rq encodes the ontology side).
   """
 
   # Canonical ordering: rows are sorted by tableName at render time so the
@@ -228,6 +228,9 @@ defmodule Smalt.StoreTables do
     # tuple | Smalt.DataPlane.BlobSoftDelete | shadow (owner-managed, never swept)
     :smalt_blob_soft_deleted,
 
+    # tuple | Smalt.DataPlane.Blob.UserDelegationKey | shadow (owner-managed, never swept)
+    :smalt_blob_udk,
+
     # tuple | Smalt.DataPlane.BlobSoftDelete | shadow (owner-managed, never swept)
     :smalt_blob_versions,
 
@@ -248,6 +251,9 @@ defmodule Smalt.StoreTables do
 
     # tuple | Smalt.DataPlane.Cosmos | shadow (owner-managed, never swept)
     :smalt_cosmos_ru,
+
+    # tuple | Smalt.Auth.CosmosRbac | shadow (owner-managed, never swept)
+    :smalt_cosmos_sql_role_assignments,
 
     # tuple | Smalt.DataPlane.CosmosAuthz | shadow (owner-managed, never swept)
     :smalt_cosmos_users,
@@ -282,6 +288,9 @@ defmodule Smalt.StoreTables do
     # tuple | Smalt.DataPlane.FileShare | shadow (owner-managed, never swept)
     :smalt_file_shares,
 
+    # binaryPrefix | Smalt.Egress.GraphRoutes | shadow (owner-managed, never swept)
+    :smalt_graph_users,
+
     # tuple | Smalt.Messaging.PartitionLog | shadow (owner-managed, never swept)
     :smalt_kafka_batches,
 
@@ -311,6 +320,9 @@ defmodule Smalt.StoreTables do
 
     # tuple | Smalt.Messaging.OffsetJournal | shadow (owner-managed, never swept)
     :smalt_offset_checkpoints_dets,
+
+    # binaryPrefix | Smalt.Identity.OidcIdp | shadow (owner-managed, never swept)
+    :smalt_oidc_clients,
 
     # binaryPrefix | Smalt.Identity.OidcCodeStore | shadow (owner-managed, never swept)
     :smalt_oidc_codes,
@@ -374,6 +386,9 @@ defmodule Smalt.StoreTables do
 
     # tuple | Smalt.Egress.ThrottlePlug | shadow (owner-managed, never swept)
     :smalt_throttle_buckets,
+
+    # tuple | Smalt.Treasury.Store | shadow (owner-managed, never swept)
+    :smalt_treasury,
 
     # binaryPrefix | Smalt.DataPlane.Certificates | shadow (owner-managed, never swept)
     :smalt_vault_certificates,
@@ -703,6 +718,14 @@ defmodule Smalt.StoreTables do
         persisted: false,
         ordered_set: false
       },
+      :smalt_blob_udk => %{
+        key_shape: "tuple",
+        owner_module: "Smalt.DataPlane.Blob.UserDelegationKey",
+        sweep_strategy: "none",
+        metadata_only: false,
+        persisted: false,
+        ordered_set: false
+      },
       :smalt_blob_versions => %{
         key_shape: "tuple",
         owner_module: "Smalt.DataPlane.BlobSoftDelete",
@@ -786,6 +809,14 @@ defmodule Smalt.StoreTables do
       :smalt_cosmos_ru => %{
         key_shape: "tuple",
         owner_module: "Smalt.DataPlane.Cosmos",
+        sweep_strategy: "none",
+        metadata_only: false,
+        persisted: false,
+        ordered_set: false
+      },
+      :smalt_cosmos_sql_role_assignments => %{
+        key_shape: "tuple",
+        owner_module: "Smalt.Auth.CosmosRbac",
         sweep_strategy: "none",
         metadata_only: false,
         persisted: false,
@@ -911,6 +942,14 @@ defmodule Smalt.StoreTables do
         persisted: false,
         ordered_set: false
       },
+      :smalt_graph_users => %{
+        key_shape: "binaryPrefix",
+        owner_module: "Smalt.Egress.GraphRoutes",
+        sweep_strategy: "none",
+        metadata_only: false,
+        persisted: false,
+        ordered_set: false
+      },
       :smalt_kafka_batches => %{
         key_shape: "tuple",
         owner_module: "Smalt.Messaging.PartitionLog",
@@ -1010,6 +1049,14 @@ defmodule Smalt.StoreTables do
       :smalt_offset_checkpoints_dets => %{
         key_shape: "tuple",
         owner_module: "Smalt.Messaging.OffsetJournal",
+        sweep_strategy: "none",
+        metadata_only: false,
+        persisted: false,
+        ordered_set: false
+      },
+      :smalt_oidc_clients => %{
+        key_shape: "binaryPrefix",
+        owner_module: "Smalt.Identity.OidcIdp",
         sweep_strategy: "none",
         metadata_only: false,
         persisted: false,
@@ -1314,6 +1361,14 @@ defmodule Smalt.StoreTables do
       :smalt_throttle_buckets => %{
         key_shape: "tuple",
         owner_module: "Smalt.Egress.ThrottlePlug",
+        sweep_strategy: "none",
+        metadata_only: false,
+        persisted: false,
+        ordered_set: false
+      },
+      :smalt_treasury => %{
+        key_shape: "tuple",
+        owner_module: "Smalt.Treasury.Store",
         sweep_strategy: "none",
         metadata_only: false,
         persisted: false,

@@ -14,7 +14,7 @@ defmodule Smalt.StoreTablesReplayIdentityTest do
   2. **Coverage (the fence)** — every `:smalt_` atom referenced in `lib/`
      must be a row of the projected registry (owned or shadow). The
      ontology-side complement (every smalt:dataPlaneTable literal has a
-     StoreTable row) is `verify/store-shadow-tables.unbound.rq`, run here
+     StoreTable row) is `verify/store_shadow_tables.unbound.rq`, run here
      through the same graphlaw engine: zero rows live, and the gate must
      FIRE on a mutated ontology copy (drop the `st-smalt_blob_policy`
      StoreTable individual -> exactly 1 row) — a gate that cannot fire is
@@ -37,7 +37,7 @@ defmodule Smalt.StoreTablesReplayIdentityTest do
 
   @pack_dir "../ggen-marketplace/packs/smalt-substrate-pack"
   @artifact "lib/smalt/store_tables.ex"
-  @verify_query @pack_dir <> "/verify/store-shadow-tables.unbound.rq"
+  @verify_query @pack_dir <> "/verify/store_shadow_tables.unbound.rq"
 
   # ---- equivalence witness (step 7): frozen at the swap ---------------------
   @hand_written_tables ~w(
@@ -116,7 +116,7 @@ defmodule Smalt.StoreTablesReplayIdentityTest do
     assert ["0", fired] = out_path |> File.read!() |> String.trim() |> String.split(" ")
 
     assert String.to_integer(fired) >= 1, """
-    non-vacuity FAILURE: expected verify/store-shadow-tables.unbound.rq
+    non-vacuity FAILURE: expected verify/store_shadow_tables.unbound.rq
     to return 0 rows on the live ontology and >= 1 row on a mutated copy
     (st-smalt_blob_policy StoreTable individual dropped). A coverage gate
     that cannot fire is the failure, not a pass.
@@ -138,7 +138,8 @@ defmodule Smalt.StoreTablesReplayIdentityTest do
     # tables: typed refusal reasons (admission_gate/shacl_admission), a Plug
     # conn.private key, and the `:smalt_q_*` wildcard in a comment.
     non_table_atoms =
-      MapSet.new(~w(smalt_q_ smalt_engine_drift smalt_graphlaw_engine_absent
+      MapSet.new(~w(smalt_q_ smalt_body_too_large smalt_h08_ledger
+        smalt_engine_drift smalt_graphlaw_engine_absent
         smalt_graphlaw_engine_error smalt_graphlaw_engine_unpinned smalt_json_stream_acc
         smalt_json_stream_count smalt_json_stream_mode smalt_json_stream_values
         smalt_no_receipt smalt_oversize smalt_payload_mismatch
@@ -161,10 +162,12 @@ defmodule Smalt.StoreTablesReplayIdentityTest do
     """
 
     # The registry must not be trivially empty either (anti-vacuity on this
-    # test itself): the census is 116 atoms (35 owned + 81 shadow; v26.11.14 registered the 62
-    # previously unowned shadow atoms that the coverage sweep above lists).
+    # test itself): the census is 121 atoms (35 owned + 86 shadow; v26.11.14 registered the 62
+    # previously unowned shadow atoms; W51 registered the 5 owner-managed
+    # shadow tables: blob_udk, cosmos_sql_role_assignments, graph_users,
+    # oidc_clients, treasury).
     assert length(Smalt.StoreTables.table_names()) == 35
-    assert length(Smalt.StoreTables.shadow_tables()) == 81
+    assert length(Smalt.StoreTables.shadow_tables()) == 86
   end
 
   test "generated lists equal the hand-written lists they replaced (step 7 witness)" do
