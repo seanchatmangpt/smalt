@@ -233,9 +233,7 @@ defmodule Smalt.Monitor.Metrics do
       # Post-boot table loss must never kill a request process (log-and-drop,
       # same law as RollingCounters post-boot).
       ArgumentError ->
-        require Logger
-
-        Logger.warning(
+        warn_table_missing_throttled(
           "Monitor.Metrics table missing post-boot; dropping metric sample " <>
             "(resource=#{resource} metric=#{metric})"
         )
@@ -266,9 +264,7 @@ defmodule Smalt.Monitor.Metrics do
     rescue
       # Same log-and-drop law as record/4 — never silent (BK-ARM4).
       ArgumentError ->
-        require Logger
-
-        Logger.warning(
+        warn_table_missing_throttled(
           "Monitor.Metrics table missing post-boot; dropping merged sample " <>
             "(resource=#{elem(key, 0)} metric=#{elem(key, 1)})"
         )
@@ -314,6 +310,18 @@ defmodule Smalt.Monitor.Metrics do
   end
 
   defp now_ms, do: System.system_time(:millisecond)
+
+  defp warn_table_missing_throttled(msg) do
+    minute = div(now_ms(), @minute)
+
+    if :persistent_term.get({__MODULE__, :last_missing_warn_minute}, nil) != minute do
+      :persistent_term.put({__MODULE__, :last_missing_warn_minute}, minute)
+      require Logger
+      Logger.warning(msg)
+    end
+
+    :ok
+  end
 
   # -- GenServer: table ownership + prune tick -----------------------------------
 

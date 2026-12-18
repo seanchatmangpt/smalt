@@ -76,7 +76,7 @@ defmodule Smalt.Plane.DataSupervisor do
       )
     ] ++ egress_tls_child() ++ aoq_child()
 
-    Supervisor.init(children, strategy: :rest_for_one, max_restarts: 5, max_seconds: 5)
+    Supervisor.init(children, strategy: :rest_for_one, max_restarts: 10, max_seconds: 5)
   end
 
   @doc """

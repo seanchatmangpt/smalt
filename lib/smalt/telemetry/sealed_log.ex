@@ -28,9 +28,13 @@ defmodule Smalt.Telemetry.SealedLog do
   """
 
   use GenServer
+  require Logger
 
   @magic "SMALT-SEALED:"
   @header_bytes 8
+  @max_queue_len 10_000
+  @shed_log_interval_ms 5_000
+  @shed_log_key {__MODULE__, :last_shed_log_ms}
 
   @type frame :: %{offset: non_neg_integer(), payload: binary()}
 
@@ -59,9 +63,50 @@ defmodule Smalt.Telemetry.SealedLog do
   Emit one event: cast-only, returns `:ok` without ever touching the file
   in the caller's process. Payload is any term Jason can encode (a map
   with string keys is the lawful shape).
+
+  Bounded backpressure: if the sink mailbox length reaches
+  `:sealed_log_max_queue_len` (default `#{@max_queue_len}`), sheds the event
+  with `{:error, :overloaded}`, emits `[:smalt, :telemetry, :sealed_log, :shed]`
+  telemetry, and logs a throttled warning.
   """
-  @spec emit(GenServer.server(), term()) :: :ok
-  def emit(server \\ __MODULE__, payload), do: GenServer.cast(server, {:event, payload})
+  @spec emit(GenServer.server(), term()) :: :ok | {:error, :overloaded}
+  def emit(server \\ __MODULE__, payload) do
+    cap = Application.get_env(:smalt, :sealed_log_max_queue_len, @max_queue_len)
+
+    case GenServer.whereis(server) do
+      pid when is_pid(pid) ->
+        case Process.info(pid, :message_queue_len) do
+          {:message_queue_len, qlen} when qlen >= cap ->
+            :telemetry.execute(
+              [:smalt, :telemetry, :sealed_log, :shed],
+              %{count: 1, queue_len: qlen},
+              %{server: server}
+            )
+
+            log_shed_throttled(qlen, cap)
+            {:error, :overloaded}
+
+          _ ->
+            GenServer.cast(pid, {:event, payload})
+        end
+
+      nil ->
+        GenServer.cast(server, {:event, payload})
+    end
+  end
+
+  defp log_shed_throttled(qlen, cap) do
+    now = :erlang.monotonic_time(:millisecond)
+    last = :persistent_term.get(@shed_log_key, now - @shed_log_interval_ms - 1)
+
+    if now - last >= @shed_log_interval_ms do
+      :persistent_term.put(@shed_log_key, now)
+
+      Logger.warning(
+        "[sealed_log] mailbox overloaded (#{qlen}/#{cap}); shedding event"
+      )
+    end
+  end
 
   @doc """
   Seal the log: flush boundary. Writes the sentinel frame and returns

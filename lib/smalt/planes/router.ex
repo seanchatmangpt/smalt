@@ -59,21 +59,24 @@ defmodule Smalt.Planes.Router do
     super(conn, opts)
   end
 
+  @twilio_store_name __MODULE__.TwilioStore
+
   @doc "Lazily started shared Twilio store, used when `twilio: [store:]` is absent."
   def twilio_store do
-    case :persistent_term.get({__MODULE__, :twilio_store}, nil) do
-      pid when is_pid(pid) ->
-        if Process.alive?(pid), do: pid, else: start_twilio_store()
-
-      _ ->
-        start_twilio_store()
+    case Process.whereis(@twilio_store_name) do
+      pid when is_pid(pid) -> pid
+      nil -> start_twilio_store()
     end
   end
 
   defp start_twilio_store do
-    {:ok, pid} = Agent.start(fn -> %{numbers: [], messages: [], calls: [], events: []} end)
-    :persistent_term.put({__MODULE__, :twilio_store}, pid)
-    pid
+    case Agent.start(
+           fn -> %{numbers: [], messages: [], calls: [], events: []} end,
+           name: @twilio_store_name
+         ) do
+      {:ok, pid} -> pid
+      {:error, {:already_started, pid}} -> pid
+    end
   end
 
   forward("/treasury", to: Smalt.Treasury.Router)

@@ -6,21 +6,32 @@ defmodule Smalt.GCP.IAM do
   """
   alias Smalt.GCP.Identity
 
+  @lock_retries 50
+
   @roles %{
     "roles/viewer" => ~w(resourcemanager.projects.get iam.serviceAccounts.get iam.serviceAccounts.list),
     "roles/editor" => ~w(resourcemanager.projects.get iam.serviceAccounts.get iam.serviceAccounts.list iam.serviceAccounts.create)
   }
 
-  def register_project(id, number \\ nil) do
-    :persistent_term.put({__MODULE__, :project, id}, %{
-      "name" => "projects/#{number || :erlang.phash2(id, 900_000_000) + 100_000_000}",
-      "projectId" => id,
-      "displayName" => id,
-      "state" => "ACTIVE",
-      "parent" => "organizations/0"
-    })
+  defp with_lock(key, fun) do
+    case :global.trans({{__MODULE__, key}, self()}, fun, [node()], @lock_retries) do
+      :aborted -> {:error, :aborted}
+      result -> result
+    end
+  end
 
-    :ok
+  def register_project(id, number \\ nil) do
+    with_lock({:project, id}, fn ->
+      :persistent_term.put({__MODULE__, :project, id}, %{
+        "name" => "projects/#{number || :erlang.phash2(id, 900_000_000) + 100_000_000}",
+        "projectId" => id,
+        "displayName" => id,
+        "state" => "ACTIVE",
+        "parent" => "organizations/0"
+      })
+
+      :ok
+    end)
   end
 
   def projects do
@@ -30,16 +41,18 @@ defmodule Smalt.GCP.IAM do
   def create_service_account(project, account_id) do
     email = "#{account_id}@#{project}.iam.gserviceaccount.com"
 
-    sa = %{
-      "name" => "projects/#{project}/serviceAccounts/#{email}",
-      "email" => email,
-      "projectId" => project,
-      "uniqueId" => Integer.to_string(:erlang.phash2(email, 4_294_967_296)),
-      "displayName" => account_id
-    }
+    with_lock({:sa, email}, fn ->
+      sa = %{
+        "name" => "projects/#{project}/serviceAccounts/#{email}",
+        "email" => email,
+        "projectId" => project,
+        "uniqueId" => Integer.to_string(:erlang.phash2(email, 4_294_967_296)),
+        "displayName" => account_id
+      }
 
-    :persistent_term.put({__MODULE__, :sa, email}, sa)
-    sa
+      :persistent_term.put({__MODULE__, :sa, email}, sa)
+      sa
+    end)
   end
 
   def get_policy(resource) do
@@ -56,7 +69,7 @@ defmodule Smalt.GCP.IAM do
     bindings = Map.get(policy, "bindings", [])
 
     if valid_bindings?(bindings) do
-      :global.trans({{__MODULE__, resource}, self()}, fn ->
+      with_lock(resource, fn ->
         cur = get_policy(resource)
         etag = Map.get(policy, "etag")
 
@@ -121,9 +134,17 @@ defmodule Smalt.GCP.IAM do
       "POST" ->
         id = conn.body_params["accountId"]
 
-        if is_binary(id) and String.trim(id) != "",
-          do: Identity.json(conn, 200, create_service_account(proj, id)),
-          else: err(conn, 400, "INVALID_ARGUMENT", "accountId required")
+        if is_binary(id) and String.trim(id) != "" do
+          case create_service_account(proj, id) do
+            {:error, :aborted} ->
+              err(conn, 409, "ABORTED", "Concurrent update conflict. Please retry.")
+
+            sa ->
+              Identity.json(conn, 200, sa)
+          end
+        else
+          err(conn, 400, "INVALID_ARGUMENT", "accountId required")
+        end
 
       _ ->
         accts = for {{__MODULE__, :sa, _}, %{"projectId" => ^proj} = v} <- :persistent_term.get(), do: v

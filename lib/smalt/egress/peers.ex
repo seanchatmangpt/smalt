@@ -278,7 +278,9 @@ defmodule Smalt.EgressRouter.Peers do
       rescue
         ArgumentError ->
           if :ets.info(@counter_table) == :undefined do
-            Logger.warning("egress guard ETS table creation failed with ArgumentError")
+            Logger.warning(
+              "egress guard ETS table #{@counter_table} creation failed with ArgumentError"
+            )
           end
 
           :ok

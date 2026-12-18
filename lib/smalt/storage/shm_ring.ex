@@ -81,10 +81,26 @@ defmodule Smalt.Storage.ShmRing do
 
       tmp = "#{bin}.tmp-#{System.pid()}-#{System.unique_integer([:positive, :monotonic])}"
 
+      task =
+        Task.async(fn ->
+          System.cmd(cc, ["-O2", "-std=c11", "-Wall", "-Wextra", src, "-o", tmp],
+            stderr_to_stdout: true
+          )
+        end)
+
       {out, status} =
-        System.cmd(cc, ["-O2", "-std=c11", "-Wall", "-Wextra", src, "-o", tmp],
-          stderr_to_stdout: true
-        )
+        case Task.yield(task, 60_000) || Task.shutdown(task, :brutal_kill) do
+          {:ok, result} ->
+            result
+
+          {:exit, reason} ->
+            File.rm(tmp)
+            raise "Compiler task exited while compiling smalt_shm_port: #{inspect(reason)}"
+
+          nil ->
+            File.rm(tmp)
+            raise "Timed out compiling smalt_shm_port after 60s"
+        end
 
       if status != 0 do
         File.rm(tmp)
@@ -267,28 +283,24 @@ defmodule Smalt.Storage.ShmRing do
     if byte_size(frame) != fb do
       {:reply, {:error, {:frame_length_mismatch, byte_size(frame), fb}}, state}
     else
-      reply =
-        case rpc(state.port, <<@op_push, frame::binary>>) do
-          {:ok, <<0>>} -> :ok
-          {:ok, <<2>>} -> {:error, :full}
-          {:ok, <<1, msg::binary>>} -> {:error, msg}
-          {:error, _} = err -> err
-        end
-
-      {:reply, reply, state}
+      case rpc(state.port, <<@op_push, frame::binary>>) do
+        {:ok, <<0>>} -> {:reply, :ok, state}
+        {:ok, <<2>>} -> {:reply, {:error, :full}, state}
+        {:ok, <<1, msg::binary>>} -> {:reply, {:error, msg}, state}
+        {:error, :port_closed} = err -> {:stop, :port_closed, err, state}
+        {:error, _} = err -> {:reply, err, state}
+      end
     end
   end
 
   def handle_call(:pop_raw, _from, state) do
-    reply =
-      case rpc(state.port, <<@op_pop>>) do
-        {:ok, <<0, frame::binary>>} -> {:ok, frame}
-        {:ok, <<3>>} -> {:error, :empty}
-        {:ok, <<1, msg::binary>>} -> {:error, msg}
-        {:error, _} = err -> err
-      end
-
-    {:reply, reply, state}
+    case rpc(state.port, <<@op_pop>>) do
+      {:ok, <<0, frame::binary>>} -> {:reply, {:ok, frame}, state}
+      {:ok, <<3>>} -> {:reply, {:error, :empty}, state}
+      {:ok, <<1, msg::binary>>} -> {:reply, {:error, msg}, state}
+      {:error, :port_closed} = err -> {:stop, :port_closed, err, state}
+      {:error, _} = err -> {:reply, err, state}
+    end
   end
 
   def handle_call({:push_packet, payload}, _from, %{frame_bytes: fb} = state) do
@@ -300,67 +312,66 @@ defmodule Smalt.Storage.ShmRing do
       pad_len = fb - 4 - plen
       frame = <<plen::32-little, payload::binary, 0::size(pad_len * 8)>>
 
-      reply =
-        case rpc(state.port, <<@op_push, frame::binary>>) do
-          {:ok, <<0>>} -> :ok
-          {:ok, <<2>>} -> {:error, :full}
-          {:ok, <<1, msg::binary>>} -> {:error, msg}
-          {:error, _} = err -> err
-        end
-
-      {:reply, reply, state}
+      case rpc(state.port, <<@op_push, frame::binary>>) do
+        {:ok, <<0>>} -> {:reply, :ok, state}
+        {:ok, <<2>>} -> {:reply, {:error, :full}, state}
+        {:ok, <<1, msg::binary>>} -> {:reply, {:error, msg}, state}
+        {:error, :port_closed} = err -> {:stop, :port_closed, err, state}
+        {:error, _} = err -> {:reply, err, state}
+      end
     end
   end
 
   def handle_call(:pop_packet, _from, %{frame_bytes: fb} = state) do
-    reply =
-      case rpc(state.port, <<@op_pop>>) do
-        {:ok, <<0, plen::32-little, rest::binary>>}
-        when plen + 4 <= fb and byte_size(rest) >= plen ->
-          {:ok, binary_part(rest, 0, plen)}
+    case rpc(state.port, <<@op_pop>>) do
+      {:ok, <<0, plen::32-little, rest::binary>>}
+      when plen + 4 <= fb and byte_size(rest) >= plen ->
+        {:reply, {:ok, binary_part(rest, 0, plen)}, state}
 
-        {:ok, <<0, _::binary>>} ->
-          {:error, :corrupt_packet_frame}
+      {:ok, <<0, _::binary>>} ->
+        {:stop, :corrupt_packet_frame, {:error, :corrupt_packet_frame}, state}
 
-        {:ok, <<3>>} ->
-          {:error, :empty}
+      {:ok, <<3>>} ->
+        {:reply, {:error, :empty}, state}
 
-        {:ok, <<1, msg::binary>>} ->
-          {:error, msg}
+      {:ok, <<1, msg::binary>>} ->
+        {:reply, {:error, msg}, state}
 
-        {:error, _} = err ->
-          err
-      end
+      {:error, :port_closed} = err ->
+        {:stop, :port_closed, err, state}
 
-    {:reply, reply, state}
+      {:error, _} = err ->
+        {:reply, err, state}
+    end
   end
 
   def handle_call(:stats, _from, state) do
-    reply =
-      case rpc(state.port, <<@op_stats>>) do
-        {:ok,
-         <<0, head::64-little, tail::64-little, total_sent::64-little, total_adm::64-little,
-           total_ref::64-little, total_pruned::64-little, total_cleared::64-little>>} ->
-          {:ok,
-           %{
-             head: head,
-             tail: tail,
-             len: head - tail,
-             total_sent: total_sent,
-             total_adm: total_adm,
-             total_ref: total_ref,
-             total_pruned: total_pruned,
-             total_cleared: total_cleared
-           }}
+    case rpc(state.port, <<@op_stats>>) do
+      {:ok,
+       <<0, head::64-little, tail::64-little, total_sent::64-little, total_adm::64-little,
+         total_ref::64-little, total_pruned::64-little, total_cleared::64-little>>} ->
+        {:reply,
+         {:ok,
+          %{
+            head: head,
+            tail: tail,
+            len: head - tail,
+            total_sent: total_sent,
+            total_adm: total_adm,
+            total_ref: total_ref,
+            total_pruned: total_pruned,
+            total_cleared: total_cleared
+          }}, state}
 
-        {:ok, <<1, msg::binary>>} ->
-          {:error, msg}
+      {:ok, <<1, msg::binary>>} ->
+        {:reply, {:error, msg}, state}
 
-        {:error, _} = err ->
-          err
-      end
+      {:error, :port_closed} = err ->
+        {:stop, :port_closed, err, state}
 
-    {:reply, reply, state}
+      {:error, _} = err ->
+        {:reply, err, state}
+    end
   end
 
   @impl true

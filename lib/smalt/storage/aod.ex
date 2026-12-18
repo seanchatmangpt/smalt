@@ -21,6 +21,7 @@ defmodule Smalt.Storage.AOD do
   """
 
   import Bitwise
+  require Logger
 
   alias Smalt.Posh.Blake3
 
@@ -533,18 +534,23 @@ defmodule Smalt.Storage.AOD do
 
   @doc """
   Atomically writes `bin` to `path` on disk using a PID-unique sibling temporary
-  file (`O_EXCL`), `:file.sync/1`, `File.rename/2`, and best-effort `sync_dir/1`.
+  file (`O_EXCL`), `:file.sync/1`, `File.rename/2`, and `sync_dir/1`.
   """
   @spec atomic_write(Path.t(), binary()) :: :ok | {:error, term()}
   def atomic_write(path, bin) when is_binary(path) and is_binary(bin) do
     tmp_path = "#{path}.tmp-#{System.pid()}-#{System.unique_integer([:positive, :monotonic])}"
 
     result =
-      with {:ok, fd} <- :file.open(tmp_path, [:write, :binary, :raw, :exclusive]),
-           :ok <- write_sync_close(fd, bin),
-           :ok <- File.rename(tmp_path, path) do
-        sync_dir(Path.dirname(path))
-        :ok
+      try do
+        with {:ok, fd} <- :file.open(tmp_path, [:write, :binary, :raw, :exclusive]),
+             :ok <- write_sync_close(fd, bin),
+             :ok <- File.rename(tmp_path, path) do
+          sync_dir(Path.dirname(path))
+        end
+      catch
+        kind, reason ->
+          cleanup_tmp(tmp_path)
+          :erlang.raise(kind, reason, __STACKTRACE__)
       end
 
     case result do
@@ -552,8 +558,22 @@ defmodule Smalt.Storage.AOD do
         :ok
 
       {:error, _} = err ->
-        File.rm(tmp_path)
+        cleanup_tmp(tmp_path)
         err
+    end
+  end
+
+  defp cleanup_tmp(tmp_path) do
+    case File.rm(tmp_path) do
+      :ok ->
+        :ok
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Smalt.Storage.AOD: failed to remove temp file #{tmp_path}: #{inspect(reason)}")
+        :ok
     end
   end
 
@@ -561,12 +581,28 @@ defmodule Smalt.Storage.AOD do
   def sync_dir(dir) when is_binary(dir) do
     case :file.open(String.to_charlist(dir), [:read, :raw]) do
       {:ok, fd} ->
-        _ = :file.sync(fd)
-        _ = :file.close(fd)
-        :ok
+        sync_res = :file.sync(fd)
+        close_res = :file.close(fd)
 
-      _ ->
-        :ok
+        case sync_res do
+          :ok ->
+            case close_res do
+              :ok ->
+                :ok
+
+              {:error, reason} ->
+                Logger.warning("Smalt.Storage.AOD: close after sync_dir failed for #{dir}: #{inspect(reason)}")
+                {:error, reason}
+            end
+
+          {:error, reason} ->
+            Logger.warning("Smalt.Storage.AOD: sync_dir failed for #{dir}: #{inspect(reason)}")
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        Logger.warning("Smalt.Storage.AOD: open for sync_dir failed for #{dir}: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 

@@ -395,8 +395,18 @@ defmodule Smalt.Amqp.Connection.Delivery do
     op = props["operation"] || message.properties[:subject] || message.properties["subject"]
     body = message.body || %{}
 
+    body_bytes =
+      case body do
+        b when is_binary(b) -> byte_size(b)
+        b when is_map(b) -> map_size(b)
+        _ -> 0
+      end
+
+    safe_meta =
+      Map.take(message.properties || %{}, [:correlation_id, "correlation_id", :reply_to, "reply_to"])
+
     Logger.debug(
-      "[amqp-cbs] op=#{inspect(op)} props=#{inspect(props)} body=#{inspect(body)} sections=#{inspect(message)}"
+      "[amqp-cbs] op=#{inspect(op)} body=[REDACTED:#{body_bytes}] meta=#{inspect(safe_meta)}"
     )
 
     # SDK form: name/type in application-properties, token string in the body
@@ -504,7 +514,9 @@ defmodule Smalt.Amqp.Connection.Delivery do
 
     case link do
       nil ->
-        Logger.warning("[amqp-conn] no $cbs reply link for reply-to #{inspect(body)}")
+        Logger.warning(
+          "[amqp-conn] no $cbs reply link (correlation_id=#{inspect(correlation_id)})"
+        )
         state
 
       link ->

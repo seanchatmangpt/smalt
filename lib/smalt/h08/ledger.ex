@@ -9,10 +9,15 @@ defmodule Smalt.H08.Ledger do
 
   @t :smalt_treasury
   @lock :smalt_h08_ledger
+  @max_lock_retries 100
 
   defp tx(fun) do
     Router.ensure()
-    :global.trans({@lock, self()}, fun, [node()], :infinity)
+
+    case :global.trans({@lock, self()}, fun, [node()], @max_lock_retries) do
+      :aborted -> {:error, :lock_timeout}
+      result -> result
+    end
   end
 
   defp lookup(k) do

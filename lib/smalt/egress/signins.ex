@@ -27,7 +27,6 @@ defmodule Smalt.Egress.SignIns do
   """
 
   @ring_key :smalt_signins_ring
-  @seq_key {:smalt_signins_ring, :seq}
 
   # Minimal unblock fix (compile-freeze SLA disclosure, G1 what-if lane):
   # band/bor below are Bitwise macros; without this import the module fails
@@ -60,11 +59,11 @@ defmodule Smalt.Egress.SignIns do
       status_error_code: 0
     }
 
-    ensure_ring()
-    seq = :atomics.add_get(seq_ref(), 1, 1)
+    {table, seq_ref} = ensure_ring()
+    seq = :atomics.add_get(seq_ref, 1, 1)
     # Fixed 256-slot set: seq-snapshot at read time reconstructs the
     # newest-first ring; a mint into an occupied slot evicts the oldest.
-    :ets.insert(@ring_key, {rem(seq, @cap), seq, event})
+    :ets.insert(table, {rem(seq, @cap), seq, event})
     :ok
   rescue
     e in ArgumentError ->
@@ -132,51 +131,66 @@ defmodule Smalt.Egress.SignIns do
       :ok
   end
 
-  # Lazy init — no application.ex edit (C9 lane law). A lost init race is
-  # benign: the winner's named table is the ring either way.
+  # Serialized atomic init — no application.ex edit (C9 lane law).
+  # The `{table, seq_atomics}` pair is created and published under a single
+  # :global.trans lock so concurrent callers never overwrite seq_ref or collide
+  # ring slots.
   defp ensure_ring do
-    if :ets.whereis(@ring_key) == :undefined do
-      try do
-        opts = [:named_table, :public, :set, read_concurrency: true]
+    case :persistent_term.get(@ring_key, :undefined) do
+      {@ring_key, seq} = pair when is_reference(seq) ->
+        if :ets.whereis(@ring_key) != :undefined do
+          pair
+        else
+          init_ring_serialized()
+        end
 
-        opts =
-          case Process.whereis(:init) do
-            init when is_pid(init) -> [{:heir, init, []} | opts]
-            _ -> opts
-          end
-
-        :ets.new(@ring_key, opts)
-        :persistent_term.put(@seq_key, :atomics.new(1, signed: false))
-      rescue
-        e in ArgumentError ->
-          # Lost the :ets.new race — the winner's table is the ring.
-          if :ets.whereis(@ring_key) == :undefined do
-            Logger.warning(
-              "Smalt.Egress.SignIns.ensure_ring failed: #{Exception.message(e)}"
-            )
-          end
-
-          :ok
-
-        e ->
-          Logger.warning(
-            "Smalt.Egress.SignIns.ensure_ring unexpected error: #{Exception.format(:error, e, __STACKTRACE__)}"
-          )
-
-          :ok
-      end
+      _ ->
+        init_ring_serialized()
     end
   end
 
-  defp seq_ref do
-    case :persistent_term.get(@seq_key, :undefined) do
-      :undefined ->
-        ref = :atomics.new(1, signed: false)
-        :persistent_term.put(@seq_key, ref)
-        ref
+  defp init_ring_serialized do
+    :global.trans(
+      {{__MODULE__, :init_lock}, node()},
+      fn ->
+        table_exists? = :ets.whereis(@ring_key) != :undefined
+        existing_term = :persistent_term.get(@ring_key, :undefined)
 
-      ref ->
-        ref
+        case {table_exists?, existing_term} do
+          {true, {@ring_key, seq} = pair} when is_reference(seq) ->
+            pair
+
+          {true, _} ->
+            seq = :atomics.new(1, signed: false)
+            pair = {@ring_key, seq}
+            :persistent_term.put(@ring_key, pair)
+            pair
+
+          {false, _} ->
+            opts = [:named_table, :public, :set, read_concurrency: true]
+
+            opts =
+              case Process.whereis(:init) do
+                init when is_pid(init) -> [{:heir, init, []} | opts]
+                _ -> opts
+              end
+
+            :ets.new(@ring_key, opts)
+            seq = :atomics.new(1, signed: false)
+            pair = {@ring_key, seq}
+            :persistent_term.put(@ring_key, pair)
+            pair
+        end
+      end,
+      [node()],
+      10
+    )
+    |> case do
+      :aborted ->
+        raise "Smalt.Egress.SignIns failed to acquire init lock after retries"
+
+      pair ->
+        pair
     end
   end
 

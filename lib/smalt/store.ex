@@ -93,6 +93,11 @@ defmodule Smalt.Store do
         ]
 
     case Supervisor.start_link(children,
+           # Stay :one_for_one (NOT :rest_for_one): if Heir dies, :rest_for_one
+           # would terminate all 16 partitions while the Heir pid is dead,
+           # causing ETS to delete every owned table. Under :one_for_one,
+           # surviving partitions keep serving and re-arm {:heir, new_pid, []}
+           # via their DOWN handler once Heir respawns.
            strategy: :one_for_one,
            max_restarts: 200,
            max_seconds: 5,
@@ -116,7 +121,8 @@ defmodule Smalt.Store do
   def init(children) do
     # Satisfies the Supervisor behaviour for `use Supervisor`; the ensemble
     # is actually booted via start_link/1 above (children built there, since
-    # they depend on the `base` name).
+    # they depend on the `base` name). Keep :one_for_one for the same reason
+    # noted in start_link/1 (Heir crash must not tear down live partitions).
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 200, max_seconds: 5)
   end
 

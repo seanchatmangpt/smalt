@@ -19,6 +19,12 @@ defmodule ExposureLens.DossierServer do
 
   @type phase :: :OPEN | :REVIEWED | :DISCLOSURE_SEALED | :CLOSED_ATTESTED
 
+  @mutable_phases [:OPEN, :REVIEWED, :DISCLOSURE_SEALED]
+  @aod2_magic "AOD2\0\0\0\0"
+  @aod2_pad_bytes 4_720
+  @aod2_footer_bytes 4_800
+  @zero_pad :binary.copy(<<0>>, @aod2_pad_bytes)
+
   defstruct dossier_id: nil,
             phase: :OPEN,
             lease_epoch: 0,
@@ -44,10 +50,27 @@ defmodule ExposureLens.DossierServer do
 
   def get_state(server), do: GenServer.call(server, :get_state)
   def engage_preservation_hold(server, ref), do: GenServer.call(server, {:hold, ref})
+
+  def engage_preservation_hold(server, ref, expected_epoch),
+    do: GenServer.call(server, {:hold, ref, expected_epoch})
+
   def attempt_delete(server), do: GenServer.call(server, :attempt_delete)
+  def attempt_delete(server, expected_epoch), do: GenServer.call(server, {:attempt_delete, expected_epoch})
   def attempt_waiver(server, principal), do: GenServer.call(server, {:waiver, principal})
+
+  def attempt_waiver(server, principal, expected_epoch),
+    do: GenServer.call(server, {:waiver, principal, expected_epoch})
+
   def request_teardown(server), do: GenServer.call(server, :request_teardown)
+
+  def request_teardown(server, expected_epoch),
+    do: GenServer.call(server, {:request_teardown, expected_epoch})
+
   def request_cutover(server), do: GenServer.call(server, :request_cutover)
+
+  def request_cutover(server, expected_epoch),
+    do: GenServer.call(server, {:request_cutover, expected_epoch})
+
   def complete_review(server, attrs), do: GenServer.call(server, {:review, attrs})
   def seal_disclosure(server, channels), do: GenServer.call(server, {:seal, channels})
   def attest_close(server, counsel_attrs), do: GenServer.call(server, {:close, counsel_attrs})
@@ -97,63 +120,85 @@ defmodule ExposureLens.DossierServer do
   @impl true
   def handle_call(:get_state, _from, state), do: {:reply, state, state}
 
-  def handle_call({:hold, ref}, _from, state) do
-    next =
-      state
-      |> advance({:preservation_hold, ref})
-      |> Map.put(:preservation_hold_active, true)
-
-    persist_wal(next)
-    {:reply, {:ok, next.lease_epoch}, next}
+  def handle_call({:hold, ref}, _from, %__MODULE__{phase: phase} = state)
+      when phase in @mutable_phases do
+    do_hold(ref, state)
   end
 
-  def handle_call(:attempt_delete, _from, state) do
-    case ExitSafetyGate.check_destructive_op(state) do
-      :ok ->
-        next = advance(state, :delete_authorized)
-        persist_wal(next)
-        {:reply, {:ok, next.lease_epoch}, next}
-
-      {:error, _} = err ->
-        {:reply, err, state}
-    end
+  def handle_call({:hold, ref, expected_epoch}, _from, %__MODULE__{phase: phase, lease_epoch: epoch} = state)
+      when phase in @mutable_phases and expected_epoch === epoch do
+    do_hold(ref, state)
   end
 
-  def handle_call({:waiver, principal}, _from, state) do
-    case RoleFence.check_waiver(state.original_signatory, principal) do
-      :ok ->
-        next = advance(state, {:waiver_granted, principal})
-        persist_wal(next)
-        {:reply, {:ok, next.lease_epoch}, next}
+  def handle_call({:hold, _ref}, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
 
-      {:error, _} = err ->
-        {:reply, err, state}
-    end
+  def handle_call({:hold, _ref, _expected_epoch}, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
+
+  def handle_call(:attempt_delete, _from, %__MODULE__{phase: phase} = state)
+      when phase in @mutable_phases do
+    do_attempt_delete(state)
   end
 
-  def handle_call(:request_teardown, _from, state) do
-    case ExitSafetyGate.check_teardown(state) do
-      :ok ->
-        next = advance(state, :teardown_cleared)
-        persist_wal(next)
-        {:reply, {:ok, next.lease_epoch}, next}
-
-      {:error, _} = err ->
-        {:reply, err, state}
-    end
+  def handle_call({:attempt_delete, expected_epoch}, _from, %__MODULE__{phase: phase, lease_epoch: epoch} = state)
+      when phase in @mutable_phases and expected_epoch === epoch do
+    do_attempt_delete(state)
   end
 
-  def handle_call(:request_cutover, _from, state) do
-    case ExitSafetyGate.check_cutover(state) do
-      :ok ->
-        next = advance(state, :cutover_cleared)
-        persist_wal(next)
-        {:reply, {:ok, next.lease_epoch}, next}
+  def handle_call(:attempt_delete, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
 
-      {:error, _} = err ->
-        {:reply, err, state}
-    end
+  def handle_call({:attempt_delete, _expected_epoch}, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
+
+  def handle_call({:waiver, principal}, _from, %__MODULE__{phase: phase} = state)
+      when phase in @mutable_phases do
+    do_waiver(principal, state)
   end
+
+  def handle_call({:waiver, principal, expected_epoch}, _from, %__MODULE__{phase: phase, lease_epoch: epoch} = state)
+      when phase in @mutable_phases and expected_epoch === epoch do
+    do_waiver(principal, state)
+  end
+
+  def handle_call({:waiver, _principal}, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
+
+  def handle_call({:waiver, _principal, _expected_epoch}, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
+
+  def handle_call(:request_teardown, _from, %__MODULE__{phase: phase} = state)
+      when phase in @mutable_phases do
+    do_request_teardown(state)
+  end
+
+  def handle_call({:request_teardown, expected_epoch}, _from, %__MODULE__{phase: phase, lease_epoch: epoch} = state)
+      when phase in @mutable_phases and expected_epoch === epoch do
+    do_request_teardown(state)
+  end
+
+  def handle_call(:request_teardown, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
+
+  def handle_call({:request_teardown, _expected_epoch}, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
+
+  def handle_call(:request_cutover, _from, %__MODULE__{phase: phase} = state)
+      when phase in @mutable_phases do
+    do_request_cutover(state)
+  end
+
+  def handle_call({:request_cutover, expected_epoch}, _from, %__MODULE__{phase: phase, lease_epoch: epoch} = state)
+      when phase in @mutable_phases and expected_epoch === epoch do
+    do_request_cutover(state)
+  end
+
+  def handle_call(:request_cutover, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
+
+  def handle_call({:request_cutover, _expected_epoch}, _from, state),
+    do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
 
   def handle_call({:review, attrs}, _from, %__MODULE__{phase: :OPEN} = state)
       when is_map(attrs) do
@@ -257,6 +302,64 @@ defmodule ExposureLens.DossierServer do
     do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
 
   # ── Persistence Helpers ─────────────────────────────────────────────────────
+  defp do_hold(ref, state) do
+    next =
+      state
+      |> advance({:preservation_hold, ref})
+      |> Map.put(:preservation_hold_active, true)
+
+    persist_wal(next)
+    {:reply, {:ok, next.lease_epoch}, next}
+  end
+
+  defp do_attempt_delete(state) do
+    case ExitSafetyGate.check_destructive_op(state) do
+      :ok ->
+        next = advance(state, :delete_authorized)
+        persist_wal(next)
+        {:reply, {:ok, next.lease_epoch}, next}
+
+      {:error, _} = err ->
+        {:reply, err, state}
+    end
+  end
+
+  defp do_waiver(principal, state) do
+    case RoleFence.check_waiver(state.original_signatory, principal) do
+      :ok ->
+        next = advance(state, {:waiver_granted, principal})
+        persist_wal(next)
+        {:reply, {:ok, next.lease_epoch}, next}
+
+      {:error, _} = err ->
+        {:reply, err, state}
+    end
+  end
+
+  defp do_request_teardown(state) do
+    case ExitSafetyGate.check_teardown(state) do
+      :ok ->
+        next = advance(state, :teardown_cleared)
+        persist_wal(next)
+        {:reply, {:ok, next.lease_epoch}, next}
+
+      {:error, _} = err ->
+        {:reply, err, state}
+    end
+  end
+
+  defp do_request_cutover(state) do
+    case ExitSafetyGate.check_cutover(state) do
+      :ok ->
+        next = advance(state, :cutover_cleared)
+        persist_wal(next)
+        {:reply, {:ok, next.lease_epoch}, next}
+
+      {:error, _} = err ->
+        {:reply, err, state}
+    end
+  end
+
   defp advance(%__MODULE__{lease_epoch: e, history: h} = state, event) do
     %{state | lease_epoch: e + 1, history: [{e + 1, event} | h]}
   end
@@ -264,24 +367,39 @@ defmodule ExposureLens.DossierServer do
   defp persist_wal(%__MODULE__{wal_path: nil}), do: :ok
 
   defp persist_wal(%__MODULE__{wal_path: wal_path, aod2_path: aod2_path, lease_epoch: epoch} = s) do
-    bin = :erlang.term_to_binary(%{s | wal_path: nil, aod2_path: nil})
-    atomic_write!(wal_path, bin)
+    payload = :erlang.term_to_binary(%{s | wal_path: nil, aod2_path: nil})
+    footer = WireCodec.encode_aod2_footer(payload, epoch)
+    envelope = footer <> payload
 
+    # Commit the mirror AOD2 footer first so a crash before the WAL rename leaves
+    # a complete, self-authenticated WAL envelope at the previous epoch instead of
+    # a permanently wedged mismatch.
     if aod2_path do
-      footer = WireCodec.encode_aod2_footer(bin, epoch)
       atomic_write!(aod2_path, footer)
     end
 
+    atomic_write!(wal_path, envelope)
     :ok
   end
 
   defp atomic_write!(path, bin) do
-    File.mkdir_p!(Path.dirname(path))
+    dir = Path.dirname(path)
+    File.mkdir_p!(dir)
     tmp = "#{path}.tmp.#{:erlang.unique_integer([:positive, :monotonic])}"
 
     try do
-      File.write!(tmp, bin)
+      {:ok, io} = :file.open(tmp, [:write, :raw, :binary])
+
+      try do
+        :ok = :file.write(io, bin)
+        :ok = :file.sync(io)
+      after
+        _ = :file.close(io)
+      end
+
       File.rename!(tmp, path)
+      fsync_dir_best_effort(dir)
+      :ok
     rescue
       e ->
         _ = File.rm(tmp)
@@ -289,13 +407,39 @@ defmodule ExposureLens.DossierServer do
     end
   end
 
+  defp fsync_dir_best_effort(dir) do
+    case :file.open(dir, [:read, :raw]) do
+      {:ok, fd} ->
+        try do
+          _ = :file.sync(fd)
+        after
+          _ = :file.close(fd)
+        end
+
+      {:error, _} ->
+        :ok
+    end
+
+    :ok
+  end
+
   defp recover_from_wal(nil, _aod2_path), do: :none
 
   defp recover_from_wal(wal_path, aod2_path) do
     case File.read(wal_path) do
-      {:ok, bin} ->
-        with {:ok, aod2_epoch} <- verify_aod2_if_present(bin, aod2_path),
-             {:ok, term} <- safe_decode_wal(bin),
+      {:ok, <<@aod2_magic, _::binary-size(4_792), payload::binary>> = envelope} ->
+        <<embedded_footer::binary-size(@aod2_footer_bytes), ^payload::binary>> = envelope
+
+        with {:ok, wal_epoch} <- verify_aod2_footer(embedded_footer, payload),
+             {:ok, term} <- safe_decode_wal(payload),
+             :ok <- verify_aod2_epoch(wal_epoch, term.lease_epoch),
+             :ok <- verify_aod2_mirror(payload, wal_epoch, aod2_path) do
+          {:ok, term}
+        end
+
+      {:ok, raw_bin} ->
+        with {:ok, aod2_epoch} <- verify_aod2_if_present(raw_bin, aod2_path),
+             {:ok, term} <- safe_decode_wal(raw_bin),
              :ok <- verify_aod2_epoch(aod2_epoch, term.lease_epoch) do
           {:ok, term}
         end
@@ -317,24 +461,56 @@ defmodule ExposureLens.DossierServer do
     ArgumentError -> {:error, {0xE503, :corrupt_wal}}
   end
 
-  defp verify_aod2_if_present(_wal_bin, nil), do: {:ok, :unconfigured}
+  defp verify_aod2_footer(
+         <<@aod2_magic, epoch::unsigned-big-64, digest::binary-size(64),
+           pad::binary-size(@aod2_pad_bytes)>>,
+         payload
+       ) do
+    computed = :crypto.hash(:sha512, payload)
 
-  defp verify_aod2_if_present(wal_bin, aod2_path) do
+    cond do
+      pad != @zero_pad ->
+        {:error, {0xE503, :wal_aod2_nonzero_padding}}
+
+      not :crypto.hash_equals(computed, digest) ->
+        {:error, {0xE503, :wal_aod2_digest_mismatch}}
+
+      true ->
+        {:ok, epoch}
+    end
+  end
+
+  defp verify_aod2_footer(_bad_footer, _payload),
+    do: {:error, {0xE503, :wal_aod2_digest_mismatch}}
+
+  defp verify_aod2_mirror(_payload, _wal_epoch, nil), do: :ok
+
+  defp verify_aod2_mirror(payload, wal_epoch, aod2_path) do
     case File.read(aod2_path) do
       {:ok,
-       <<"AOD2\0\0\0\0", epoch::unsigned-big-64, digest::binary-size(64),
-         pad::binary-size(4_720)>>} ->
-        computed = :crypto.hash(:sha512, wal_bin)
-
+       <<@aod2_magic, mirror_epoch::unsigned-big-64, mirror_digest::binary-size(64),
+         mirror_pad::binary-size(@aod2_pad_bytes)>>} ->
         cond do
-          pad != :binary.copy(<<0>>, 4_720) ->
+          mirror_pad != @zero_pad ->
             {:error, {0xE503, :wal_aod2_nonzero_padding}}
 
-          not :crypto.hash_equals(computed, digest) ->
-            {:error, {0xE503, :wal_aod2_digest_mismatch}}
+          mirror_epoch == wal_epoch ->
+            computed = :crypto.hash(:sha512, payload)
+
+            if :crypto.hash_equals(computed, mirror_digest) do
+              :ok
+            else
+              {:error, {0xE503, :wal_aod2_digest_mismatch}}
+            end
+
+          # Crash between committing the mirror AOD2 footer (wal_epoch + 1) and
+          # renaming the WAL envelope (wal_epoch): recover the committed envelope
+          # and let init/1 re-sync the mirror file.
+          mirror_epoch == wal_epoch + 1 ->
+            :ok
 
           true ->
-            {:ok, epoch}
+            {:error, {0xE503, :wal_aod2_epoch_mismatch}}
         end
 
       {:ok, _bad_footer} ->
@@ -345,6 +521,16 @@ defmodule ExposureLens.DossierServer do
 
       {:error, _reason} ->
         {:error, {0xE503, :wal_aod2_digest_mismatch}}
+    end
+  end
+
+  defp verify_aod2_if_present(_wal_bin, nil), do: {:ok, :unconfigured}
+
+  defp verify_aod2_if_present(wal_bin, aod2_path) do
+    case File.read(aod2_path) do
+      {:ok, footer} -> verify_aod2_footer(footer, wal_bin)
+      {:error, :enoent} -> {:error, {0xE503, :wal_aod2_missing}}
+      {:error, _reason} -> {:error, {0xE503, :wal_aod2_digest_mismatch}}
     end
   end
 

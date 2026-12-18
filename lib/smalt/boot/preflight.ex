@@ -33,13 +33,31 @@ defmodule Smalt.Boot.Preflight.VerifyAoqFlags do
 end
 
 defmodule Smalt.Boot.Preflight.AttachTelemetry do
-  @moduledoc "Preflight step: attaches the Smalt telemetry handlers."
+  @moduledoc "Preflight step: attaches the Smalt telemetry handlers (non-fatal to boot)."
   use Reactor.Step
+
+  require Logger
 
   @impl true
   def run(%{prior: :verified}, _context, _options) do
-    Smalt.Telemetry.attach()
-    {:ok, :attached}
+    try do
+      Smalt.Telemetry.attach()
+      {:ok, :attached}
+    rescue
+      error ->
+        Logger.warning(
+          "Smalt.Boot.Preflight.AttachTelemetry failed (continuing boot): #{Exception.message(error)}"
+        )
+
+        {:ok, :attached}
+    catch
+      kind, reason ->
+        Logger.warning(
+          "Smalt.Boot.Preflight.AttachTelemetry failed (continuing boot): #{inspect({kind, reason})}"
+        )
+
+        {:ok, :attached}
+    end
   end
 
   @impl true

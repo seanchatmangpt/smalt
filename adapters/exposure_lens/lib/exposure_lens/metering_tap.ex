@@ -45,8 +45,8 @@ defmodule ExposureLens.MeteringTap do
   def record_call(commitment_id, origin_class, count, table)
       when origin_class in @valid_origins and is_integer(count) and count >= 0 and is_atom(table) do
     start_table(table)
-    key = {commitment_id, origin_class}
-    new_total = :ets.update_counter(table, key, {2, count}, {key, 0})
+    pos = origin_position(origin_class)
+    new_total = :ets.update_counter(table, commitment_id, {pos, count}, {commitment_id, 0, 0, 0})
     {:ok, new_total}
   end
 
@@ -68,16 +68,19 @@ defmodule ExposureLens.MeteringTap do
         }
   def snapshot(commitment_id, table \\ @table) do
     start_table(table)
-    direct = lookup_count(table, {commitment_id, :DIRECT})
-    proxied = lookup_count(table, {commitment_id, :PROXIED})
-    batch = lookup_count(table, {commitment_id, :BATCH})
 
-    %{
-      direct: direct,
-      proxied: proxied,
-      batch: batch,
-      total: direct + proxied + batch
-    }
+    case :ets.lookup(table, commitment_id) do
+      [{^commitment_id, direct, proxied, batch}] ->
+        %{
+          direct: direct,
+          proxied: proxied,
+          batch: batch,
+          total: direct + proxied + batch
+        }
+
+      [] ->
+        %{direct: 0, proxied: 0, batch: 0, total: 0}
+    end
   end
 
   @doc "Attach read-only `:telemetry` handlers to existing `smalt` events."
@@ -122,10 +125,7 @@ defmodule ExposureLens.MeteringTap do
 
   def handle_telemetry_event(_event, _measurements, _metadata, _config), do: :ok
 
-  defp lookup_count(table, key) do
-    case :ets.lookup(table, key) do
-      [{^key, val}] -> val
-      [] -> 0
-    end
-  end
+  defp origin_position(:DIRECT), do: 2
+  defp origin_position(:PROXIED), do: 3
+  defp origin_position(:BATCH), do: 4
 end

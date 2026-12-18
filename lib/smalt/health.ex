@@ -16,6 +16,8 @@ defmodule Smalt.Health do
         probes_memory_high_water_bytes: 2 * 1024 * 1024 * 1024
   """
 
+  require Logger
+
   @defaults [
     ets_memory_high_water_bytes: 512 * 1024 * 1024,
     processes_memory_high_water_bytes: 2 * 1024 * 1024 * 1024
@@ -43,7 +45,21 @@ defmodule Smalt.Health do
       checks.store != :ok or checks.memory != :ok or
         match?(%{verdict: :degraded}, checks.cluster)
 
-    if degraded?, do: {:degraded, checks}, else: {:ready, checks}
+    status = if degraded?, do: :degraded, else: :ready
+    prev = :persistent_term.get({__MODULE__, :last_status}, :ready)
+
+    if prev != status do
+      :persistent_term.put({__MODULE__, :last_status}, status)
+
+      if status == :degraded do
+        Logger.warning(
+          "Smalt.Health readiness transitioned #{prev} -> #{status}: " <>
+            "#{inspect(serialize_checks(Map.take(checks, [:store, :memory, :cluster])))}"
+        )
+      end
+    end
+
+    {status, checks}
   end
 
   @doc "Liveness check — process/scheduler-only, never fails on load."
@@ -215,10 +231,30 @@ defmodule Smalt.Health do
   defp serialize_checks(%{} = m) do
     Map.new(m, fn
       {k, :ok} -> {k, "ok"}
-      {k, {:error, reason}} -> {k, %{error: inspect(reason)}}
+      {k, {:error, reason}} -> {k, %{error: format_reason(reason)}}
       {k, v} when is_map(v) -> {k, sanitize_json(v)}
+      {k, v} -> {k, format_reason(v)}
     end)
   end
+
+  defp format_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
+
+  defp format_reason({:tables_missing, list}) when is_list(list),
+    do: "tables_missing:#{length(list)}"
+
+  defp format_reason({tag, actual, limit})
+       when is_atom(tag) and is_number(actual) and is_number(limit) do
+    "#{tag}:#{actual}/#{limit}"
+  end
+
+  defp format_reason({tag, _}) when is_atom(tag), do: Atom.to_string(tag)
+  defp format_reason(%{__struct__: mod}), do: Atom.to_string(mod)
+
+  defp format_reason(t) when is_tuple(t) and tuple_size(t) > 0 and is_atom(elem(t, 0)) do
+    Atom.to_string(elem(t, 0))
+  end
+
+  defp format_reason(_), do: "error"
 
   # Ensure cluster IP/error tuples and scheduler_wall_time 2-tuples never crash Jason.encode!.
   defp sanitize_json(%{} = m) do

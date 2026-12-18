@@ -322,13 +322,23 @@ defmodule Smalt.Ocel.Revops.PowlBridge do
     script = Path.join(dir, @script)
 
     if File.regular?(script) do
-      System.cmd(elixir_bin(), ["-S", "mix", "run", script | args],
-        cd: dir,
-        env: %{"MIX_BUILD_ROOT" => @build_root},
-        stderr_to_stdout: true
+      cmd_with_timeout(
+        elixir_bin(),
+        ["-S", "mix", "run", script | args],
+        [cd: dir, env: %{"MIX_BUILD_ROOT" => @build_root}, stderr_to_stdout: true],
+        120_000
       )
     else
       {~s(ex4pm bridge script missing: #{script}), 127}
+    end
+  end
+
+  defp cmd_with_timeout(cmd, args, opts, timeout_ms) do
+    task = Task.async(fn -> System.cmd(cmd, args, opts) end)
+
+    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> {"command timed out after #{timeout_ms}ms", 124}
     end
   end
 

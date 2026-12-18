@@ -593,6 +593,7 @@ defmodule Smalt.Messaging.EventHubs do
     # SCVD backpressure audit MED-3: typed call timeout (same value as the
     # implicit GenServer.call default; semantics unchanged).
     @call_timeout 5_000
+    @default_max_events_per_partition 10_000
 
     def transaction(request) do
       ensure_started()
@@ -1009,10 +1010,19 @@ defmodule Smalt.Messaging.EventHubs do
           _ -> %{}
         end
 
-      events = Map.get(row, "events", [])
-      row = row |> Map.put("events", [{seq, {body, props, meta}} | events])
+      events = [{seq, {body, props, meta}} | Map.get(row, "events", [])]
+      cap = max_events_per_partition()
+      events = if length(events) > cap, do: Enum.take(events, cap), else: events
+      row = row |> Map.put("events", events)
       :ets.insert(@partitions, {partition, row})
       :ok
+    end
+
+    defp max_events_per_partition do
+      case Application.get_env(:smalt, :max_events_per_partition, @default_max_events_per_partition) do
+        n when is_integer(n) and n > 0 -> n
+        _ -> @default_max_events_per_partition
+      end
     end
   end
 end

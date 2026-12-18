@@ -368,4 +368,175 @@ defmodule ExposureLensTest do
       assert elapsed_ms <= 5_000
     end
   end
+
+  describe "T5 — Crash-Safe WAL/AOD2, Phase/Epoch Fencing & Atomic MeteringTap" do
+    test "recovers cleanly from torn commit where aod2 mirror is one epoch ahead and resyncs it" do
+      wal_path = tmp_path("torn.wal")
+      aod2_path = tmp_path("torn.aod2")
+
+      {:ok, srv} =
+        DossierServer.start_link(
+          dossier_id: "d-torn-1",
+          original_signatory: "sig-001",
+          worm_parity_verified: true,
+          gdpr_art28_receipt_verified: true,
+          key_exportable_verified: true,
+          idp_fallback_tested: true,
+          wal_path: wal_path,
+          aod2_path: aod2_path
+        )
+
+      assert {:ok, 1} = DossierServer.complete_review(srv, clean_review_attrs())
+      Process.unlink(srv)
+      Process.exit(srv, :kill)
+
+      # Simulate crash after writing mirror AOD2 for epoch 2, before renaming WAL envelope
+      next_epoch_footer = WireCodec.encode_aod2_footer("uncommitted-epoch-2", 2)
+      File.write!(aod2_path, next_epoch_footer)
+
+      {:ok, recovered} =
+        DossierServer.start_link(
+          dossier_id: "ignored",
+          original_signatory: "ignored",
+          wal_path: wal_path,
+          aod2_path: aod2_path
+        )
+
+      rec_state = DossierServer.get_state(recovered)
+      assert rec_state.phase == :REVIEWED
+      assert rec_state.lease_epoch == 1
+
+      # Verify init/1 re-synced aod2_path back to committed epoch 1
+      <<"AOD2\0\0\0\0", synced_epoch::unsigned-big-64, _rest::binary>> = File.read!(aod2_path)
+      assert synced_epoch == 1
+    end
+
+    test "preserves 0xE503 tamper refusals on corrupted wal, aod2, missing aod2, and epoch jump" do
+      Process.flag(:trap_exit, true)
+
+      for mode <- [:corrupt_wal, :corrupt_aod2_padding, :corrupt_aod2_digest, :missing_aod2, :epoch_jump] do
+        wal_path = tmp_path("tamper_#{mode}.wal")
+        aod2_path = tmp_path("tamper_#{mode}.aod2")
+
+        {:ok, srv} =
+          DossierServer.start_link(
+            dossier_id: "d-tamper-#{mode}",
+            original_signatory: "sig-001",
+            wal_path: wal_path,
+            aod2_path: aod2_path
+          )
+
+        assert {:ok, 1} = DossierServer.engage_preservation_hold(srv, "hold-#{mode}")
+        Process.unlink(srv)
+        Process.exit(srv, :kill)
+
+        case mode do
+          :corrupt_wal ->
+            <<head::binary-size(4_810), b, rest::binary>> = File.read!(wal_path)
+            File.write!(wal_path, <<head::binary, Bitwise.bxor(b, 0xFF), rest::binary>>)
+
+          :corrupt_aod2_padding ->
+            <<head::binary-size(4_799), _last>> = File.read!(aod2_path)
+            File.write!(aod2_path, <<head::binary, 1>>)
+
+          :corrupt_aod2_digest ->
+            <<head::binary-size(16), b, rest::binary>> = File.read!(aod2_path)
+            File.write!(aod2_path, <<head::binary, Bitwise.bxor(b, 0xFF), rest::binary>>)
+
+          :missing_aod2 ->
+            File.rm!(aod2_path)
+
+          :epoch_jump ->
+            File.write!(aod2_path, WireCodec.encode_aod2_footer("wrong-epoch", 99))
+        end
+
+        assert {:error, {0xE503, _reason}} =
+                 DossierServer.start_link(
+                   dossier_id: "ignored",
+                   original_signatory: "ignored",
+                   wal_path: wal_path,
+                   aod2_path: aod2_path
+                 )
+      end
+    end
+
+    test "enforces phase guards in CLOSED_ATTESTED and lease_epoch fencing on mutable ops" do
+      {:ok, srv} =
+        DossierServer.start_link(
+          dossier_id: "d-fence-1",
+          original_signatory: "sig-001",
+          worm_parity_verified: true,
+          gdpr_art28_receipt_verified: true,
+          key_exportable_verified: true,
+          idp_fallback_tested: true
+        )
+
+      # Stale/mismatched epoch fencing fails closed without advancing epoch
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} =
+               DossierServer.engage_preservation_hold(srv, "hold-bad", 99)
+
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} = DossierServer.attempt_delete(srv, 99)
+
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} =
+               DossierServer.attempt_waiver(srv, "other-002", 99)
+
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} = DossierServer.request_teardown(srv, 99)
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} = DossierServer.request_cutover(srv, 99)
+      assert DossierServer.get_state(srv).lease_epoch == 0
+
+      # Matching epoch succeeds
+      assert {:ok, 1} = DossierServer.request_cutover(srv, 0)
+      assert DossierServer.get_state(srv).lease_epoch == 1
+
+      # Advance to CLOSED_ATTESTED
+      assert {:ok, 2} = DossierServer.complete_review(srv, clean_review_attrs())
+
+      assert {:ok, %{epoch: 3}} =
+               DossierServer.seal_disclosure(srv, [
+                 %{channel: :board, source_graph_sha512: @valid_digest},
+                 %{channel: :sec_10q, source_graph_sha512: @valid_digest}
+               ])
+
+      assert {:ok, %{phase: :CLOSED_ATTESTED, epoch: 4}} =
+               DossierServer.attest_close(srv, %{
+                 claims_certified_opinion: true,
+                 human_counsel_approved: true,
+                 counsel_principal_id: "counsel-ext-004"
+               })
+
+      # All guarded operations refuse in CLOSED_ATTESTED with epoch unchanged
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} =
+               DossierServer.engage_preservation_hold(srv, "late-hold")
+
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} = DossierServer.attempt_delete(srv)
+
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} =
+               DossierServer.attempt_waiver(srv, "other-002")
+
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} = DossierServer.request_teardown(srv)
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} = DossierServer.request_cutover(srv)
+      assert DossierServer.get_state(srv).lease_epoch == 4
+    end
+
+    test "stores all three MeteringTap origin counters in a single atomic ETS tuple" do
+      table = :"tap_atomic_#{System.unique_integer([:positive])}"
+
+      results =
+        1..8
+        |> Task.async_stream(fn _ -> MeteringTap.start_table(table) end)
+        |> Enum.map(fn {:ok, t} -> t end)
+
+      assert Enum.all?(results, &(&1 == table))
+      assert %{direct: 0, proxied: 0, batch: 0, total: 0} == MeteringTap.snapshot(:unseen, table)
+
+      assert {:ok, 4} == MeteringTap.record_call(:cid_atomic, :DIRECT, 4, table)
+      assert {:ok, 7} == MeteringTap.record_call(:cid_atomic, :PROXIED, 7, table)
+      assert {:ok, 2} == MeteringTap.record_call(:cid_atomic, :BATCH, 2, table)
+
+      assert [{:cid_atomic, 4, 7, 2}] == :ets.lookup(table, :cid_atomic)
+
+      assert %{direct: 4, proxied: 7, batch: 2, total: 13} ==
+               MeteringTap.snapshot(:cid_atomic, table)
+    end
+  end
 end

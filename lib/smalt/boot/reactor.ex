@@ -79,8 +79,10 @@ defmodule Smalt.Boot.Reactor.BuildChildren do
 
   @impl true
   def run(%{planes: planes}, _context, _options) do
+    plane_specs = Enum.map(planes, &Supervisor.child_spec(&1, shutdown: 10_000))
+
     head =
-      planes ++
+      plane_specs ++
         [Smalt.Apim, Smalt.Telemetry.RollingCounters, Smalt.Monitor.Metrics] ++
         Smalt.Application.gcp_children() ++ Smalt.Application.aws_children()
 

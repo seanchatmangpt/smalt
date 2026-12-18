@@ -55,7 +55,7 @@ defmodule Smalt.Amqp.SasVerifier do
   def verify(token, audience_config, now) when is_binary(token) do
     with :ok <- check_token_size(token),
          {:ok, fields} <- parse_fields(token),
-         :ok <- check_skn(fields.skn),
+         :ok <- check_skn(fields.skn, fields.sr),
          {:ok, se} <- parse_se(fields.se),
          :ok <- check_expiry(se, now),
          :ok <- check_audience_config(audience_config),
@@ -110,10 +110,12 @@ defmodule Smalt.Amqp.SasVerifier do
     end
   end
 
-  defp check_skn(skn) do
+  defp check_skn(skn, sr) do
     # Namespace key by name, or a queue authorization-rule key
     # (Smalt.Amqp.SbAuthRules — w6am). Unknown skn is still 401.
-    if skn == @required_skn or rule_skn?(skn), do: :ok, else: {:error, {401, "INVALID_LOCAL_SAS"}}
+    if skn == @required_skn or rule_skn?(skn, sr),
+      do: :ok,
+      else: {:error, {401, "INVALID_LOCAL_SAS"}}
   end
 
   # w6am: rule-derived keys verify with the rule's rights (nil rights on the
@@ -389,12 +391,17 @@ defmodule Smalt.Amqp.SasVerifier do
       try do
         Smalt.Amqp.SbAuthRules.rules_for_skn(skn)
       rescue
-        ArgumentError ->
-          []
+        e in ArgumentError ->
+          if :ets.whereis(:smalt_sb_auth_rules) == :undefined do
+            Logger.warning(
+              "sas_verifier verify_rule_signature: SbAuthRules table uninitialized " <>
+                "(skn=#{inspect(skn)}, sr=#{inspect(sr)}, exception=#{inspect(e.__struct__)})"
+            )
 
-        e ->
-          Logger.warning("sas_verifier verify_rule_signature failed unexpectedly: #{Exception.message(e)}")
-          []
+            []
+          else
+            reraise e, __STACKTRACE__
+          end
       end
 
     candidate_keys =
@@ -414,16 +421,21 @@ defmodule Smalt.Amqp.SasVerifier do
     end
   end
 
-  defp rule_skn?(skn) do
+  defp rule_skn?(skn, sr) do
     try do
       Smalt.Amqp.SbAuthRules.skn_exists?(skn)
     rescue
-      ArgumentError ->
-        false
+      e in ArgumentError ->
+        if :ets.whereis(:smalt_sb_auth_rules) == :undefined do
+          Logger.warning(
+            "sas_verifier rule_skn?: SbAuthRules table uninitialized " <>
+              "(skn=#{inspect(skn)}, sr=#{inspect(sr)}, exception=#{inspect(e.__struct__)})"
+          )
 
-      e ->
-        Logger.warning("sas_verifier rule_skn? failed unexpectedly: #{Exception.message(e)}")
-        false
+          false
+        else
+          reraise e, __STACKTRACE__
+        end
     end
   end
 end

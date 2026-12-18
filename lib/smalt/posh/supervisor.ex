@@ -41,7 +41,7 @@ defmodule Smalt.Posh.Supervisor do
         {Smalt.Posh.EgressSupervisor, opts}
       ] ++ client_child(opts)
 
-    Supervisor.init(children, strategy: :one_for_one)
+    Supervisor.init(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 5)
   end
 
   defp port_child(opts) do

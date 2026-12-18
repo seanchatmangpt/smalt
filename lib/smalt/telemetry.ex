@@ -219,9 +219,7 @@ defmodule Smalt.Telemetry.RollingCounters do
     rescue
       ArgumentError ->
         if boot_completed?() do
-          require Logger
-
-          Logger.warning(
+          warn_table_missing_throttled(
             "RollingCounters table :smalt_rolling_counters missing post-boot; " <>
               "dropping counter bump (key=#{inspect(key)})"
           )
@@ -325,9 +323,7 @@ defmodule Smalt.Telemetry.RollingCounters do
     rescue
       ArgumentError ->
         if boot_completed?() do
-          require Logger
-
-          Logger.warning(
+          warn_table_missing_throttled(
             "RollingCounters table :smalt_rolling_counters missing post-boot; " <>
               "returning empty counter read"
           )
@@ -367,4 +363,16 @@ defmodule Smalt.Telemetry.RollingCounters do
   defp boot_completed?, do: :persistent_term.get({__MODULE__, :booted}, false)
 
   defp recent?(minute, now), do: minute in [now - 1, now]
+
+  defp warn_table_missing_throttled(msg) do
+    minute = now_minute()
+
+    if :persistent_term.get({__MODULE__, :last_missing_warn_minute}, nil) != minute do
+      :persistent_term.put({__MODULE__, :last_missing_warn_minute}, minute)
+      require Logger
+      Logger.warning(msg)
+    end
+
+    :ok
+  end
 end

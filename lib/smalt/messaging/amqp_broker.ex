@@ -77,6 +77,6 @@ defmodule Smalt.AmqpBroker do
 
   @impl true
   def init(opts) do
-    Supervisor.init(children(opts), strategy: :one_for_one)
+    Supervisor.init(children(opts), strategy: :one_for_one, max_restarts: 10, max_seconds: 5)
   end
 end

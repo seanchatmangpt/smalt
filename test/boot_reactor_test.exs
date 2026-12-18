@@ -88,7 +88,10 @@ defmodule Smalt.BootReactorTest do
     children =
       Smalt.Boot.Reactor.children(%{planes: [:control, :aoq, :bogus], deferred?: false})
 
-    assert Enum.take(children, 2) == [Smalt.Plane.ControlSupervisor, Smalt.Plane.DataSupervisor]
+    assert children |> Enum.take(2) |> Enum.map(&child_id/1) == [
+             Smalt.Plane.ControlSupervisor,
+             Smalt.Plane.DataSupervisor
+           ]
   end
 
   test "the live Smalt.Supervisor child ids equal the Reactor child ids, in start order" do

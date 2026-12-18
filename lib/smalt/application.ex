@@ -31,7 +31,7 @@ defmodule Smalt.Application do
     # here too crashed app boot with "already started" for every mix test run.
     # Smalt.AmqpBroker owns it.
 
-    opts = [strategy: :one_for_one, name: Smalt.Supervisor]
+    opts = [strategy: :one_for_one, name: Smalt.Supervisor, max_restarts: 10, max_seconds: 5]
     Supervisor.start_link(children, opts)
   end
 
@@ -160,7 +160,8 @@ defmodule Smalt.Application do
       do: Supervisor.start_link(__MODULE__, nil, name: __MODULE__)
 
     @impl true
-    def init(nil), do: Supervisor.init([], strategy: :one_for_one)
+    def init(nil),
+      do: Supervisor.init([], strategy: :one_for_one, max_restarts: 10, max_seconds: 5)
 
     # BOOTPROF cut #2: deferred MCP start, invoked by ListenerDeferral.
     @doc false

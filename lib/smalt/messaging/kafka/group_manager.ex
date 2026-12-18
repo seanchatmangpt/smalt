@@ -224,15 +224,10 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
     end
 
     # Restore persisted offsets from OffsetJournal (crash recovery)
-    try do
-      if Code.ensure_loaded?(Smalt.Messaging.OffsetJournal) and Process.whereis(Smalt.Messaging.OffsetJournal) != nil do
-        for {key, off} <- Smalt.Messaging.OffsetJournal.restore_kafka_offsets() do
-          :ets.insert(@offsets_table, {key, off})
-        end
+    if Code.ensure_loaded?(Smalt.Messaging.OffsetJournal) and Process.whereis(Smalt.Messaging.OffsetJournal) != nil do
+      for {key, off} <- Smalt.Messaging.OffsetJournal.restore_kafka_offsets() do
+        :ets.insert(@offsets_table, {key, off})
       end
-    catch
-      kind, reason ->
-        Logger.warning("[kafka] offset journal restore failed: #{kind} #{inspect(reason)}")
     end
 
     Process.send_after(self(), :sweep, @sweep_interval_ms)

@@ -93,7 +93,10 @@ defmodule Smalt.Store.Partition do
                 # heir-less table — partition death would then delete it with
                 # no trace. Loud now; the table is still created (the boot-
                 # order race unblock SLA is unchanged) so the ensemble boots on.
-                Logger.error("table created WITHOUT heir; partition death will delete it")
+                Logger.error(
+                  "Smalt.Store.Partition #{i}: table #{inspect(table)} created WITHOUT heir " <>
+                    "(expected #{inspect(heir)}); partition death will delete it"
+                )
 
                 []
             end
@@ -126,7 +129,7 @@ defmodule Smalt.Store.Partition do
     heir_pid = Process.whereis(heir)
     heir_ref = Process.monitor(heir)
 
-    {:ok, %{index: i, base: base, heir_pid: heir_pid, heir_ref: heir_ref}}
+    {:ok, %{index: i, base: base, heir_pid: heir_pid, heir_ref: heir_ref, rearm_gen: nil}}
   end
 
   @impl true
@@ -149,12 +152,36 @@ defmodule Smalt.Store.Partition do
         "re-arming heir option on owned tables"
     )
 
-    arm_heir_or_retry(state, 1)
+    gen = make_ref()
+    arm_heir_or_retry(%{state | heir_pid: nil, heir_ref: nil, rearm_gen: gen}, 1, gen)
   end
 
   @impl true
-  def handle_info({:rearm_heir, attempt}, state) do
-    arm_heir_or_retry(state, attempt)
+  def handle_info({:rearm_heir, attempt, gen}, %{rearm_gen: gen} = state)
+      when is_reference(gen) do
+    arm_heir_or_retry(state, attempt, gen)
+  end
+
+  @impl true
+  def handle_info({:rearm_heir, _attempt, _stale_gen}, state) do
+    Logger.debug("Smalt.Store.Partition #{state.index}: ignoring stale :rearm_heir timer")
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info({:DOWN, ref, :process, obj, reason}, state) do
+    Logger.warning(
+      "Smalt.Store.Partition #{state.index}: ignoring stale/unexpected DOWN " <>
+        "(ref=#{inspect(ref)}, obj=#{inspect(obj)}, reason=#{inspect(reason)})"
+    )
+
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info(msg, state) do
+    Logger.warning("Smalt.Store.Partition #{state.index}: unexpected message #{inspect(msg)}")
+    {:noreply, state}
   end
 
   defp owned_partition_tables(state) do
@@ -171,17 +198,17 @@ defmodule Smalt.Store.Partition do
   # the partition genuinely has nothing to do until the ensemble's
   # one_for_one respawn registers the Heir; readiness is the whereis
   # observable, never a clock expiry (docs/NO_SLEEP_DOCTRINE.md).
-  defp arm_heir_or_retry(state, attempt) when attempt > @heir_rearm_max_retries do
+  defp arm_heir_or_retry(state, attempt, _gen) when attempt > @heir_rearm_max_retries do
     Logger.error(
       "Smalt.Store.Partition #{state.index}: heir re-arm exhausted " <>
         "(#{@heir_rearm_max_retries} retries); owned tables keep a DEAD heir option — " <>
         "partition death will delete them until the Heir respawns"
     )
 
-    {:noreply, state}
+    {:noreply, %{state | rearm_gen: nil}}
   end
 
-  defp arm_heir_or_retry(state, attempt) do
+  defp arm_heir_or_retry(state, attempt, gen) do
     heir = Smalt.Store.Heir.name_for(state.base)
 
     case Process.whereis(heir) do
@@ -194,10 +221,14 @@ defmodule Smalt.Store.Partition do
           :ets.setopts(table, {:heir, pid, []})
         end)
 
-        {:noreply, %{state | heir_pid: pid, heir_ref: Process.monitor(pid)}}
+        if is_reference(state.heir_ref) do
+          Process.demonitor(state.heir_ref, [:flush])
+        end
+
+        {:noreply, %{state | heir_pid: pid, heir_ref: Process.monitor(pid), rearm_gen: nil}}
 
       _ ->
-        Process.send_after(self(), {:rearm_heir, attempt + 1}, @heir_rearm_interval_ms)
+        Process.send_after(self(), {:rearm_heir, attempt + 1, gen}, @heir_rearm_interval_ms)
         {:noreply, state}
     end
   end

@@ -27,6 +27,8 @@ defmodule Smalt.WebPubSub.Events do
   the handler flips `delivered` to true.
   """
 
+  @max_webhook_tasks 256
+
   @spec connect(binary, binary, binary) :: :ok
   def connect(hub, conn_id, user_id), do: emit(hub, conn_id, user_id, "azure.webpubsub.sys.connect")
 
@@ -76,13 +78,52 @@ defmodule Smalt.WebPubSub.Events do
       url ->
         # Delivery stays async (module contract), but the result of the
         # real POST is checked and the witness buffer is told the truth.
-        {:ok, _pid} =
-          Task.Supervisor.start_child(Smalt.WebPubSub.TaskSup, fn -> deliver(url, event) end,
-            restart: :temporary
+        if webhook_tasks_overloaded?() do
+          GenServer.cast(
+            Smalt.WebPubSub,
+            {:delivery_result, event["id"], false, "refused:overloaded"}
           )
 
-        :ok
+          :ok
+        else
+          case Task.Supervisor.start_child(
+                 Smalt.WebPubSub.TaskSup,
+                 fn -> deliver(url, event) end,
+                 restart: :temporary
+               ) do
+            {:ok, _pid} ->
+              :ok
+
+            {:error, :max_children} ->
+              GenServer.cast(
+                Smalt.WebPubSub,
+                {:delivery_result, event["id"], false, "refused:overloaded"}
+              )
+
+              :ok
+
+            {:error, reason} ->
+              GenServer.cast(
+                Smalt.WebPubSub,
+                {:delivery_result, event["id"], false, "refused:#{inspect(reason)}"}
+              )
+
+              :ok
+          end
+        end
     end
+  end
+
+  defp webhook_tasks_overloaded? do
+    cap = Application.get_env(:smalt, :web_pubsub_max_webhook_tasks, @max_webhook_tasks)
+
+    active =
+      case Process.whereis(Smalt.WebPubSub.TaskSup) do
+        pid when is_pid(pid) -> DynamicSupervisor.count_children(pid)[:active] || 0
+        nil -> 0
+      end
+
+    active >= cap
   end
 
   @doc false

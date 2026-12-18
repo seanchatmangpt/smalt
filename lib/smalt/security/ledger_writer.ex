@@ -261,28 +261,24 @@ defmodule Smalt.Security.LedgerWriter do
     {:error, status, %{"error" => %{"code" => code, "message" => message}}}
   end
 
-  # Total: the canonicalization itself can raise on hostile key shapes (e.g.
-  # `to_string/1` on a tuple key — lens-5), not just the JSON encode, so the
-  # whole encode step is guarded. Any failure is the same typed 400 refusal:
-  # the writer never dies on caller-supplied data.
+  # Only caller-input encoding errors (Protocol.UndefinedError, Jason.EncodeError)
+  # map to :error (HTTP 400). Unexpected internal errors propagate loudly.
   defp encode_contents(contents) do
-    {:ok, json} = safe_encode(contents)
-    {:ok, hash(json)}
+    case safe_encode(contents) do
+      {:ok, json} ->
+        {:ok, hash(json)}
+
+      {:error, %Jason.EncodeError{}} ->
+        :error
+
+      {:error, %Protocol.UndefinedError{}} ->
+        :error
+    end
   rescue
     Protocol.UndefinedError ->
       :error
 
     Jason.EncodeError ->
-      :error
-
-    MatchError ->
-      :error
-
-    ArgumentError ->
-      :error
-
-    e ->
-      Logger.warning("Smalt.Security.LedgerWriter.encode_contents/1 failed unexpectedly: #{Exception.message(e)}")
       :error
   end
 
@@ -324,23 +320,17 @@ defmodule Smalt.Security.LedgerWriter do
       "timestamp" => DateTime.utc_now() |> DateTime.to_iso8601()
     }
 
-    # Sign is the last step that can fail on caller-supplied data (the
-    # receipt embeds the raw `contents` and the raw `ledger` name, either of
-    # which may be non-UTF8 even when the canonical encode in
-    # encode_contents/1 succeeded — lens-4 commit-point law). A sign failure
-    # must be a typed refusal that compensates the minted counter, never an
-    # exception escaping the serialized writer (writer death = broken chain
-    # for subsequent appends). SHIM-COURT-eligible seam.
+    # Only caller-input encoding errors (non-UTF8 raw contents or ledger name
+    # passed into Jason.encode!/1 inside ReceiptSigner.sign/1) map to HTTP 400
+    # with counter rollback. Unexpected signer/key-state failures propagate so
+    # corruption triggers restart/alerting.
     signature =
       try do
         receipt |> Map.delete("signature") |> ReceiptSigner.sign()
       rescue
-        e ->
-          # JA-R1 (V4): the typed {:ledger_sign_refused, ledger} refusal is
-          # unchanged (compensation below still runs); the swallow is no
-          # longer silent — the caller-side refusal is now operator-visible.
+        e in [Jason.EncodeError, Protocol.UndefinedError] ->
           Logger.error(
-            "ledger_writer: sign failed for #{ledger}, refusing {:ledger_sign_refused, #{inspect(ledger)}}: #{Exception.message(e)}"
+            "ledger_writer: sign failed on caller input for #{inspect(ledger)}, refusing {:ledger_sign_refused, #{inspect(ledger)}}: #{inspect(e.__struct__)}: #{Exception.message(e)}"
           )
 
           # Compensate: the append never committed, so the seq counter

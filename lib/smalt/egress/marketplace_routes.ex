@@ -74,6 +74,7 @@ defmodule Smalt.Egress.MarketplaceRoutes do
   @api_version "2018-08-31"
   @table :smalt_marketplace_saas
   @max_usage_events 10_000
+  @lock_retries 50
 
   # Every arm: disabled -> pass through un-halted/un-sent (w6R miss discipline);
   # sent -> halt so the conn never reaches the blob splat (kd07 class).
@@ -137,41 +138,46 @@ defmodule Smalt.Egress.MarketplaceRoutes do
     with :ok <- ensure_table(),
          :ok <- bearer(conn),
          :ok <- api_version(conn),
-         {:ok, token, purchase} <- marketplace_token(conn) do
-      sub_id = purchase["id"]
+         {:ok, token, purchase} <- marketplace_token(conn),
+         {:ok, resp} <-
+           with_write_lock(purchase["id"], fn ->
+             sub_id = purchase["id"]
 
-      sub = %{
-        "id" => sub_id,
-        "publisherId" => purchase["publisherId"],
-        "offerId" => purchase["offerId"],
-        "planId" => purchase["planId"],
-        "quantity" => purchase["quantity"],
-        "name" => purchase["subscriptionName"],
-        "status" => "PendingFulfillmentStart",
-        "term" => nil,
-        "operations" => %{},
-        "usage" => []
-      }
+             sub = %{
+               "id" => sub_id,
+               "publisherId" => purchase["publisherId"],
+               "offerId" => purchase["offerId"],
+               "planId" => purchase["planId"],
+               "quantity" => purchase["quantity"],
+               "name" => purchase["subscriptionName"],
+               "status" => "PendingFulfillmentStart",
+               "term" => nil,
+               "operations" => %{},
+               "usage" => []
+             }
 
-      true = :ets.insert(@table, {sub_id, sub})
-      true = :ets.insert(@table, {{:token, token}, sub_id})
+             true = :ets.insert(@table, {sub_id, sub})
+             true = :ets.insert(@table, {{:token, token}, sub_id})
 
-      send_json(conn, 200, %{
-        "id" => sub_id,
-        "subscriptionName" => purchase["subscriptionName"],
-        "offerId" => purchase["offerId"],
-        "planId" => purchase["planId"],
-        "quantity" => purchase["quantity"],
-        "subscription" => %{
-          "id" => sub_id,
-          "publisherId" => purchase["publisherId"],
-          "offerId" => purchase["offerId"],
-          "name" => purchase["subscriptionName"],
-          "planId" => purchase["planId"],
-          "quantity" => purchase["quantity"],
-          "saasSubscriptionStatus" => "PendingFulfillmentStart"
-        }
-      })
+             {:ok,
+              %{
+                "id" => sub_id,
+                "subscriptionName" => purchase["subscriptionName"],
+                "offerId" => purchase["offerId"],
+                "planId" => purchase["planId"],
+                "quantity" => purchase["quantity"],
+                "subscription" => %{
+                  "id" => sub_id,
+                  "publisherId" => purchase["publisherId"],
+                  "offerId" => purchase["offerId"],
+                  "name" => purchase["subscriptionName"],
+                  "planId" => purchase["planId"],
+                  "quantity" => purchase["quantity"],
+                  "saasSubscriptionStatus" => "PendingFulfillmentStart"
+                }
+              }}
+           end) do
+      send_json(conn, 200, resp)
     else
       {:resp, status, body} -> send_json(conn, status, body)
     end
@@ -185,33 +191,37 @@ defmodule Smalt.Egress.MarketplaceRoutes do
     with :ok <- ensure_table(),
          :ok <- bearer(conn),
          :ok <- api_version(conn),
-         {:ok, sub} <- fetch_sub(id),
          {:ok, body} <- json_body(conn),
-         :ok <- plan_matches(sub, body),
-         :ok <- transition(sub, "Subscribed") do
-      sub =
-        sub
-        |> Map.put("status", "Subscribed")
-        |> Map.put("term", %{
-          "termUnit" => "P1M",
-          "startDate" => now_iso(),
-          "endDate" => now_iso()
-        })
-        |> put_operation(%{
-          "id" => uuid(),
-          "activityId" => uuid(),
-          "subscription" => %{"id" => id, "name" => sub["name"]},
-          "offerId" => sub["offerId"],
-          "publisherId" => sub["publisherId"],
-          "planId" => sub["planId"],
-          "quantity" => sub["quantity"],
-          "timeStamp" => now_iso(),
-          "action" => "Activate",
-          "status" => "InProgress"
-        })
+         :ok <-
+           with_write_lock(id, fn ->
+             with {:ok, sub} <- fetch_sub(id),
+                  :ok <- plan_matches(sub, body),
+                  :ok <- transition(sub, "Subscribed") do
+               sub =
+                 sub
+                 |> Map.put("status", "Subscribed")
+                 |> Map.put("term", %{
+                   "termUnit" => "P1M",
+                   "startDate" => now_iso(),
+                   "endDate" => now_iso()
+                 })
+                 |> put_operation(%{
+                   "id" => uuid(),
+                   "activityId" => uuid(),
+                   "subscription" => %{"id" => id, "name" => sub["name"]},
+                   "offerId" => sub["offerId"],
+                   "publisherId" => sub["publisherId"],
+                   "planId" => sub["planId"],
+                   "quantity" => sub["quantity"],
+                   "timeStamp" => now_iso(),
+                   "action" => "Activate",
+                   "status" => "InProgress"
+                 })
 
-      true = :ets.insert(@table, {id, sub})
-
+               true = :ets.insert(@table, {id, sub})
+               :ok
+             end
+           end) do
       # documented: "There's no response body for this call."
       send_resp(conn, 200, "")
     else
@@ -243,21 +253,27 @@ defmodule Smalt.Egress.MarketplaceRoutes do
          :ok <- bearer(conn),
          :ok <- api_version(conn),
          {:ok, body} <- json_body(conn),
-         {:ok, sub} <- fetch_sub(get_in(body, ["subscription", "id"])) do
-      op = %{
-        "id" => uuid(),
-        "activityId" => uuid(),
-        "subscription" => %{"id" => sub["id"], "name" => sub["name"]},
-        "offerId" => body["offerId"] || sub["offerId"],
-        "publisherId" => sub["publisherId"],
-        "planId" => body["planId"] || sub["planId"],
-        "quantity" => body["quantity"] || sub["quantity"],
-        "timeStamp" => now_iso(),
-        "action" => body["action"] || "Activate",
-        "status" => "InProgress"
-      }
+         sub_id = get_in(body, ["subscription", "id"]),
+         {:ok, op} <-
+           with_write_lock(sub_id, fn ->
+             with {:ok, sub} <- fetch_sub(sub_id) do
+               op = %{
+                 "id" => uuid(),
+                 "activityId" => uuid(),
+                 "subscription" => %{"id" => sub["id"], "name" => sub["name"]},
+                 "offerId" => body["offerId"] || sub["offerId"],
+                 "publisherId" => sub["publisherId"],
+                 "planId" => body["planId"] || sub["planId"],
+                 "quantity" => body["quantity"] || sub["quantity"],
+                 "timeStamp" => now_iso(),
+                 "action" => body["action"] || "Activate",
+                 "status" => "InProgress"
+               }
 
-      true = :ets.insert(@table, {sub["id"], put_operation(sub, op)})
+               true = :ets.insert(@table, {sub["id"], put_operation(sub, op)})
+               {:ok, op}
+             end
+           end) do
       send_json(conn, 200, op)
     else
       {:resp, status, body} -> send_json(conn, status, body)
@@ -281,14 +297,20 @@ defmodule Smalt.Egress.MarketplaceRoutes do
   end
 
   defp patch_operation(conn, id, op_id) do
-    with :ok <- bearer(conn),
+    with :ok <- ensure_table(),
+         :ok <- bearer(conn),
          :ok <- api_version(conn),
-         {:ok, sub} <- fetch_sub(id),
          {:ok, body} <- json_body(conn),
          {:ok, verdict} <- patch_status(body),
-         {:ok, op} <- fetch_op(sub, op_id),
-         :ok <- op_not_terminal(op) do
-      true = :ets.insert(@table, {id, put_operation(sub, Map.put(op, "status", verdict))})
+         :ok <-
+           with_write_lock(id, fn ->
+             with {:ok, sub} <- fetch_sub(id),
+                  {:ok, op} <- fetch_op(sub, op_id),
+                  :ok <- op_not_terminal(op) do
+               true = :ets.insert(@table, {id, put_operation(sub, Map.put(op, "status", verdict))})
+               :ok
+             end
+           end) do
       send_json(conn, 200, %{"operationStatus" => verdict})
     else
       {:resp, status, body} -> send_json(conn, status, body)
@@ -304,36 +326,49 @@ defmodule Smalt.Egress.MarketplaceRoutes do
          :ok <- bearer(conn),
          :ok <- api_version(conn),
          {:ok, body} <- json_body(conn),
-         {:ok, sub} <- fetch_sub(body["resourceId"]),
-         :ok <- meterable(sub) do
-      case Enum.find(sub["usage"], &(&1["requestId"] == body["requestId"])) do
-        nil ->
-          event = %{
-            "usageEventId" => uuid(),
-            "requestId" => body["requestId"],
-            "dimension" => body["dimension"],
-            "quantity" => body["quantity"],
-            "planId" => body["planId"] || sub["planId"],
-            "messageTime" => now_iso(),
-            "status" => "Accepted"
-          }
+         sub_id = body["resourceId"],
+         {:ok, resp} <-
+           with_write_lock(sub_id, fn ->
+             with {:ok, sub} <- fetch_sub(sub_id),
+                  :ok <- meterable(sub) do
+               case Enum.find(sub["usage"], &(&1["requestId"] == body["requestId"])) do
+                 nil ->
+                   event = %{
+                     "usageEventId" => uuid(),
+                     "requestId" => body["requestId"],
+                     "dimension" => body["dimension"],
+                     "quantity" => body["quantity"],
+                     "planId" => body["planId"] || sub["planId"],
+                     "messageTime" => now_iso(),
+                     "status" => "Accepted"
+                   }
 
-          true = :ets.insert(@table, {sub["id"], Map.update!(sub, "usage", &Enum.take([event | &1], @max_usage_events))})
+                   true =
+                     :ets.insert(
+                       @table,
+                       {sub["id"],
+                        Map.update!(sub, "usage", &Enum.take([event | &1], @max_usage_events))}
+                     )
 
-          send_json(conn, 200, %{
-            "usageEventId" => event["usageEventId"],
-            "messageTime" => event["messageTime"],
-            "status" => "Accepted"
-          })
+                   {:ok,
+                    %{
+                      "usageEventId" => event["usageEventId"],
+                      "messageTime" => event["messageTime"],
+                      "status" => "Accepted"
+                    }}
 
-        prev ->
-          # documented replay semantics: the same requestId answers Duplicate
-          send_json(conn, 200, %{
-            "usageEventId" => prev["usageEventId"],
-            "messageTime" => prev["messageTime"],
-            "status" => "Duplicate"
-          })
-      end
+                 prev ->
+                   # documented replay semantics: the same requestId answers Duplicate
+                   {:ok,
+                    %{
+                      "usageEventId" => prev["usageEventId"],
+                      "messageTime" => prev["messageTime"],
+                      "status" => "Duplicate"
+                    }}
+               end
+             end
+           end) do
+      send_json(conn, 200, resp)
     else
       {:resp, status, body} -> send_json(conn, status, body)
     end
@@ -347,10 +382,38 @@ defmodule Smalt.Egress.MarketplaceRoutes do
     Application.get_env(:smalt, :marketplace_saas, [])[:enabled] == true
   end
 
-  defp ensure_table do
-    if :ets.info(@table) == :undefined, do: create_table_with_heir()
+  defp with_write_lock(key, fun) do
+    case :global.trans({{__MODULE__, key}, self()}, fun, [node()], @lock_retries) do
+      :aborted ->
+        {:resp, 503,
+         %{"error" => %{"code" => "ServiceUnavailable", "message" => "concurrent update conflict, please retry"}}}
 
-    :ok
+      result ->
+        result
+    end
+  end
+
+  defp ensure_table do
+    if :ets.info(@table) != :undefined do
+      :ok
+    else
+      case :global.trans(
+             {{__MODULE__, :init_table}, self()},
+             fn ->
+               if :ets.info(@table) == :undefined, do: create_table_with_heir()
+               :ok
+             end,
+             [node()],
+             @lock_retries
+           ) do
+        :ok ->
+          :ok
+
+        :aborted ->
+          {:resp, 503,
+           %{"error" => %{"code" => "ServiceUnavailable", "message" => "store initialization busy, please retry"}}}
+      end
+    end
   end
 
   @doc false

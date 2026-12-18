@@ -63,30 +63,6 @@ defmodule Smalt.Store.DetsMirror do
   def start_link(opts \\ []) do
     name = Keyword.get(opts, :name, __MODULE__)
     map = Map.new(opts)
-    dir = Map.get(map, :dir, @default_dir)
-    tables = Map.get(map, :tables, @default_tables)
-
-    repair = Keyword.get(opts, :repair, false)
-
-    # Fail closed in the caller: validate every mirror file up front so a
-    # corrupt :dets file raises a clear ArgumentError instead of taking the
-    # mirror (or silently repairing) at runtime. AZB-14: validation runs the
-    # SAME typed open (needs_repair probe -> repair + telemetry, or typed
-    # :store_corrupt / :corrupt_mirror refusal) as init, so a repaired file
-    # is witnessed exactly once and the probe order cannot mask a repair.
-    Enum.each(tables, fn table ->
-      path = Path.join(dir, "#{table}.dets")
-
-      case open_typed(table, path, repair) do
-        {:ok, dets} ->
-          :dets.close(dets)
-
-        {:error, {tag, table, path, reason}} when tag in [:store_corrupt, :corrupt_mirror] ->
-          raise ArgumentError,
-                "DetsMirror: cannot open mirror file for table #{inspect(table)} " <>
-                  "at #{path}: #{tag}: #{inspect(reason)}"
-      end
-    end)
 
     GenServer.start_link(__MODULE__, Map.put(map, :name, name), name: name)
   end
@@ -142,6 +118,7 @@ defmodule Smalt.Store.DetsMirror do
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
+    parent = resolve_parent(opts)
     dir = Map.get(opts, :dir, @default_dir)
     tables = Map.get(opts, :tables, @default_tables)
     interval = Map.get(opts, :interval, @default_interval)
@@ -151,10 +128,24 @@ defmodule Smalt.Store.DetsMirror do
     case open_all(tables, dir, repair) do
       {:ok, dets} ->
         Process.send_after(self(), :tick, interval)
-        {:ok, %{dets: dets, interval: interval}}
+        {:ok, %{dets: dets, interval: interval, parent: parent}}
 
       {:error, _} = err ->
         {:stop, err}
+    end
+  end
+
+  defp resolve_parent(opts) do
+    case Map.get(opts, :parent) do
+      pid when is_pid(pid) ->
+        pid
+
+      _ ->
+        case Process.get(:"$ancestors") do
+          [pid | _] when is_pid(pid) -> pid
+          [name | _] when is_atom(name) -> Process.whereis(name)
+          _ -> nil
+        end
     end
   end
 
@@ -197,13 +188,26 @@ defmodule Smalt.Store.DetsMirror do
     case probe do
       :clean ->
         case :dets.open_file(table, file: to_charlist(path), repair: false) do
-          {:ok, dets} -> {:ok, dets}
-          {:error, r} -> {:error, {:store_corrupt, table, path, r}}
+          {:ok, dets} ->
+            {:ok, dets}
+
+          {:error, r} ->
+            Logger.error(
+              "DetsMirror: failed to open clean mirror file for #{inspect(table)} " <>
+                "at #{path}: #{inspect(r)}"
+            )
+
+            {:error, {:store_corrupt, table, path, r}}
         end
 
       {:torn, torn_reason} when repair ->
         case :dets.open_file(table, file: to_charlist(path), repair: true) do
           {:ok, dets} ->
+            Logger.warning(
+              "DetsMirror: repaired mirror file for #{inspect(table)} at #{path} " <>
+                "(reason=#{inspect(torn_reason)})"
+            )
+
             :telemetry.execute(@dets_repaired_event, %{count: 1}, %{
               table: table,
               path: path,
@@ -213,10 +217,20 @@ defmodule Smalt.Store.DetsMirror do
             {:ok, dets}
 
           {:error, r} ->
+            Logger.error(
+              "DetsMirror: repair failed for #{inspect(table)} at #{path} " <>
+                "(torn=#{inspect(torn_reason)}, error=#{inspect(r)})"
+            )
+
             {:error, {:store_corrupt, table, path, r}}
         end
 
       {:torn, torn_reason} ->
+        Logger.error(
+          "DetsMirror: mirror file for #{inspect(table)} at #{path} requires repair " <>
+            "(repair: false): #{inspect(torn_reason)}"
+        )
+
         {:error, {:corrupt_mirror, table, path, torn_reason}}
     end
   end
@@ -228,12 +242,22 @@ defmodule Smalt.Store.DetsMirror do
     {:noreply, state}
   end
 
-  # JA-11 (trap_exit risk class): if the mirror ever runs with trap_exit set
-  # (or a linked port/proc death is observed), an {:EXIT, ...} message must
-  # degrade to a logged no-op, not an unhandled-message crash — same idiom as
-  # wasm/pool.ex handle_info({:EXIT, worker, reason}, state).
-  def handle_info({:EXIT, _from, reason}, state) do
-    Logger.warning("DetsMirror: ignoring EXIT message (reason=#{inspect(reason)})")
+  # Parent supervisor exits must stop the mirror cleanly so OTP shuts down
+  # and terminates (syncing/closing DETS files). Unrelated linked exits are
+  # logged and ignored.
+  def handle_info({:EXIT, parent, reason}, %{parent: parent} = state) when is_pid(parent) do
+    Logger.warning(
+      "DetsMirror: parent supervisor #{inspect(parent)} exited (reason=#{inspect(reason)}); stopping"
+    )
+
+    {:stop, reason, state}
+  end
+
+  def handle_info({:EXIT, from, reason}, state) do
+    Logger.warning(
+      "DetsMirror: ignoring non-parent EXIT from #{inspect(from)} (reason=#{inspect(reason)})"
+    )
+
     {:noreply, state}
   end
 

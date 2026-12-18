@@ -19,12 +19,12 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
     persisted terminal and the two paths cannot diverge. Each flip is
     published through `Smalt.ArmGateway.LRO.Notifier` so `LRO.await/3`
     waiters wake on the explicit signal.
-  - **Eviction pass** (only when `Application.get_env(:smalt, :lro_retention_ms,
-    :infinity)` is a non-negative integer): terminal records (`status` ≠
+  - **Eviction pass** (when `Application.get_env(:smalt, :lro_retention_ms,
+    3_600_000)` is a non-negative integer): terminal records (`status` ≠
     `"InProgress"`) whose parsed `endTime` is older than the window are
     deleted, oldest-terminal-first. **InProgress records are never evicted at
-    any age.** Default `:infinity` preserves the historical accumulate-forever
-    policy — no silent policy change.
+    any age.** Default `3_600_000` ms (1 hour) bounds terminal accumulation;
+    configuring `:infinity` explicitly disables eviction.
 
   Fail-closed contract (matches `Smalt.Amqp.Sweeper`): a scan failure raises
   and crashes this GenServer; the supervisor restart is the honest signal.
@@ -43,6 +43,7 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
 
   @tick_key {__MODULE__, :tick_ms}
   @default_tick_ms 30_000
+  @default_retention_ms 3_600_000
 
   def start_link(opts \\ []) do
     name = Keyword.get(opts, :name, __MODULE__)
@@ -182,13 +183,14 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
 
   @doc """
   Retention eviction pass. Eligibility: terminal (`status` ≠ `"InProgress"`)
-  AND parsed `endTime` older than the `:lro_retention_ms` window; evicted
-  oldest-terminal-first (`endTime` ascending). InProgress NEVER evicted.
-  `:infinity` (the default) or any non-integer config evicts nothing
+  AND parsed `endTime` older than the `:lro_retention_ms` window (default
+  `3_600_000` ms / 1 hour); evicted oldest-terminal-first (`endTime` ascending).
+  InProgress NEVER evicted. `:infinity` or any non-integer config evicts nothing
   (fail-closed like `:lro_delay_ms`).
   """
   def eviction_pass do
-    case Application.get_env(:smalt, :lro_retention_ms, :infinity) do
+    case Application.get_env(:smalt, :lro_retention_ms, @default_retention_ms) do
+      :infinity -> :ok
       ms when is_integer(ms) and ms >= 0 -> eviction_pass(ms)
       _ -> :ok
     end

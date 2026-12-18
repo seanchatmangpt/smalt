@@ -17,6 +17,12 @@ defmodule Smalt.Messaging.Kafka.Listener do
   @accept_timeout_ms 200
   @base_backoff_ms 50
   @max_backoff_ms 5_000
+  @default_max_connections 10_000
+
+  @doc "Configured live-connection ceiling for the Kafka listener."
+  @spec max_connections() :: pos_integer()
+  def max_connections,
+    do: Application.get_env(:smalt, :kafka_max_connections, @default_max_connections)
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -86,28 +92,52 @@ defmodule Smalt.Messaging.Kafka.Listener do
   defp spawn_conn(socket, state) do
     sup = Smalt.Messaging.Kafka.ConnSup
 
-    if Process.whereis(sup) do
-      child = %{
-        id: {:kafka_conn, make_ref()},
-        start:
-          {Conn, :start_link,
-           [[socket: socket, advertised_port: state.port]]},
-        restart: :temporary
-      }
+    cond do
+      is_nil(Process.whereis(sup)) ->
+        :gen_tcp.close(socket)
+        Logger.warning("[kafka] ConnSup not running; dropping accepted socket")
 
-      case DynamicSupervisor.start_child(sup, child) do
-        {:ok, _pid} -> :ok
+      cap_reached?(sup) ->
+        :gen_tcp.close(socket)
 
-        {:error, reason} ->
-          :gen_tcp.close(socket)
+      true ->
+        child = %{
+          id: {:kafka_conn, make_ref()},
+          start:
+            {Conn, :start_link,
+             [[socket: socket, advertised_port: state.port]]},
+          restart: :temporary
+        }
 
-          Logger.warning("[kafka] conn start failed: #{inspect(reason)}")
-      end
-    else
-      :gen_tcp.close(socket)
-      Logger.warning("[kafka] ConnSup not running; dropping accepted socket")
+        case DynamicSupervisor.start_child(sup, child) do
+          {:ok, _pid} ->
+            :ok
+
+          {:error, reason} ->
+            :gen_tcp.close(socket)
+
+            Logger.warning("[kafka] conn start failed: #{inspect(reason)}")
+        end
     end
 
     :ok
+  end
+
+  @spec cap_reached?(DynamicSupervisor.supervisor()) :: boolean()
+  defp cap_reached?(sup) do
+    cap = max_connections()
+    active = DynamicSupervisor.count_children(sup)[:active] || 0
+
+    if active >= cap do
+      :telemetry.execute([:smalt, :kafka, :connection_refused], %{count: 1}, %{})
+
+      Logger.warning(
+        "[kafka] connection cap reached (#{active}/#{cap}); refusing new connection"
+      )
+
+      true
+    else
+      false
+    end
   end
 end

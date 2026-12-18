@@ -2,18 +2,14 @@ defmodule Smalt.Aoq.Supervisor do
   @moduledoc """
   Root of the AoQ plane subtree (aq-architecture-spec.md §1.2, LANE-11).
 
-  one_for_one: Listener crash restarts the wire face; WorkerPool crash
-  restarts the pool (workers are stateless — restart, never data loss);
-  NifHolder crash restarts resource-lifetime ownership only.
+  rest_for_one: matches boot order (JournalSink -> CursorPersist -> NifHolder ->
+  WorkerPool -> Listener). A restart of an earlier dependency restarts the
+  downstream processes that depend on it.
 
   Boot order: NifHolder FIRST — it publishes the persistent_term parse/encode
   impl that pool workers read on their first call, so a worker never races
   the holder on boot. Then WorkerPool, then Listener (the wire face comes up
   only once workers can actually ingest frames).
-
-  one_for_one: Listener crash restarts the wire face; WorkerPool crash
-  restarts the pool (workers are stateless — restart, never data loss);
-  NifHolder crash restarts resource-lifetime ownership only.
 
   Boot: config-gated, default OFF (byte-identical boot for every existing
   surface). Enable with `config :smalt, :aoq, enabled: true, port: 9093`.
@@ -81,7 +77,7 @@ defmodule Smalt.Aoq.Supervisor do
         base
       end
 
-    Supervisor.init(children, strategy: :one_for_one)
+    Supervisor.init(children, strategy: :rest_for_one, max_restarts: 10, max_seconds: 5)
   end
 
   @doc "AoQ plane config (`config :smalt, :aoq, [...]`), defaults baked in."

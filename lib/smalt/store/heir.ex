@@ -102,7 +102,20 @@ defmodule Smalt.Store.Heir do
     # transfer); the Heir is quiet/trap_exit/permanent — the residual is
     # bounded to tables already orphaned by a live partition crash, and the
     # sealed journal replays them on next boot.
-    {:ok, %{base: Keyword.get(opts, :name, Smalt.Store)}}
+    parent =
+      case Keyword.get(opts, :parent) do
+        pid when is_pid(pid) ->
+          pid
+
+        _ ->
+          case Process.get(:"$ancestors") do
+            [pid | _] when is_pid(pid) -> pid
+            [name | _] when is_atom(name) -> Process.whereis(name)
+            _ -> nil
+          end
+      end
+
+    {:ok, %{base: Keyword.get(opts, :name, Smalt.Store), parent: parent}}
   end
 
   @impl true
@@ -153,17 +166,22 @@ defmodule Smalt.Store.Heir do
   # replays them on next boot (:journal_sink_dir set). No :init fallback
   # heir exists — store.ex forbids it (give_away does not reset the heir
   # option).
-  def handle_info({:EXIT, _sup, reason}, state) when reason != :normal do
+  def handle_info({:EXIT, parent, reason}, %{parent: parent} = state)
+      when is_pid(parent) and reason != :normal do
     Logger.warning(
-      "Smalt.Store.Heir: ensemble supervisor down (#{inspect(reason)}); terminating with it"
+      "Smalt.Store.Heir: ensemble supervisor #{inspect(parent)} down (#{inspect(reason)}); terminating with it"
     )
 
     {:stop, :shutdown, state}
   end
 
-  def handle_info({:EXIT, _pid, _reason}, state) do
-    # trap_exit is on: our own parent sup's death arrives as a message. Stay
-    # up (quiet module) — the supervisor tree decides our fate.
+  def handle_info({:EXIT, pid, reason}, state) do
+    # trap_exit is on: unrelated linked exits (or normal parent exits) must
+    # not tear down the Heir and drop held ETS tables.
+    Logger.warning(
+      "Smalt.Store.Heir: ignoring non-parent EXIT from #{inspect(pid)} (reason=#{inspect(reason)})"
+    )
+
     {:noreply, state}
   end
 

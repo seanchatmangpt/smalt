@@ -95,6 +95,7 @@ defmodule Smalt.Amqp.Connection do
        buffer: <<>>,
        halted: false,
        recv_deadline: nil,
+       recv_scheduled: true,
        peer_max_frame_size: nil,
        phase: :sasl_header,
        session: nil,
@@ -172,10 +173,14 @@ defmodule Smalt.Amqp.Connection do
   end
 
   @impl true
+  def handle_info(:recv, %{halted: true} = state) do
+    {:stop, :normal, %{state | recv_scheduled: false}}
+  end
+
   def handle_info(:recv, state) do
-    # KD-COVERS: KD-69 — fresh await deadline per pump iteration (set in
-    # need_more/2 when the wait begins, cleared on arrival / requeue).
-    state = %{state | recv_deadline: nil}
+    # The scheduled :recv is now executing; clear the in-flight flag so a
+    # single follow-up :recv may be scheduled when this iteration completes.
+    state = %{state | recv_scheduled: false}
 
     event =
       try do
@@ -196,14 +201,10 @@ defmodule Smalt.Amqp.Connection do
             {:stop, :normal, state}
 
           state ->
-            send(self(), :recv)
-            {:noreply, state}
+            {:noreply, schedule_recv(state)}
         end
 
-      # KD-COVERS: KD-69 — the short-recv drain requeued a typed detach
-      # message (evict / AZB-07) to the mailbox tail; stop pumping and let
-      # the GenServer dispatch it against the latest state. The clause that
-      # handles it resumes the pump via send(self(), :recv).
+      # KD-COVERS: KD-69 — kept for compatibility if a drain yields directly.
       {:requeued, state} ->
         {:noreply, state}
 
@@ -231,26 +232,86 @@ defmodule Smalt.Amqp.Connection do
     end
   end
 
-  # Cross-connection epoch eviction: the NEW attach's connection asked THIS
-  # connection to detach the incumbent epoch-holding link (GAP-A2-02).
-  def handle_info({:eh_epoch_evict, channel, handle, error}, state) do
-    state =
-      case Link.link_by_handle(state, channel, handle) do
-        nil -> state
-        link ->
-          send_frame(state, link.channel, {:detach, %{handle: handle, closed: true, error: error}})
-          Link.eh_epoch_release(link)
-          %{state | links: Map.delete(state.links, {channel, handle})}
-      end
+  # Cross-connection epoch eviction (fenced): match the current link's epoch
+  # identifier so a stale eviction message cannot detach a newer link.
+  def handle_info({:eh_epoch_evict, channel, handle, expected_epoch, error}, state) do
+    state = do_eh_epoch_evict(state, channel, handle, {:epoch, expected_epoch}, error)
+    {:noreply, schedule_recv(state)}
+  end
 
-    # KD-COVERS: KD-69 — resume the short-recv pump after applying the
-    # detach (the drain requeued this message so the latest state applies;
-    # the buffer may still hold bytes to parse).
-    send(self(), :recv)
-    {:noreply, state}
+  def handle_info({:eh_epoch_evict, channel, handle, error}, state) do
+    state = do_eh_epoch_evict(state, channel, handle, :from_error, error)
+    {:noreply, schedule_recv(state)}
   end
 
   def handle_info({:azb07_force_partition_detach, address}, state) do
+    state = do_force_partition_detach(state, address)
+    {:noreply, schedule_recv(state)}
+  end
+
+  # T-12 (c) :sb_chaos_session_timeout_ms — the armed close timer FIRED
+  # (Process.send_after scheduling per the no-sleep law, never a sleep).
+  # Close the session with a typed error so the client's session/connection
+  # recreation path is exercised deterministically. A stale timer (the client
+  # already ended / re-began this channel) no-ops via the chaos_ref match;
+  # cleanup mirrors the :end handler: drop the channel's links, release
+  # their epoch registrations, retire its outbound deliveries.
+  def handle_info({:sb_chaos_session_timeout, ch, ref}, state) do
+    {:noreply, do_chaos_session_timeout(state, ch, ref)}
+    |> resume_pump()
+  end
+
+  def handle_info(_msg, state), do: {:noreply, state}
+
+  # Guarded self-send so at most one :recv pump message is in flight.
+  defp schedule_recv(%{halted: true} = state), do: state
+  defp schedule_recv(%{recv_scheduled: true} = state), do: state
+
+  defp schedule_recv(state) do
+    send(self(), :recv)
+    %{state | recv_scheduled: true}
+  end
+
+  defp resume_pump({:noreply, state}) do
+    {:noreply, schedule_recv(state)}
+  end
+
+  defp do_eh_epoch_evict(state, channel, handle, epoch_fence, error) do
+    case Link.link_by_handle(state, channel, handle) do
+      nil ->
+        state
+
+      link ->
+        if eh_epoch_evict_matches?(link, epoch_fence, error) do
+          send_frame(state, link.channel, {:detach, %{handle: handle, closed: true, error: error}})
+          Link.eh_epoch_release(link)
+          %{state | links: Map.delete(state.links, {channel, handle})}
+        else
+          Logger.warning(
+            "[amqp-conn] ignoring stale eh_epoch_evict for ch=#{inspect(channel)} handle=#{inspect(handle)} " <>
+              "(current_epoch=#{inspect(link[:eh_epoch])}, fence=#{inspect(epoch_fence)})"
+          )
+
+          state
+        end
+    end
+  end
+
+  defp eh_epoch_evict_matches?(link, {:epoch, expected_epoch}, _error) do
+    link[:eh_epoch] == expected_epoch
+  end
+
+  defp eh_epoch_evict_matches?(
+         link,
+         :from_error,
+         %{condition: "com.microsoft:epoch-lock-lost", description: "EPOCH_EVICTION: active epoch " <> epoch_str}
+       ) do
+    inspect(link[:eh_epoch]) == epoch_str
+  end
+
+  defp eh_epoch_evict_matches?(_link, :from_error, _error), do: true
+
+  defp do_force_partition_detach(state, address) do
     # AZB-07: broker-forced partition detach (real Event Hubs behavior: the
     # service detaches a partition receiver with `amqp:link:detach-forced`;
     # well-behaved clients relink cleanly). Receiver links on `address` get
@@ -271,24 +332,10 @@ defmodule Smalt.Amqp.Connection do
         end
       end)
 
-    # KD-COVERS: KD-69 — resume the short-recv pump after the detach.
-    if detached == [] do
-      send(self(), :recv)
-      {:noreply, state}
-    else
-      send(self(), :recv)
-      {:noreply, %{state | links: links}}
-    end
+    if detached == [], do: state, else: %{state | links: links}
   end
 
-  # T-12 (c) :sb_chaos_session_timeout_ms — the armed close timer FIRED
-  # (Process.send_after scheduling per the no-sleep law, never a sleep).
-  # Close the session with a typed error so the client's session/connection
-  # recreation path is exercised deterministically. A stale timer (the client
-  # already ended / re-began this channel) no-ops via the chaos_ref match;
-  # cleanup mirrors the :end handler: drop the channel's links, release
-  # their epoch registrations, retire its outbound deliveries.
-  def handle_info({:sb_chaos_session_timeout, ch, ref}, state) do
+  defp do_chaos_session_timeout(state, ch, ref) do
     if Session.get_session(state, ch)[:chaos_ref] == ref do
       Smalt.Messaging.Chaos.emit(:session_timeout, %{timeout_ms: Smalt.Messaging.Chaos.session_close_bound()}, %{
         channel: ch
@@ -309,33 +356,17 @@ defmodule Smalt.Amqp.Connection do
           _ -> state.session
         end
 
-      {:noreply,
-       %{
-         state
-         | session: session,
-           links: Map.reject(state.links, fn {_h, l} -> l.channel == ch end),
-           sessions: Map.delete(state.sessions || %{}, ch),
-           outbound_deliveries:
-             Map.reject(state.outbound_deliveries, fn {_id, d} -> d[:channel] == ch end)
-       }}
-      |> resume_pump()
+      %{
+        state
+        | session: session,
+          links: Map.reject(state.links, fn {_h, l} -> l.channel == ch end),
+          sessions: Map.delete(state.sessions || %{}, ch),
+          outbound_deliveries:
+            Map.reject(state.outbound_deliveries, fn {_id, d} -> d[:channel] == ch end)
+      }
     else
-      # Stale timer (client already re-began): keep pumping.
-      {:noreply, state}
-      |> resume_pump()
+      state
     end
-  end
-
-  def handle_info(_msg, state), do: {:noreply, state}
-
-  # KD-COVERS: KD-69 — resume the short-recv pump after a requeued
-  # mailbox message was dispatched (same contract as the epoch-evict and
-  # AZB-07 handlers: the drain yielded so the latest state applies).
-  # Placement note (L9): kept AFTER the handle_info/2 clause group so the
-  # clauses stay grouped (same compiler grouping rule as handle_amqp/4).
-  defp resume_pump({:noreply, state}) do
-    send(self(), :recv)
-    {:noreply, state}
   end
 
   @impl true
@@ -400,7 +431,8 @@ defmodule Smalt.Amqp.Connection do
     end
   end
 
-  defp next_input(%{buffer: buf} = state) do
+  defp next_input(%{phase: phase, buffer: buf} = state)
+       when phase in [:sasl_frames, :amqp_frames] do
     case configured_frame_size_violation(buf) do
       {declared, max} ->
         {:error, {:frame_exceeds_configured_max, declared, max}, state}
@@ -417,6 +449,11 @@ defmodule Smalt.Amqp.Connection do
             {:error, reason, state}
         end
     end
+  end
+
+  defp next_input(%{phase: phase} = state) do
+    Logger.warning("[amqp-conn] invalid connection phase #{inspect(phase)} in next_input; closing connection")
+    {:error, {:invalid_phase, phase}, state}
   end
 
   # AZB-07 (:amqp profile read site, one-source via Smalt.Config.amqp/0): when
@@ -502,29 +539,36 @@ defmodule Smalt.Amqp.Connection do
   # Handshake-phase wait entry point (the header peel needs more bytes).
   def pump_wait(state, want), do: need_more(state, want)
 
-  # Selective mailbox drain between recv slices. Matches ONLY the typed
-  # detach / chaos-timer messages: on a match the message is requeued to the
-  # mailbox tail and the wait returns {:requeued, state} so the pump yields
-  # and the GenServer dispatches it against the LATEST state (no forked
-  # state).
+  # Selective mailbox drain between recv slices. Applies typed detach and
+  # chaos-timer messages inline against the current state in FIFO order,
+  # preserving recv_deadline and buffered frame ordering without requeueing to
+  # the mailbox tail.
+  defp pump_drain(%{halted: true} = state), do: state
+
   defp pump_drain(state) do
     receive do
-      {:eh_epoch_evict, _, _, _} = msg ->
-        send(self(), msg)
-        {:requeued, %{state | recv_deadline: nil}}
+      {:eh_epoch_evict, channel, handle, expected_epoch, error} ->
+        state
+        |> do_eh_epoch_evict(channel, handle, {:epoch, expected_epoch}, error)
+        |> pump_drain()
 
-      {:azb07_force_partition_detach, _} = msg ->
-        send(self(), msg)
-        {:requeued, %{state | recv_deadline: nil}}
+      {:eh_epoch_evict, channel, handle, error} ->
+        state
+        |> do_eh_epoch_evict(channel, handle, :from_error, error)
+        |> pump_drain()
+
+      {:azb07_force_partition_detach, address} ->
+        state
+        |> do_force_partition_detach(address)
+        |> pump_drain()
 
       # T-12 (c): the armed session-timeout close must fire while the
       # connection IDLES (the whole point of the injection — the client is
-      # quiescent and waits for the broker's typed :end). Without this
-      # requeue the timer message starves behind the recv pump and the
-      # session never closes until the peer speaks again.
-      {:sb_chaos_session_timeout, _, _} = msg ->
-        send(self(), msg)
-        {:requeued, %{state | recv_deadline: nil}}
+      # quiescent and waits for the broker's typed :end).
+      {:sb_chaos_session_timeout, ch, ref} ->
+        state
+        |> do_chaos_session_timeout(ch, ref)
+        |> pump_drain()
     after
       0 -> state
     end
@@ -549,41 +593,82 @@ defmodule Smalt.Amqp.Connection do
     perf = frame.performative
     channel = frame.channel
 
-    if frame.type == :sasl do
-      Handshake.handle_sasl(perf, state)
-    else
-      handle_amqp(perf.performative, Map.put(perf, :__payload__, frame[:payload]), channel, state)
+    case {state.phase, frame.type} do
+      {:sasl_frames, :sasl} ->
+        Handshake.handle_sasl(perf, state)
+
+      {:amqp_frames, type} when type != :sasl ->
+        handle_amqp(perf.performative, Map.put(perf, :__payload__, frame[:payload]), channel, state)
+
+      {phase, type} ->
+        Logger.warning(
+          "[amqp-conn] out-of-phase #{inspect(type)} frame #{inspect(perf[:performative])} in phase #{inspect(phase)}; closing connection"
+        )
+
+        error_close(
+          state,
+          "amqp:illegal-state",
+          "unexpected #{inspect(type)} frame in phase #{inspect(phase)}"
+        )
     end
   end
 
-  # --- AMQP performative routing (logic in the phase modules) -------------------
+  # --- AMQP performative routing (phase-gated; logic in the phase modules) -----
 
-  defp handle_amqp(:attach, perf, channel, state), do: Link.handle_attach(perf, channel, state)
+  defp handle_amqp(name, perf, channel, %{phase: :amqp_frames} = state) do
+    if name in [:open, :close, :heartbeat] or state[:conn_opened] == true do
+      dispatch_amqp(name, perf, channel, state)
+    else
+      Logger.warning(
+        "[amqp-conn] out-of-phase AMQP performative #{inspect(name)} before open (channel=#{inspect(channel)}); closing connection"
+      )
 
-  defp handle_amqp(:flow, perf, ch, state), do: Session.handle_flow(perf, ch, state)
+      error_close(
+        state,
+        "amqp:illegal-state",
+        "unexpected performative #{inspect(name)} before open"
+      )
+    end
+  end
 
-  defp handle_amqp(:open, perf, _ch, state), do: Handshake.handle_open(perf, state)
+  defp handle_amqp(name, _perf, channel, state) do
+    Logger.warning(
+      "[amqp-conn] out-of-phase AMQP performative #{inspect(name)} in phase #{inspect(state.phase)} (channel=#{inspect(channel)}); closing connection"
+    )
 
-  defp handle_amqp(:begin, perf, ch, state), do: Session.handle_begin(perf, ch, state)
+    error_close(
+      state,
+      "amqp:illegal-state",
+      "unexpected performative #{inspect(name)} in phase #{inspect(state.phase)}"
+    )
+  end
 
-  defp handle_amqp(:transfer, perf, channel, state),
+  defp dispatch_amqp(:attach, perf, channel, state), do: Link.handle_attach(perf, channel, state)
+
+  defp dispatch_amqp(:flow, perf, ch, state), do: Session.handle_flow(perf, ch, state)
+
+  defp dispatch_amqp(:open, perf, _ch, state), do: Handshake.handle_open(perf, state)
+
+  defp dispatch_amqp(:begin, perf, ch, state), do: Session.handle_begin(perf, ch, state)
+
+  defp dispatch_amqp(:transfer, perf, channel, state),
     do: Delivery.handle_transfer(perf, channel, state)
 
-  defp handle_amqp(:disposition, perf, channel, state),
+  defp dispatch_amqp(:disposition, perf, channel, state),
     do: Delivery.handle_disposition(perf, channel, state)
 
-  defp handle_amqp(:detach, perf, ch, state), do: Link.handle_detach(perf, ch, state)
+  defp dispatch_amqp(:detach, perf, ch, state), do: Link.handle_detach(perf, ch, state)
 
-  defp handle_amqp(:end, perf, ch, state), do: Session.handle_end(perf, ch, state)
+  defp dispatch_amqp(:end, perf, ch, state), do: Session.handle_end(perf, ch, state)
 
-  defp handle_amqp(:close, perf, ch, state), do: Session.handle_close(perf, ch, state)
+  defp dispatch_amqp(:close, perf, ch, state), do: Session.handle_close(perf, ch, state)
 
   # KD-COVERS: KD-129 — transport heartbeat (empty body frame, spec §2.3.1)
   # decodes to performative :heartbeat; it must be consumed silently, never
   # answered with amqp:not-implemented (which closed live idle connections).
-  defp handle_amqp(:heartbeat, _perf, _ch, state), do: state
+  defp dispatch_amqp(:heartbeat, _perf, _ch, state), do: state
 
-  defp handle_amqp(name, _perf, _ch, state) do
+  defp dispatch_amqp(name, _perf, _ch, state) do
     error_close(state, "amqp:not-implemented", "unexpected performative #{inspect(name)}")
   end
 

@@ -431,7 +431,10 @@ defmodule Smalt.TLS do
       :error
 
     kind, reason ->
-      Logger.warning("tls safe_ec_decode failed unexpectedly: #{kind} #{inspect(reason)}")
+      Logger.warning(
+        "tls safe_ec_decode failed unexpectedly: #{kind} #{inspect(safe_reason_class(reason))}"
+      )
+
       :error
   end
 
@@ -446,7 +449,10 @@ defmodule Smalt.TLS do
       :error
 
     kind, reason ->
-      Logger.warning("tls safe_cert_spki failed unexpectedly: #{kind} #{inspect(reason)}")
+      Logger.warning(
+        "tls safe_cert_spki failed unexpectedly: #{kind} #{inspect(safe_reason_class(reason))}"
+      )
+
       :error
   end
 
@@ -480,7 +486,10 @@ defmodule Smalt.TLS do
       false
 
     kind, reason ->
-      Logger.warning("tls safe_spki_match failed unexpectedly: #{kind} #{inspect(reason)}")
+      Logger.warning(
+        "tls safe_spki_match failed unexpectedly: #{kind} #{inspect(safe_reason_class(reason))}"
+      )
+
       false
   end
 
@@ -570,7 +579,7 @@ defmodule Smalt.TLS do
       :error
 
     e ->
-      Logger.warning("tls safe_pem_decode failed unexpectedly: #{Exception.message(e)}")
+      Logger.warning("tls safe_pem_decode failed unexpectedly: #{inspect(e.__struct__)}")
       :error
   end
 
@@ -584,9 +593,17 @@ defmodule Smalt.TLS do
       :error
 
     kind, reason ->
-      Logger.warning("tls safe_decode failed unexpectedly: #{kind} #{inspect(reason)}")
+      Logger.warning(
+        "tls safe_decode failed unexpectedly: #{kind} #{inspect(safe_reason_class(reason))}"
+      )
+
       :error
   end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 
   @doc false
   def write_dev_cert(cert_path, key_path) do

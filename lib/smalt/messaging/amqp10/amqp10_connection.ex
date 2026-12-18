@@ -60,7 +60,7 @@ defmodule Smalt.Amqp10.Connection do
   end
 
   defp accept_loop(lsock, opts, parent) do
-    case :gen_tcp.accept(lsock) do
+    case :gen_tcp.accept(lsock, 5_000) do
       {:ok, sock} ->
         {:ok, pid} =
           GenServer.start(__MODULE__, %{socket: :pending, opts: opts, parent: parent})
@@ -68,6 +68,9 @@ defmodule Smalt.Amqp10.Connection do
         :ok = :gen_tcp.controlling_process(sock, pid)
         send(pid, {:amqp10_socket, sock})
         if is_pid(opts[:notify]), do: send(opts[:notify], {:amqp10_connection, pid})
+        accept_loop(lsock, opts, parent)
+
+      {:error, :timeout} ->
         accept_loop(lsock, opts, parent)
 
       {:error, _closed} ->

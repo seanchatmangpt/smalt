@@ -100,12 +100,17 @@ defmodule Smalt.Cluster do
     end
 
     Process.send_after(self(), @poll_msg, 0)
-    {:ok, %{cfg: cfg, attempts: %{}, last_error: nil, in_flight: false}}
+    {:ok, %{cfg: cfg, attempts: %{}, last_error: nil, in_flight: false, poll_ref: nil, poll_token: nil}}
   end
 
   @impl true
   def handle_call(:status, _from, state) do
     {:reply, status_map(state), state}
+  end
+
+  @impl true
+  def handle_call({:node_atom, name}, _from, state) do
+    {:reply, do_node_atom(name), state}
   end
 
   @impl true
@@ -119,17 +124,18 @@ defmodule Smalt.Cluster do
   end
 
   @impl true
-  def handle_info({@poll_done_msg, attempts, last_error}, state) do
-    # Worker result: fold the fresh attempt budget back into the state.
-    {:noreply, %{state | attempts: attempts, last_error: last_error, in_flight: false}}
+  def handle_info({@poll_done_msg, token, attempts, last_error}, %{poll_token: token, poll_ref: mon_ref} = state) do
+    # Worker result fenced by token: fold the fresh attempt budget back into state
+    # and drop the monitor so a stale completion cannot clobber a newer poll.
+    if is_reference(mon_ref), do: Process.demonitor(mon_ref, [:flush])
+    {:noreply, %{state | attempts: attempts, last_error: last_error, in_flight: false, poll_ref: nil, poll_token: nil}}
   end
 
   @impl true
-  def handle_info({:DOWN, _ref, :process, _pid, _reason}, state) do
-    # The worker crashed: the budget snapshot is lost, the next poll simply
-    # retries with a clean budget (crash-first; the poller is restartable by
-    # construction — attempts are advisory, not authoritative).
-    {:noreply, %{state | in_flight: false}}
+  def handle_info({:DOWN, mon_ref, :process, _pid, _reason}, %{poll_ref: mon_ref} = state) do
+    # The active poll worker crashed: clear in_flight only when the monitor ref
+    # matches the spawned worker so unrelated :DOWN messages cannot reset it.
+    {:noreply, %{state | in_flight: false, poll_ref: nil, poll_token: nil}}
   end
 
   @impl true
@@ -193,16 +199,17 @@ defmodule Smalt.Cluster do
   defp maybe_spawn_poll(state) do
     %{cfg: cfg, attempts: attempts, last_error: last_error} = state
     parent = self()
+    token = make_ref()
 
     {:ok, pid} =
       Task.start(fn ->
         {attempts, last_error} = run_poll(cfg, attempts, last_error)
         schedule_next(parent, cfg.poll_ms)
-        send(parent, {@poll_done_msg, attempts, last_error})
+        send(parent, {@poll_done_msg, token, attempts, last_error})
       end)
 
-    Process.monitor(pid)
-    %{state | in_flight: true}
+    mon_ref = Process.monitor(pid)
+    %{state | in_flight: true, poll_ref: mon_ref, poll_token: token}
   end
 
   defp run_poll(cfg, attempts, prev_last_error) do
@@ -251,7 +258,8 @@ defmodule Smalt.Cluster do
   end
 
   @max_minted 256
-  @minted_key {__MODULE__, :minted_nodes}
+  @minted_table :smalt_cluster_minted_nodes
+  @node_atom_lock_retries 50
 
   # nil when the bounded mint budget is exhausted (logged); poll skips that address.
   defp target_node(prefix, addr) do
@@ -271,18 +279,95 @@ defmodule Smalt.Cluster do
   @doc false
   @spec node_atom(String.t()) :: {:ok, atom()} | {:error, :atom_budget_exhausted}
   def node_atom(name) when is_binary(name) do
-    minted = :persistent_term.get(@minted_key, MapSet.new())
+    case Process.whereis(__MODULE__) do
+      pid when is_pid(pid) and pid != self() ->
+        try do
+          GenServer.call(pid, {:node_atom, name})
+        catch
+          :exit, {:noproc, _} -> do_node_atom(name)
+          :exit, {:normal, _} -> do_node_atom(name)
+          :exit, {:shutdown, _} -> do_node_atom(name)
+        end
 
-    cond do
-      MapSet.member?(minted, name) ->
-        {:ok, String.to_existing_atom(name)}
+      _ ->
+        do_node_atom(name)
+    end
+  end
 
-      MapSet.size(minted) >= @max_minted ->
-        {:error, :atom_budget_exhausted}
+  defp do_node_atom(name) do
+    ensure_minted_table()
 
-      true ->
-        :persistent_term.put(@minted_key, MapSet.put(minted, name))
-        {:ok, String.to_atom(name)}
+    case :ets.lookup(@minted_table, name) do
+      [{^name, atom}] ->
+        {:ok, atom}
+
+      [] ->
+        case :global.trans(
+               {{__MODULE__, :node_atom}, self()},
+               fn -> mint_node_atom_locked(name) end,
+               [node()],
+               @node_atom_lock_retries
+             ) do
+          :aborted -> {:error, :atom_budget_exhausted}
+          result -> result
+        end
+    end
+  end
+
+  defp mint_node_atom_locked(name) do
+    ensure_minted_table()
+
+    case :ets.lookup(@minted_table, name) do
+      [{^name, atom}] ->
+        {:ok, atom}
+
+      [] ->
+        if :ets.info(@minted_table, :size) >= @max_minted do
+          {:error, :atom_budget_exhausted}
+        else
+          atom = String.to_atom(name)
+          true = :ets.insert(@minted_table, {name, atom})
+          {:ok, atom}
+        end
+    end
+  end
+
+  defp ensure_minted_table do
+    if :ets.info(@minted_table) != :undefined do
+      :ok
+    else
+      :global.trans(
+        {{__MODULE__, :init_minted_table}, self()},
+        fn ->
+          if :ets.info(@minted_table) == :undefined do
+            :ets.new(@minted_table, [:set, :named_table, :public, read_concurrency: true])
+            install_minted_heir()
+          end
+
+          :ok
+        end,
+        [node()],
+        @node_atom_lock_retries
+      )
+
+      :ok
+    end
+  end
+
+  defp install_minted_heir do
+    heir =
+      spawn(fn ->
+        receive do
+          :__never__ -> :ok
+        end
+      end)
+
+    try do
+      :ets.setopts(@minted_table, {:heir, heir, nil})
+    rescue
+      e ->
+        Process.exit(heir, :kill)
+        reraise e, __STACKTRACE__
     end
   end
 

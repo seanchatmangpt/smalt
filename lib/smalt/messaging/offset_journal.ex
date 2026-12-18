@@ -199,13 +199,22 @@ defmodule Smalt.Messaging.OffsetJournal do
 
   defp replay_journal(path) do
     case File.read(path) do
-      {:ok, binary} -> parse_and_load_frames(binary, 0)
-      {:error, _} -> 0
+      {:ok, binary} ->
+        parse_and_load_frames(binary, 0)
+
+      {:error, :enoent} ->
+        0
+
+      {:error, reason} ->
+        Logger.error("[offset_journal] failed to read journal #{path}: #{inspect(reason)}")
+        exit({:journal_read_failed, reason})
     end
   end
 
   defp parse_and_load_frames(<<@magic::32, len::32, crc::32, payload::binary-size(len), rest::binary>>, count) do
-    if :erlang.crc32(payload) == crc do
+    actual_crc = :erlang.crc32(payload)
+
+    if actual_crc == crc do
       case decode_payload(payload) do
         {:ok, dialect, group, topic, partition, offset, epoch, receipt} ->
           key = {dialect, group, topic, partition}
@@ -215,14 +224,27 @@ defmodule Smalt.Messaging.OffsetJournal do
           parse_and_load_frames(rest, count + 1)
 
         :error ->
-          parse_and_load_frames(rest, count)
+          Logger.error("[offset_journal] corrupt payload at frame #{count}")
+          exit({:journal_corrupt, {:decode_failed, count}})
       end
     else
-      parse_and_load_frames(rest, count)
+      Logger.error(
+        "[offset_journal] CRC mismatch at frame #{count} (expected=#{crc}, actual=#{actual_crc})"
+      )
+
+      exit({:journal_corrupt, {:crc_mismatch, count, crc, actual_crc}})
     end
   end
 
-  defp parse_and_load_frames(_truncated_or_empty, count), do: count
+  defp parse_and_load_frames(<<>>, count), do: count
+
+  defp parse_and_load_frames(truncated, count) do
+    Logger.warning(
+      "[offset_journal] ignoring #{byte_size(truncated)} trailing bytes after frame #{count}"
+    )
+
+    count
+  end
 
   defp decode_payload(<<
     d_len::16, d_bin::binary-size(d_len),
@@ -239,12 +261,13 @@ defmodule Smalt.Messaging.OffsetJournal do
       topic = Smalt.SafeTerm.decode(t_bin)
       {:ok, dialect, group, topic, partition, offset, epoch, receipt}
     rescue
-      ArgumentError ->
+      e in ArgumentError ->
+        Logger.error("[offset_journal] decode_payload ArgumentError: #{Exception.message(e)}")
         :error
 
       e ->
-        Logger.warning("[offset_journal] decode_payload failed unexpectedly: #{Exception.message(e)}")
-        :error
+        Logger.error("[offset_journal] decode_payload failed unexpectedly: #{Exception.message(e)}")
+        reraise e, __STACKTRACE__
     end
   end
 

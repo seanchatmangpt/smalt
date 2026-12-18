@@ -16,17 +16,11 @@ defmodule Smalt.Plane.IntegrationSupervisor do
 
   @impl true
   def init(_init_arg) do
-    # Store is owned by the Data plane (DataSupervisor). On a full-plane
-    # boot the data subtree has already started it by supervision order
-    # (Data -> Control -> Integration), so re-listing it here would fail
-    # the whole app with {:error, {:already_started, pid}}. Include it
-    # only when no instance is running (integration-only plane boot).
-    store_child =
-      if Process.whereis(Smalt.Store) == nil do
-        [Smalt.Store]
-      else
-        []
-      end
+    # Store is owned by the Data plane (DataSupervisor) or prepended by
+    # ControlSupervisor on control-only boots. Decide statically from
+    # :planes config (mirroring ControlSupervisor) so init cannot race
+    # with DataSupervisor during restart.
+    store_child = store_child()
 
     children = store_child ++ eh_state_children() ++ broker_children() ++ redis_wire_children()
 
@@ -34,6 +28,23 @@ defmodule Smalt.Plane.IntegrationSupervisor do
       Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 5)
 
     spec
+  end
+
+  defp store_child do
+    planes = Application.get_env(:smalt, :planes, :all)
+
+    case planes do
+      :all ->
+        []
+
+      list when is_list(list) ->
+        if Enum.any?([:data, :aoq, :control], &Enum.member?(list, &1)),
+          do: [],
+          else: [Smalt.Store]
+
+      _ ->
+        [Smalt.Store]
+    end
   end
 
   # BOOTPROF cut #2: deferred AMQP-broker (5672/5673) start, invoked by

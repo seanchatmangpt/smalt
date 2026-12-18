@@ -2560,10 +2560,13 @@ defmodule Smalt.Egress.StorageCatchAll do
     end
   rescue
     e in [Jason.EncodeError, Protocol.UndefinedError] ->
-      Logger.error("blob response encode failure on #{conn.request_path}: #{inspect(e)}")
+      Logger.error("blob response encode failure on #{conn.request_path}: #{inspect(e.__struct__)}")
 
       send_json(conn, 500, %{
-        "error" => %{"code" => "BlobResponseEncodeFailure", "message" => Exception.message(e)}
+        "error" => %{
+          "code" => "BlobResponseEncodeFailure",
+          "message" => "Failed to encode blob response."
+        }
       })
   end
 

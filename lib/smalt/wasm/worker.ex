@@ -44,6 +44,7 @@ defmodule Smalt.Wasm.Worker do
   require Logger
 
   @default_timeout_ms 5_000
+  @default_call_timeout_ms 60_000
   @default_limit_bytes 67_108_864
   @abi_max_request_bytes 16 * 1024 * 1024
   @abi_version 1
@@ -70,8 +71,9 @@ defmodule Smalt.Wasm.Worker do
   The caller (pool/bridge) MUST checkin afterwards; on any error the worker
   has exited and the checkin is a no-op.
   """
-  def run(worker, payload, predicate_frames \\ []) when is_binary(payload) do
-    GenServer.call(worker, {:run, payload, predicate_frames}, :infinity)
+  def run(worker, payload, predicate_frames \\ [], timeout_ms \\ @default_call_timeout_ms)
+      when is_binary(payload) do
+    GenServer.call(worker, {:run, payload, predicate_frames}, timeout_ms)
   end
 
   @doc """

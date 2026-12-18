@@ -133,9 +133,12 @@ defmodule Smalt.FFB.MsHttpServer do
     end
 
     defp accept_loop(listen, task_sup, server_state) do
-      case :gen_tcp.accept(listen) do
+      case :gen_tcp.accept(listen, 5_000) do
         {:ok, sock} ->
           hand_off(task_sup, sock, server_state)
+          accept_loop(listen, task_sup, server_state)
+
+        {:error, :timeout} ->
           accept_loop(listen, task_sup, server_state)
 
         {:error, _} ->
@@ -147,6 +150,10 @@ defmodule Smalt.FFB.MsHttpServer do
       child = fn ->
         receive do
           :socket_ready -> Smalt.FFB.MsHttpServer.__handle_conn__(sock, server_state)
+        after
+          5_000 ->
+            :gen_tcp.close(sock)
+            :ok
         end
       end
 

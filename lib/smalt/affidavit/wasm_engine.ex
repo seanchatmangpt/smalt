@@ -686,7 +686,7 @@ defmodule Smalt.Affidavit.WasmEngine do
       try do
         case write_exclusive_tmp(dir, delta) do
           {:ok, tmp_file} ->
-            case System.cmd("b3sum", ["--raw", "--", Path.basename(tmp_file)], cd: dir) do
+            case cmd_with_timeout("b3sum", ["--raw", "--", Path.basename(tmp_file)], [cd: dir], 15_000) do
               {raw, 0} -> raw
               _ -> :error
             end
@@ -706,6 +706,15 @@ defmodule Smalt.Affidavit.WasmEngine do
       end
     else
       _ -> :error
+    end
+  end
+
+  defp cmd_with_timeout(cmd, args, opts, timeout_ms) do
+    task = Task.async(fn -> System.cmd(cmd, args, opts) end)
+
+    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> {"command timed out after #{timeout_ms}ms", 124}
     end
   end
 

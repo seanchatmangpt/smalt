@@ -218,26 +218,31 @@ defmodule Smalt.Storage.JournalSink do
           {:ok, sc} ->
             seq = sc.next_seq
             {frame, _size, _seq} = encode_frame(seq, ts, event_type, table_id, key, payload)
-            {sc, size} = maybe_rotate_scope(sc, scope, state, byte_size(frame))
+            case maybe_rotate_scope(sc, scope, state, byte_size(frame)) do
+              {:error, {:reopen_failed, reason}, sc} ->
+                {:reply, {:error, {:reopen_failed, reason}},
+                 %{state | scopes: Map.put(state.scopes, scope, sc)}}
 
-            if sc.mode == :degraded do
-              scope_drop(sc, scope, "append dropped (degraded scope, reason=#{inspect(sc.degraded_reason)})")
-
-              {:reply, {:ok, seq},
-               %{state | scopes: Map.put(state.scopes, scope, %{sc | next_seq: seq + 1, dropped: sc.dropped + 1})}}
-
-            else
-              case :file.write(sc.io, frame) do
-                :ok ->
-                  sc = %{sc | bytes: sc.bytes + size, frames: sc.frames + 1, next_seq: seq + 1}
-                  {:reply, {:ok, seq}, %{state | scopes: Map.put(state.scopes, scope, sc)}}
-
-                {:error, reason} ->
-                  sc = degrade_scope(sc, state.dir, scope, {:write, sc.path, reason})
+              {sc, size} ->
+                if sc.mode == :degraded do
+                  scope_drop(sc, scope, "append dropped (degraded scope, reason=#{inspect(sc.degraded_reason)})")
 
                   {:reply, {:ok, seq},
                    %{state | scopes: Map.put(state.scopes, scope, %{sc | next_seq: seq + 1, dropped: sc.dropped + 1})}}
-              end
+
+                else
+                  case :file.write(sc.io, frame) do
+                    :ok ->
+                      sc = %{sc | bytes: sc.bytes + size, frames: sc.frames + 1, next_seq: seq + 1}
+                      {:reply, {:ok, seq}, %{state | scopes: Map.put(state.scopes, scope, sc)}}
+
+                    {:error, reason} ->
+                      sc = degrade_scope(sc, state.dir, scope, {:write, sc.path, reason})
+
+                      {:reply, {:ok, seq},
+                       %{state | scopes: Map.put(state.scopes, scope, %{sc | next_seq: seq + 1, dropped: sc.dropped + 1})}}
+                  end
+                end
             end
         end
 
@@ -342,41 +347,50 @@ defmodule Smalt.Storage.JournalSink do
 
     # pre-write rotation: seal BEFORE the write when this frame would cross
     # the ceiling, so no sealed segment ever exceeds it
-    {state, size} =
+    rotated =
       if state.mode == :active and state.bytes > 0 and state.bytes + size > state.ceiling do
         case do_seal(state) do
           {meta, st} when is_map(meta) ->
-            {st, byte_size(frame)}
+            {:ok, st, byte_size(frame)}
+
+          {{:error, {:reopen_failed, reason}}, st} ->
+            {:error, {:reopen_failed, reason}, st}
 
           # SPOF-A1: do_seal already degraded the sink (io closed, reprobe
           # armed) — fall through to the degraded accept-and-drop path instead
           # of crashing mid-append
           {{:error, {:seal_failed, _detail}}, st} ->
-            {st, byte_size(frame)}
+            {:ok, st, byte_size(frame)}
         end
       else
-        {state, size}
+        {:ok, state, size}
       end
 
-    if state.mode == :degraded do
-      drop(state, "append dropped (degraded, reason=#{inspect(state.degraded_reason)})")
-      {:reply, {:ok, seq}, %{state | next_seq: seq + 1, dropped: state.dropped + 1}}
-    else
-      case :file.write(state.io, frame) do
-        :ok ->
-          state = %{
-            state
-            | bytes: state.bytes + size,
-              frames: state.frames + 1,
-              next_seq: seq + 1
-          }
+    case rotated do
+      {:error, {:reopen_failed, reason}, st} ->
+        {:reply, {:error, {:reopen_failed, reason}}, st}
 
-          {:reply, {:ok, seq}, state}
-
-        {:error, reason} ->
-          state = degrade(state, {:write, state.path, reason})
+      {:ok, state, size} ->
+        if state.mode == :degraded do
+          drop(state, "append dropped (degraded, reason=#{inspect(state.degraded_reason)})")
           {:reply, {:ok, seq}, %{state | next_seq: seq + 1, dropped: state.dropped + 1}}
-      end
+        else
+          case :file.write(state.io, frame) do
+            :ok ->
+              state = %{
+                state
+                | bytes: state.bytes + size,
+                  frames: state.frames + 1,
+                  next_seq: seq + 1
+              }
+
+              {:reply, {:ok, seq}, state}
+
+            {:error, reason} ->
+              state = degrade(state, {:write, state.path, reason})
+              {:reply, {:ok, seq}, %{state | next_seq: seq + 1, dropped: state.dropped + 1}}
+          end
+        end
     end
   end
 
@@ -529,15 +543,21 @@ defmodule Smalt.Storage.JournalSink do
   end
 
   defp open_scope_segment(sc, dir, scope, sync_ms) do
-    path = sc_candidate_path(dir, scope, sc)
+    root = matter_root(dir, scope)
 
-    case File.open(path, [:raw, :append, :binary]) do
-      {:ok, io} ->
-        Process.send_after(self(), {:sync_tick_scope, scope}, sync_ms)
-        %{sc | io: io, path: path, bytes: 0, frames: 0, mode: :active, degraded_reason: nil}
+    case recover_active_segment(root, sc.next_seq) do
+      {:ok, path, bytes, frames, next_seq} ->
+        case File.open(path, [:raw, :append, :binary]) do
+          {:ok, io} ->
+            Process.send_after(self(), {:sync_tick_scope, scope}, sync_ms)
+            %{sc | io: io, path: path, bytes: bytes, frames: frames, next_seq: next_seq, mode: :active, degraded_reason: nil}
 
-      {:error, reason} ->
-        degrade_scope(%{sc | path: path}, dir, scope, {:open, path, reason})
+          {:error, reason} ->
+            degrade_scope(%{sc | path: path}, dir, scope, {:open, path, reason})
+        end
+
+      {:error, detail} ->
+        degrade_scope(sc, dir, scope, detail)
     end
   end
 
@@ -545,15 +565,71 @@ defmodule Smalt.Storage.JournalSink do
     do: Path.join([state.dir, "active", new_seg_name(state.next_seq)])
 
   defp open_segment(state) do
-    path = candidate_active_path(state)
+    case recover_active_segment(state.dir, state.next_seq) do
+      {:ok, path, bytes, frames, next_seq} ->
+        case File.open(path, [:raw, :append, :binary]) do
+          {:ok, io} ->
+            Process.send_after(self(), :sync_tick, state.sync_ms)
+            %{state | io: io, path: path, bytes: bytes, frames: frames, next_seq: next_seq}
 
-    case File.open(path, [:raw, :append, :binary]) do
-      {:ok, io} ->
-        Process.send_after(self(), :sync_tick, state.sync_ms)
-        %{state | io: io, path: path, bytes: 0, frames: 0}
+          {:error, reason} ->
+            degrade(state, {:open, path, reason})
+        end
+
+      {:error, detail} ->
+        degrade(state, detail)
+    end
+  end
+
+  defp recover_active_segment(root, fallback_seq) do
+    active_dir = Path.join(root, "active")
+
+    case File.ls(active_dir) do
+      {:ok, entries} ->
+        segments =
+          entries
+          |> Enum.filter(&String.ends_with?(&1, ".journal"))
+          |> Enum.sort()
+
+        case List.last(segments) do
+          nil ->
+            {:ok, Path.join(active_dir, new_seg_name(fallback_seq)), 0, 0, fallback_seq}
+
+          seg_name ->
+            path = Path.join(active_dir, seg_name)
+
+            case File.read(path) do
+              {:ok, bin} ->
+                {frames, max_seq, consumed} = scan_segment_frames(bin, 0, nil, 0, path)
+                next_seq = if max_seq == nil, do: fallback_seq, else: max(fallback_seq, max_seq + 1)
+                {:ok, path, consumed, frames, next_seq}
+
+              {:error, reason} ->
+                {:error, {:read, path, reason}}
+            end
+        end
 
       {:error, reason} ->
-        degrade(state, {:open, path, reason})
+        {:error, {:ls, active_dir, reason}}
+    end
+  end
+
+  defp scan_segment_frames(<<>>, frames, max_seq, consumed, _path),
+    do: {frames, max_seq, consumed}
+
+  defp scan_segment_frames(bin, frames, max_seq, consumed, path) do
+    case decode_frame(bin) do
+      {:ok, %{seq_id: seq_id}, rest} ->
+        frame_bytes = byte_size(bin) - byte_size(rest)
+        new_max = if max_seq == nil, do: seq_id, else: max(max_seq, seq_id)
+        scan_segment_frames(rest, frames + 1, new_max, consumed + frame_bytes, path)
+
+      {:error, reason} ->
+        Logger.warning(
+          "Smalt.Storage.JournalSink: stopped scanning active segment #{path} at offset #{consumed}: #{inspect(reason)}"
+        )
+
+        {frames, max_seq, consumed}
     end
   end
 
@@ -669,7 +745,7 @@ defmodule Smalt.Storage.JournalSink do
                  }}
 
               {:error, reason} ->
-                {meta,
+                {{:error, {:reopen_failed, reason}},
                  degrade(
                    %{
                      state
@@ -696,6 +772,9 @@ defmodule Smalt.Storage.JournalSink do
       {meta, _state2} = ok when is_map(meta) ->
         ok
 
+      {{:error, {:reopen_failed, _reason}}, _state2} = err ->
+        err
+
       {:seal_error, detail} ->
         {{:error, {:seal_failed, detail}}, degrade(state, detail)}
     end
@@ -716,6 +795,9 @@ defmodule Smalt.Storage.JournalSink do
         case do_scope_seal(sc, state, scope) do
           {meta, st} when is_map(meta) ->
             {st, size}
+
+          {{:error, {:reopen_failed, reason}}, st} ->
+            {:error, {:reopen_failed, reason}, st}
 
           # SPOF-A1 mirror: do_scope_seal already degraded THIS scope only —
           # drop the frame, never crash the sink mid-append
@@ -828,7 +910,7 @@ defmodule Smalt.Storage.JournalSink do
                    frames: 0, sealed_count: sc.sealed_count + 1}}
 
               {:error, reason} ->
-                {meta,
+                {{:error, {:reopen_failed, reason}},
                  degrade_scope(
                    %{sc | io: nil, path: nil, bytes: 0, frames: 0,
                      sealed_count: sc.sealed_count + 1},
@@ -850,6 +932,9 @@ defmodule Smalt.Storage.JournalSink do
     case result do
       {meta, _state2} = ok when is_map(meta) ->
         ok
+
+      {{:error, {:reopen_failed, _reason}}, _state2} = err ->
+        err
 
       {:seal_error, detail} ->
         {{:error, {:seal_failed, detail}}, degrade_scope(sc, state.dir, scope, detail)}
