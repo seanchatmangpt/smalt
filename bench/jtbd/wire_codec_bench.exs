@@ -353,7 +353,7 @@ JtbdBench.assert_eq(
 JtbdBench.assert_eq(
   c,
   WireCodec.verify_pccf_v2(flip_bit.(frame_692, 75, 0x04)),
-  {:error, {0xE503, :pccf_digest_mismatch}},
+  {:error, {0xE501, :pccf_nonzero_padding}},
   "pccf_v2_tamper_len_bitflip_short"
 )
 
@@ -362,7 +362,7 @@ JtbdBench.assert_eq(
 JtbdBench.assert_eq(
   c,
   WireCodec.verify_pccf_v2(<<magic_and_digest::binary, 0::unsigned-big-32, body::binary>>),
-  {:error, {0xE503, :pccf_digest_mismatch}},
+  {:error, {0xE501, :pccf_nonzero_padding}},
   "pccf_v2_tamper_len_zero"
 )
 

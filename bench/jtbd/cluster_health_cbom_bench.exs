@@ -303,7 +303,7 @@ defmodule JtbdBench do
         raise "timed out waiting for verdict #{inspect(target)}, last=#{inspect(st)}"
 
       true ->
-        Process.sleep(10)
+        :erlang.yield()
         do_wait_for_verdict(target, deadline)
     end
   end

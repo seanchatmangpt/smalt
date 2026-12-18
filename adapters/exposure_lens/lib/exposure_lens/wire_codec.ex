@@ -36,7 +36,7 @@ defmodule ExposureLens.WireCodec do
 
   def encode_pccf_v2(_), do: {:error, {0xE501, :invalid_pccf_payload}}
 
-  @doc "Verify a 768-byte PccfV2 envelope digest."
+  @doc "Verify a 768-byte PccfV2 envelope digest and zero-padding."
   @spec verify_pccf_v2(binary()) :: {:ok, binary()} | {:error, {non_neg_integer(), atom()}}
   def verify_pccf_v2(
         <<@pccf_magic, digest::binary-size(64), len::unsigned-big-32, rest::binary>> = frame
@@ -44,11 +44,19 @@ defmodule ExposureLens.WireCodec do
       when byte_size(frame) == @pccf_size do
     if len <= byte_size(rest) do
       payload = binary_part(rest, 0, len)
+      pad_len = byte_size(rest) - len
+      padding = binary_part(rest, len, pad_len)
+      computed = :crypto.hash(:sha512, payload)
 
-      if :crypto.hash(:sha512, payload) == digest do
-        {:ok, payload}
-      else
-        {:error, {0xE503, :pccf_digest_mismatch}}
+      cond do
+        padding != :binary.copy(<<0>>, pad_len) ->
+          {:error, {0xE501, :pccf_nonzero_padding}}
+
+        not :crypto.hash_equals(computed, digest) ->
+          {:error, {0xE503, :pccf_digest_mismatch}}
+
+        true ->
+          {:ok, payload}
       end
     else
       {:error, {0xE501, :pccf_truncated_payload}}
@@ -146,7 +154,13 @@ defmodule ExposureLens.WireCodec do
     do: throw({:refusal, 0xE501, :cbor_integer_out_of_range})
 
   defp do_encode(f) when is_float(f), do: throw({:refusal, 0xE896, :binary_float_forbidden})
-  defp do_encode(b) when is_binary(b), do: encode_head(3, byte_size(b)) <> b
+  defp do_encode(b) when is_binary(b) do
+    if String.valid?(b) do
+      encode_head(3, byte_size(b)) <> b
+    else
+      throw({:refusal, 0xE501, :invalid_utf8_cbor_string})
+    end
+  end
   defp do_encode(true), do: <<0xF5>>
   defp do_encode(false), do: <<0xF4>>
   defp do_encode(nil), do: <<0xF6>>
