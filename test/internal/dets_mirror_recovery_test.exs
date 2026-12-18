@@ -25,19 +25,31 @@ defmodule InternalTier.DetsMirrorRecoveryTest do
   @table :smalt_appconfig
 
   setup do
-    # The restore path needs the real Store singleton.
+    # The restore path needs the real Store singleton. W52: never start an
+    # orphan Store here — when the ensemble is down, JOIN the data plane via
+    # the sanctioned seam (DataSupervisor.ensure_child/1: supervised,
+    # intensity-governed) instead of a LINKED Smalt.Store.start_link([])
+    # orphan whose death poisons the next poll (census-5 cascade channel).
     assert {:ok, _} =
-             eventually(fn ->
-               case Process.whereis(Smalt.Store) do
-                 pid when is_pid(pid) -> {:ok, pid}
-                 nil ->
-                   case Smalt.Store.start_link([]) do
-                     {:ok, pid} -> {:ok, pid}
-                     {:error, {:already_started, pid}} -> {:ok, pid}
-                     {:error, other} -> {:refused, other}
-                   end
-               end
-             end)
+             eventually(
+               fn ->
+                 case Process.whereis(Smalt.Store) do
+                   pid when is_pid(pid) ->
+                     {:ok, pid}
+
+                   nil ->
+                     case Process.whereis(Smalt.Plane.DataSupervisor) do
+                       nil ->
+                         {:refused, {:data_plane_down, __MODULE__}}
+
+                       _sup ->
+                         Smalt.Plane.DataSupervisor.ensure_child(Smalt.Store)
+                         {:pending, :joining_data_plane}
+                     end
+                 end
+               end,
+               timeout_ms: 10_000
+             )
 
     dir =
       Path.join(System.tmp_dir!(), "smalt-dets-lane-#{System.unique_integer([:positive])}")

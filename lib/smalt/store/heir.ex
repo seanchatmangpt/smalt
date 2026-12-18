@@ -10,11 +10,23 @@ defmodule Smalt.Store.Heir do
 
   Mechanics:
 
-    * tables are created (by this Heir at cold boot) with the FALLBACK heir
-      `:init` — so even a Heir death transfers to :init instead of deleting;
+    * tables are created by their OWNING partition at cold boot with this
+      Heir as the creation heir ({:heir, heir_pid, []} — the reference
+      contract; there is NO `:init` fallback heir — store.ex forbids it,
+      because :ets.give_away does not reset the heir option, so a `:init`
+      heir would make every warm give-away impossible);
     * when a partition dies, ownership of its tables transfers here; the
       `:"ETS-TRANSFER"` message is logged (the hold is observable, never
       silent);
+    * when this Heir dies while partitions still OWN their tables, ownership
+      does not move: the ensemble respawns the Heir and every partition
+      re-arms the new heir option via `:ets.setopts(t, {:heir, new_pid, []})`
+      (Smalt.Store.Partition DOWN handler, W52) — the table survives a
+      subsequent partition death;
+    * the residual, documented and court-pinned: a Heir death while a table
+      is HELD here (its owner partition already died) DELETES that table —
+      the heir is not alive at the transfer — and the sealed journal replays
+      it on next boot when `:journal_sink_dir` is set;
     * a respawned partition reclaims its tables via `reclaim_table/2` — a
       real `:ets.give_away/3` executed BY the owner (give_away from a
       non-owner is a documented no-op, so a reclaim that arrives when the
@@ -52,8 +64,8 @@ defmodule Smalt.Store.Heir do
   @doc """
   Owner-side reclaim: if this process owns `table`, hand it to `pid` via a
   real `:ets.give_away/3`. No-op (with a log line) when the table is not
-  currently held — e.g. the table fell through to `:init` because this Heir
-  itself died, or the table is another ensemble's.
+  currently held — e.g. the table belongs to another ensemble, or its owner
+  is neither this Heir nor the calling partition.
   """
   def reclaim_table(heir \\ __MODULE__, table, pid) do
     GenServer.call(heir, {:reclaim, table, pid}, 5_000)
@@ -99,8 +111,9 @@ defmodule Smalt.Store.Heir do
           :ets.give_away(table, pid, [])
           {:reply, :ok, state}
         else
-          # Not held here (e.g. post-Heir-crash :init hold, or another
-          # ensemble's table): documented no-op, never an error.
+          # Not held here (e.g. another ensemble's table, or a table whose
+          # owner re-armed onto the respawned Heir after a Heir death):
+          # documented no-op, never an error.
           Logger.info(
             "Smalt.Store.Heir: reclaim no-op for #{inspect(table)} (owner #{inspect(info[:owner])})"
           )
@@ -125,10 +138,13 @@ defmodule Smalt.Store.Heir do
   # {:error, {:already_started, pid}} to every restart attempt of
   # Smalt.Store.start_link/1, a permanent restart loop under
   # DataSupervisor). Any non-normal EXIT from the ensemble supervisor
-  # terminates the Heir; its tables fall through to the :init fallback
-  # heir (the TTV-5 law: ownership rests with :init, public tables), and
-  # the respawned partitions reclaim/no-op against :init exactly as the
-  # post-Heir-crash path already documents.
+  # terminates the Heir with it. Table consequences, W52 contract: tables
+  # still OWNED by partitions keep serving and re-arm the respawned Heir
+  # via :ets.setopts (partition DOWN handler); tables HELD here at Heir
+  # death are DELETED (heir not alive at transfer) and the sealed journal
+  # replays them on next boot (:journal_sink_dir set). No :init fallback
+  # heir exists — store.ex forbids it (give_away does not reset the heir
+  # option).
   def handle_info({:EXIT, _sup, reason}, state) when reason != :normal do
     Logger.warning("Smalt.Store.Heir: ensemble supervisor down (#{inspect(reason)}); terminating with it")
     {:stop, :shutdown, state}

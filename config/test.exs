@@ -2,6 +2,12 @@ import Config
 
 config :smalt, skr_allow_legacy_header: true
 
+# W52 census-6: SASL reports are env-gated (SMALT_SASL=1) — zero cost by
+# default; the intensity-cascade census runs with the flag on so the crash
+# log names the dying supervisors (config/config.exs otherwise carries the
+# only :logger formatter config).
+config :logger, handle_sasl_reports: System.get_env("SMALT_SASL", "") == "1"
+
 # V2611-460/461: lib/ has no literal credential fallback; test supplies its own.
 config :smalt,
   hw_seed: "smalt-dev-seed",

@@ -24,6 +24,14 @@ defmodule Smalt.Store.Partition do
 
   @partitions 16
 
+  # W52 heir re-arm pacing: after a Heir death the partition re-arms
+  # {:heir, pid, []} on its owned tables via :ets.setopts once the ensemble
+  # respawns the Heir. 250ms x 20 = 5s retry budget; the respawn is
+  # supervisor-paced (one_for_one, immediate), so exhaustion means the Heir
+  # is genuinely absent — typed Logger.error, never silent (BK-82 class).
+  @heir_rearm_interval_ms 250
+  @heir_rearm_max_retries 20
+
   def partitions, do: @partitions
 
   @doc "Partition worker name for ensemble `base`, stripe `i`."
@@ -69,8 +77,17 @@ defmodule Smalt.Store.Partition do
           # {:heir, nil, []} is an invalid :ets option (ArgumentError).
           heir_opts =
             case Process.whereis(heir) do
-              pid when is_pid(pid) -> [{:heir, pid, []}]
-              _ -> []
+              pid when is_pid(pid) ->
+                [{:heir, pid, []}]
+
+              _ ->
+                # BK-82 (W52): the nil branch used to fall back SILENTLY to a
+                # heir-less table — partition death would then delete it with
+                # no trace. Loud now; the table is still created (the boot-
+                # order race unblock SLA is unchanged) so the ensemble boots on.
+                Logger.error("table created WITHOUT heir; partition death will delete it")
+
+                []
             end
 
           :ets.new(table, [
@@ -88,13 +105,88 @@ defmodule Smalt.Store.Partition do
     end)
 
     Logger.info("Smalt.Store.Partition #{i}: adopted #{length(assigned)} table(s)")
-    {:ok, %{index: i, base: base}}
+
+    # W52 heir re-arm: monitor the Heir BY NAME — a Heir death delivers DOWN
+    # to the handler below, which re-arms {:heir, new_pid, []} on every table
+    # this partition still owns (before W52 the option silently named a dead
+    # pid, so the next partition crash deleted the table — BK-82 residual).
+    heir_pid = Process.whereis(heir)
+    heir_ref = Process.monitor(heir)
+
+    {:ok, %{index: i, base: base, heir_pid: heir_pid, heir_ref: heir_ref}}
   end
 
   @impl true
   def handle_info({:"ETS-TRANSFER", _table, _from, _gift}, state) do
     # Reclaim gifts from the Heir arrive here after init returned.
     {:noreply, state}
+  end
+
+  @impl true
+  def handle_info({:DOWN, ref, :process, dead, reason}, %{heir_ref: ref} = state) do
+    # The Heir died (individual kill, or the BK-69 ensemble-kill face). Every
+    # table this partition still owns keeps serving reads/writes, but its
+    # {:heir, pid, []} option now names a DEAD pid — the next owner crash
+    # would delete the table (dead heir at transfer). Re-arm each owned table
+    # onto the respawned Heir (BK-82: the fallback must never re-become
+    # silent). NOTE: by-name monitors deliver {name, node} (not a pid) in
+    # `dead` — the REF is the match key, never the pid.
+    Logger.warning(
+      "Smalt.Store.Partition #{state.index}: heir down (#{inspect(dead)}, #{inspect(reason)}); " <>
+        "re-arming heir option on owned tables"
+    )
+
+    arm_heir_or_retry(state, 1)
+  end
+
+  @impl true
+  def handle_info({:rearm_heir, attempt}, state) do
+    arm_heir_or_retry(state, attempt)
+  end
+
+  defp owned_partition_tables(state) do
+    Smalt.Store.Heir.tables_for_partition(state.index)
+    |> Enum.filter(fn table ->
+      case :ets.info(table) do
+        :undefined -> false
+        info -> info[:owner] == self()
+      end
+    end)
+  end
+
+  # SLEEP-CLASS: SCHEDULING — send_after paces the heir-respawn retry loop:
+  # the partition genuinely has nothing to do until the ensemble's
+  # one_for_one respawn registers the Heir; readiness is the whereis
+  # observable, never a clock expiry (docs/NO_SLEEP_DOCTRINE.md).
+  defp arm_heir_or_retry(state, attempt) when attempt > @heir_rearm_max_retries do
+    Logger.error(
+      "Smalt.Store.Partition #{state.index}: heir re-arm exhausted " <>
+        "(#{@heir_rearm_max_retries} retries); owned tables keep a DEAD heir option — " <>
+        "partition death will delete them until the Heir respawns"
+    )
+
+    {:noreply, state}
+  end
+
+  defp arm_heir_or_retry(state, attempt) do
+    heir = Smalt.Store.Heir.name_for(state.base)
+
+    case Process.whereis(heir) do
+      pid when is_pid(pid) ->
+        # New Heir registered: point every owned table's heir option at it
+        # (owner-side :ets.setopts; setopts accepts only an ALIVE heir pid —
+        # a dead pid reads back :none, OTP 29 probe-pinned) and re-monitor
+        # THE PID so the next DOWN keys on the exact ref.
+        Enum.each(owned_partition_tables(state), fn table ->
+          :ets.setopts(table, {:heir, pid, []})
+        end)
+
+        {:noreply, %{state | heir_pid: pid, heir_ref: Process.monitor(pid)}}
+
+      _ ->
+        Process.send_after(self(), {:rearm_heir, attempt + 1}, @heir_rearm_interval_ms)
+        {:noreply, state}
+    end
   end
 
   # The four serialized ops; the facade routed the message here via
