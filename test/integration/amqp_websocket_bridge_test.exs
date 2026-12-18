@@ -32,6 +32,7 @@ defmodule Smalt.Integration.AmqpWebsocketBridgeTest do
     assert Smalt.Messaging.AmqpWsBridge.port() == 19_999
 
     System.put_env("SMALT_AMQP_WS_PORT", "not-a-port")
+
     assert_raise ArgumentError, ~r/SMALT_AMQP_WS_PORT/, fn ->
       Smalt.Messaging.AmqpWsBridge.port()
     end
@@ -54,10 +55,31 @@ defmodule Smalt.Integration.AmqpWebsocketBridgeTest do
 
     :ok = WsClient.send_binary(ws, @sasl_header)
     assert {:ok, echo, ws} = WsClient.recv_data(ws, @recv_timeout)
-    assert echo == @sasl_header, "relay must echo the SASL header verbatim"
+
+    # W50: TCP is a byte stream and the relay is byte-opaque by pinion — one
+    # WS frame per upstream read. The upstream answers the SASL header with
+    # two writes in one activation (handshake.ex:43 echo + :45-49 mechanisms),
+    # so the two writes coalesce into one read whenever the relay's read races
+    # the second write. The old exact-equality assert pinned a WS frame
+    # boundary TCP never guaranteed (census-3 green was a split-read
+    # coincidence). The pinion is byte-level: the header must appear verbatim
+    # on the WS stream; frame boundaries are not part of the law.
+    assert String.starts_with?(echo, @sasl_header),
+           "relay must echo the SASL header verbatim on the WS stream (prefix)"
+
+    # Drain the sasl-mechanisms frame: either coalesced into `echo` (relay
+    # read both upstream writes in one chunk) or arriving as its own WS frame
+    # (split reads). Either way the remainder feeds recv_amqp's parser, which
+    # reassembles split frames via its carried buffer.
+    prefix_len = byte_size(@sasl_header)
+
+    remainder =
+      if byte_size(echo) > prefix_len,
+        do: binary_part(echo, prefix_len, byte_size(echo) - prefix_len),
+        else: <<>>
 
     assert {[%{type: :sasl, performative: {:sasl_mechanisms, _}}], ws, buf} =
-             recv_amqp(ws, 1)
+             recv_amqp(ws, 1, remainder)
 
     # sasl-init with mechanism ANONYMOUS -- the witness the lease asks for.
     :ok =

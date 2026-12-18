@@ -19,5 +19,5 @@ ExUnit.start()
 # (peer.start_link needs a distributed node). With a distributed runner they
 # run in-batch. To force-run on a non-distributed node: --include <tag>.
 if node() == :nonode@nohost do
-  ExUnit.configure(exclude: [:peer_two_node_court, :swarm_court])
+  ExUnit.configure(exclude: [:peer_two_node_court, :swarm_court, :substrate])
 end

@@ -9,7 +9,9 @@
 #
 # Context: solo (integration tier, live-substrate wire).
 #
-# Requires the live substrate: ARM 9443 + data 8443 listening.
+# Requires the live substrate: ARM 9443 + data 8443 listening. Gates 1-2 are
+# the substrate tier: excluded by default (test_helper.exs); run with
+# --include substrate when the live substrate is up.
 defmodule Smalt.Integration.AcceptanceProbeTest do
   use ExUnit.Case, async: false
 
@@ -42,6 +44,8 @@ defmodule Smalt.Integration.AcceptanceProbeTest do
 
   # -- gate 1: the probe runs, writes a signed verdict, and every check is ALIVE
 
+  # substrate tier: excluded by default (test_helper.exs); run with --include substrate when the live substrate is up
+  @tag :substrate
   test "probe run: PASS verdict, all five checks ALIVE, signature verifies", %{path: path} do
     {:ok, verdict} = run(path, arm_base: @arm, data_base: @data)
 
@@ -86,6 +90,8 @@ defmodule Smalt.Integration.AcceptanceProbeTest do
 
   # -- gate 2: tampered verdict refuses (anti-vacuity of the signature law)
 
+  # substrate tier: excluded by default (test_helper.exs); run with --include substrate when the live substrate is up
+  @tag :substrate
   test "tampered verdict refuses: flipped result byte -> signature_mismatch", %{path: path} do
     {:ok, _verdict} = run(path, arm_base: @arm, data_base: @data)
     file = Jason.decode!(File.read!(path))
@@ -105,8 +111,8 @@ defmodule Smalt.Integration.AcceptanceProbeTest do
   # not ours — verify/2 under a different :key_material must refuse)
 
   test "cross-key verdict refuses: signed under key A, verified under key B", %{path: path} do
-
-    {:ok, _} = run(path, arm_base: @arm, data_base: @data, key_material: "lane14-key-a-32-bytes-aaaaaaaa")
+    {:ok, _} =
+      run(path, arm_base: @arm, data_base: @data, key_material: "lane14-key-a-32-bytes-aaaaaaaa")
 
     assert {:error, :signature_mismatch} =
              verify(path, key_material: "lane14-key-b-32-bytes-bbbbbbbbbbbb")
