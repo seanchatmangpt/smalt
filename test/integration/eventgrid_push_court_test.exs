@@ -74,7 +74,18 @@ defmodule Smalt.Integration.EventGridPushCourt do
     {:ok, _server} = Bandit.start_link(plug: Smalt.EgressRouter, scheme: :http, port: port)
 
     on_exit(fn ->
-      Process.whereis(Smalt.EventGrid.PushRouter) |> is_pid() && PushRouter.reset()
+      case Process.whereis(Smalt.EventGrid.PushRouter) do
+        nil ->
+          :ok
+
+        pid ->
+          try do
+            PushRouter.reset()
+          catch
+            _kind, {:noproc, _} -> :ok
+          end
+      end
+
       File.rm_rf!(wal_dir)
     end)
 

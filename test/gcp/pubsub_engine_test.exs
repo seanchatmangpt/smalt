@@ -10,7 +10,19 @@ defmodule Smalt.Gcp.PubSubEngineTest do
 
   setup do
     :ok = PubSub.reset()
-    on_exit(fn -> PubSub.reset() end)
+    on_exit(fn ->
+      case Process.whereis(Smalt.Gcp.PubSub) do
+        nil ->
+          :ok
+
+        pid ->
+          try do
+            PubSub.reset()
+          catch
+            _kind, {:noproc, _} -> :ok
+          end
+      end
+    end)
     {:ok, base: System.os_time(:millisecond) + 1_000}
   end
 

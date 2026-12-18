@@ -9,7 +9,19 @@ defmodule Smalt.Gcp.PubSubRouterTest do
 
   setup do
     :ok = Smalt.Gcp.PubSub.reset()
-    on_exit(fn -> Smalt.Gcp.PubSub.reset() end)
+    on_exit(fn ->
+      case Process.whereis(Smalt.Gcp.PubSub) do
+        nil ->
+          :ok
+
+        pid ->
+          try do
+            Smalt.Gcp.PubSub.reset()
+          catch
+            _kind, {:noproc, _} -> :ok
+          end
+      end
+    end)
     :ok
   end
 
