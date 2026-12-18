@@ -56,7 +56,7 @@ defmodule Smalt.Egress.GraphRoutes do
     authorized(conn, fn c ->
       case Enum.find(service_principals(), &(&1["id"] == id)) do
         nil -> graph_error(c, 404, "NotFoundError", "Resource '#{id}' does not exist or one of its queried reference-property objects is missing.")
-        sp -> send_json(c, 200, sp)
+        sp -> graph_json(c, 200, sp)
       end
     end)
   end
@@ -90,6 +90,120 @@ defmodule Smalt.Egress.GraphRoutes do
 
   get "/v1.0/oauth2PermissionGrants" do
     authorized(conn, fn c -> list(c, :oauth2PermissionGrants) end)
+  end
+
+  # -- users / delta / getMemberObjects (Entra Directory v1.0) ------------------
+
+  get "/v1.0/users/delta" do
+    authorized(conn, fn c ->
+      c = fetch_query_params(c)
+      users = filter_and_project_users(all_users(), c.query_params)
+      token = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+
+      graph_json(c, 200, %{
+        "@odata.context" => "#{odata_authority(c)}/v1.0/$metadata#users",
+        "@odata.deltaLink" => "#{odata_authority(c)}/v1.0/users/delta?$deltatoken=#{token}",
+        "value" => users
+      })
+    end)
+  end
+
+  get "/v1.0/users" do
+    authorized(conn, fn c ->
+      c = fetch_query_params(c)
+      users = filter_and_project_users(all_users(), c.query_params)
+      odata_list(c, "#users", users)
+    end)
+  end
+
+  get "/v1.0/users/:id" do
+    authorized(conn, fn c ->
+      case find_user(id) do
+        nil ->
+          graph_error(c, 404, "Request_ResourceNotFound", "Resource '#{id}' does not exist.")
+
+        user ->
+          graph_json(c, 200, user)
+      end
+    end)
+  end
+
+  post "/v1.0/users/:id/getMemberObjects" do
+    authorized(conn, fn c ->
+      case find_user(id) do
+        nil ->
+          graph_error(c, 404, "Request_ResourceNotFound", "Resource '#{id}' does not exist.")
+
+        user ->
+          groups = Map.get(user, "memberOf", [])
+          odata_list(c, "#Collection(Edm.String)", groups)
+      end
+    end)
+  end
+
+  # -- B2B guest invitations ----------------------------------------------------
+
+  post "/v1.0/invitations" do
+    authorized(conn, fn c ->
+      body = read_json_body(c)
+      email = body["invitedUserEmailAddress"]
+      redirect_url = body["inviteRedirectUrl"]
+
+      cond do
+        not is_binary(email) or email == "" ->
+          graph_error(c, 400, "Request_BadRequest", "invitedUserEmailAddress is required.")
+
+        not is_binary(redirect_url) or redirect_url == "" ->
+          graph_error(c, 400, "Request_BadRequest", "inviteRedirectUrl is required.")
+
+        true ->
+          inv = create_invitation(email, redirect_url, body["invitedUserDisplayName"])
+          graph_json(c, 201, inv)
+      end
+    end)
+  end
+
+  # -- $batch -------------------------------------------------------------------
+
+  post "/v1.0/$batch" do
+    authorized(conn, fn c ->
+      body = read_json_body(c)
+      reqs = body["requests"]
+
+      cond do
+        not is_list(reqs) ->
+          graph_error(c, 400, "BadRequest", "requests array is required.")
+
+        length(reqs) > 20 ->
+          graph_error(c, 400, "BadRequest", "Batch request count exceeds limit of 20.")
+
+        true ->
+          responses = Enum.map(reqs, &execute_batch_item(c, &1))
+          graph_json(c, 200, %{"responses" => responses})
+      end
+    end)
+  end
+
+  # -- PIM roleManagement/directory ---------------------------------------------
+
+  get "/v1.0/roleManagement/directory/roleAssignmentScheduleInstances" do
+    authorized(conn, fn c ->
+      c = fetch_query_params(c)
+      items = pim_instances(:assignment, c.query_params)
+      odata_list(c, "#roleManagement/directory/roleAssignmentScheduleInstances", items)
+    end)
+  end
+
+  get "/v1.0/roleManagement/directory/roleEligibilityScheduleInstances" do
+    authorized(conn, fn c ->
+      c = fetch_query_params(c)
+      items = pim_instances(:eligibility, c.query_params)
+      odata_list(c, "#roleManagement/directory/roleEligibilityScheduleInstances", items)
+    end)
+  end
+
+  match _ do
+    conn
   end
 
   # -- internals ------------------------------------------------------------------
@@ -208,14 +322,250 @@ defmodule Smalt.Egress.GraphRoutes do
   defp parse_created_filter(_), do: :error
 
   defp odata_list(conn, fragment, value) do
-    send_json(conn, 200, %{
+    graph_json(conn, 200, %{
       "@odata.context" => "#{odata_authority(conn)}/v1.0/$metadata#{fragment}",
       "value" => value
     })
   end
 
+  defp graph_json(conn, status, body) do
+    conn
+    |> send_json(status, body)
+    |> halt()
+  end
+
   defp odata_authority(conn) do
     "#{conn.scheme}://#{conn.host}:#{conn.port}"
+  end
+
+  # -- directory & invitations ETS store ----------------------------------------
+
+  @users_table :smalt_graph_users
+
+  defp ensure_users_table do
+    case :ets.whereis(@users_table) do
+      :undefined ->
+        try do
+          :ets.new(@users_table, [:set, :public, :named_table, {:heir, Process.whereis(:init), nil}])
+        rescue
+          ArgumentError -> @users_table
+        end
+
+      tid ->
+        tid
+    end
+  end
+
+  defp seeded_users do
+    [
+      %{
+        "id" => "smalt-user",
+        "userPrincipalName" => "smalt-user@smalt.local",
+        "displayName" => "Smalt User",
+        "mail" => "smalt-user@smalt.local",
+        "accountEnabled" => true,
+        "userType" => "Member"
+      }
+    ]
+  end
+
+  defp all_users do
+    ensure_users_table()
+
+    stored =
+      @users_table
+      |> :ets.tab2list()
+      |> Enum.map(fn {_id, user} -> user end)
+
+    seeded_ids = MapSet.new(stored, & &1["id"])
+    seeded = Enum.reject(seeded_users(), &MapSet.member?(seeded_ids, &1["id"]))
+    seeded ++ stored
+  end
+
+  defp find_user(id) when is_binary(id) do
+    down = String.downcase(id)
+
+    Enum.find(all_users(), fn u ->
+      String.downcase(u["id"] || "") == down or
+        String.downcase(u["userPrincipalName"] || "") == down
+    end)
+  end
+
+  defp create_invitation(email, redirect_url, display_name) do
+    ensure_users_table()
+    email_down = String.downcase(email)
+
+    existing =
+      all_users()
+      |> Enum.find(fn u -> String.downcase(u["mail"] || "") == email_down end)
+
+    guest_id =
+      case existing do
+        %{"id" => id} -> id
+        _ -> random_guid()
+      end
+
+    upn = String.replace(email, "@", "_") <> "#EXT#@smalt.local"
+
+    guest_user = %{
+      "id" => guest_id,
+      "userPrincipalName" => upn,
+      "displayName" => if(is_binary(display_name) and display_name != "", do: display_name, else: email),
+      "mail" => email,
+      "accountEnabled" => true,
+      "userType" => "Guest"
+    }
+
+    :ets.insert(@users_table, {guest_id, guest_user})
+    inv_id = random_guid()
+
+    %{
+      "id" => inv_id,
+      "invitedUserEmailAddress" => email,
+      "inviteRedirectUrl" => redirect_url,
+      "inviteRedeemUrl" => "https://login.microsoftonline.com/redeem?rd=#{inv_id}&user=#{guest_id}",
+      "status" => "PendingAcceptance",
+      "invitedUser" => %{"id" => guest_id}
+    }
+  end
+
+  defp filter_and_project_users(users, query_params) do
+    users
+    |> apply_user_filter(query_params["$filter"])
+    |> apply_top(query_params["$top"])
+    |> apply_select(query_params["$select"])
+  end
+
+  defp apply_user_filter(users, nil), do: users
+
+  defp apply_user_filter(users, filter) when is_binary(filter) do
+    case Regex.run(~r/userType\s+eq\s+'([^']+)'/i, filter) do
+      [_, want] ->
+        want_down = String.downcase(want)
+        Enum.filter(users, fn u -> String.downcase(u["userType"] || "") == want_down end)
+
+      _ ->
+        users
+    end
+  end
+
+  defp apply_top(items, nil), do: items
+
+  defp apply_top(items, raw) when is_binary(raw) do
+    case Integer.parse(raw) do
+      {n, ""} when n >= 0 -> Enum.take(items, n)
+      _ -> items
+    end
+  end
+
+  defp apply_select(items, nil), do: items
+  defp apply_select(items, ""), do: items
+
+  defp apply_select(items, raw) when is_binary(raw) do
+    fields = raw |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+    if fields == [] do
+      items
+    else
+      Enum.map(items, fn item -> Map.take(item, ["id" | fields]) end)
+    end
+  end
+
+  defp pim_instances(kind, query_params) do
+    cfg = Application.get_env(:smalt, :graph, [])
+
+    items =
+      case Keyword.get(cfg, if(kind == :assignment, do: :pim_assignments, else: :pim_eligibilities)) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    apply_top(items, query_params["$top"])
+  end
+
+  defp execute_batch_item(conn, %{"id" => id, "method" => method, "url" => url})
+       when is_binary(url) do
+    if String.upcase(to_string(method)) != "GET" do
+      %{"id" => id, "status" => 405, "body" => %{"error" => %{"code" => "MethodNotAllowed"}}}
+    else
+      uri = URI.parse(url)
+      path = String.trim_leading(uri.path || "", "/")
+      q = URI.decode_query(uri.query || "")
+
+      case path do
+        "users" ->
+          %{
+            "id" => id,
+            "status" => 200,
+            "body" => %{
+              "@odata.context" => "#{odata_authority(conn)}/v1.0/$metadata#users",
+              "value" => filter_and_project_users(all_users(), q)
+            }
+          }
+
+        "users/delta" ->
+          token = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+
+          %{
+            "id" => id,
+            "status" => 200,
+            "body" => %{
+              "@odata.context" => "#{odata_authority(conn)}/v1.0/$metadata#users",
+              "@odata.deltaLink" => "#{odata_authority(conn)}/v1.0/users/delta?$deltatoken=#{token}",
+              "value" => filter_and_project_users(all_users(), q)
+            }
+          }
+
+        "users/" <> uid ->
+          case find_user(URI.decode(uid)) do
+            nil -> %{"id" => id, "status" => 404, "body" => %{"error" => %{"code" => "Request_ResourceNotFound"}}}
+            u -> %{"id" => id, "status" => 200, "body" => u}
+          end
+
+        "servicePrincipals" ->
+          %{
+            "id" => id,
+            "status" => 200,
+            "body" => %{
+              "@odata.context" => "#{odata_authority(conn)}/v1.0/$metadata#servicePrincipals",
+              "value" => apply_top(service_principals(), q["$top"])
+            }
+          }
+
+        _ ->
+          %{"id" => id, "status" => 404, "body" => %{"error" => %{"code" => "NotFound"}}}
+      end
+    end
+  end
+
+  defp execute_batch_item(_conn, item) do
+    %{"id" => item["id"] || "0", "status" => 400, "body" => %{"error" => %{"code" => "BadRequest"}}}
+  end
+
+  defp read_json_body(conn) do
+    case conn.body_params do
+      %Plug.Conn.Unfetched{} ->
+        case Plug.Conn.read_body(conn) do
+          {:ok, raw, _conn} ->
+            case Jason.decode(raw) do
+              {:ok, map} when is_map(map) -> map
+              _ -> %{}
+            end
+
+          _ ->
+            %{}
+        end
+
+      map when is_map(map) ->
+        map
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp random_guid do
+    :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower) |> dash_guid()
   end
 
   # -- seed registry ----------------------------------------------------------------

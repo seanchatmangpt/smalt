@@ -33,14 +33,42 @@ defmodule Smalt.DataPlane.PartitionKey do
   """
   @spec parse(term()) :: {:ok, String.t()} | :error
   def parse(value) do
-    case Jason.decode(value) do
-      {:ok, [single]} when is_binary(single) and single != "" -> {:ok, single}
-      {:ok, [single]} when is_number(single) or is_boolean(single) -> {:ok, to_string(single)}
+    case parse_parts(value) do
+      {:ok, [single]} -> {:ok, single}
       _ -> :error
+    end
+  end
+
+  @doc """
+  Parses the `x-ms-documentdb-partitionkey` header value as a 1..3 element list
+  (supporting both single-path Hash and hierarchical MultiHash v2 partition keys).
+  """
+  @spec parse_parts(term()) :: {:ok, [String.t()]} | :error
+  def parse_parts(value) when is_binary(value) do
+    case Jason.decode(value) do
+      {:ok, list} when is_list(list) and length(list) in 1..3 ->
+        normalize_parts(list, [])
+
+      _ ->
+        :error
     end
   rescue
     _ -> :error
   end
+
+  def parse_parts(_), do: :error
+
+  defp normalize_parts([], acc), do: {:ok, Enum.reverse(acc)}
+
+  defp normalize_parts([h | t], acc) when is_binary(h) and h != "" do
+    normalize_parts(t, [h | acc])
+  end
+
+  defp normalize_parts([h | t], acc) when is_number(h) or is_boolean(h) do
+    normalize_parts(t, [to_string(h) | acc])
+  end
+
+  defp normalize_parts(_, _acc), do: :error
 
   @doc """
   Extracts the partition key value from a document given JSON-pointer style
@@ -56,6 +84,32 @@ defmodule Smalt.DataPlane.PartitionKey do
       end
     end)
   end
+
+  @doc """
+  Extracts all partition key parts from a document in path order (supporting
+  both single-path and hierarchical MultiHash partition keys). Returns
+  `{:ok, [String.t()]}` when every path is present, or `:error` if any path
+  is missing or `paths` is empty.
+  """
+  @spec extract_parts(map(), [String.t()]) :: {:ok, [String.t()]} | :error
+  def extract_parts(doc, paths) when is_map(doc) and is_list(paths) and paths != [] do
+    parts =
+      Enum.reduce_while(paths, [], fn path, acc ->
+        case path_value(doc, path) do
+          nil -> {:halt, :error}
+          val when is_binary(val) and val != "" -> {:cont, [val | acc]}
+          val when is_number(val) or is_boolean(val) -> {:cont, [to_string(val) | acc]}
+          _ -> {:halt, :error}
+        end
+      end)
+
+    case parts do
+      :error -> :error
+      list -> {:ok, Enum.reverse(list)}
+    end
+  end
+
+  def extract_parts(_, _), do: :error
 
   @doc """
   Enforces the partition-key contract for a document operation.
@@ -96,20 +150,24 @@ defmodule Smalt.DataPlane.PartitionKey do
   def enforce(header_raw, doc, pk_meta) when is_map(doc) and is_map(pk_meta) do
     paths = Map.get(pk_meta, "paths", [])
 
-    with {:ok, header_pk} <- parse_header(header_raw, paths),
-         pk when is_binary(pk) <- extract(doc, paths),
-         true <- pk == header_pk do
-      :ok
-    else
-      _ -> {:error, 400, "BadRequest"}
+    case paths do
+      [] ->
+        :ok
+
+      _ ->
+        with {:ok, header_parts} <- parse_header_parts(header_raw),
+             true <- length(header_parts) == length(paths),
+             {:ok, doc_parts} <- extract_parts(doc, paths),
+             true <- doc_parts == header_parts do
+          :ok
+        else
+          _ -> {:error, 400, "BadRequest"}
+        end
     end
   end
 
-  # No paths defined on the container -> header is not required.
-  defp parse_header(_raw, []), do: {:ok, nil}
-  defp parse_header(nil, _paths), do: :error
-
-  defp parse_header(raw, _paths), do: parse(raw)
+  defp parse_header_parts(nil), do: :error
+  defp parse_header_parts(raw), do: parse_parts(raw)
 
   # Internal: resolve a JSON-pointer path ("/tenantId" or "/a/b") in a doc.
   defp path_value(doc, path) do

@@ -195,6 +195,9 @@ defmodule Smalt.DataPlane.Blob.Core do
             Worm.worm_blocked?(container_meta, "overwrite", now) ->
               {:error, :worm_locked, Worm.worm_message(container_meta, now)}
 
+            Worm.blob_legal_hold?(existing) ->
+              {:error, 409, "BlobImmutableDueToLegalHold", Worm.blob_legal_hold_message()}
+
             Worm.blob_immutability_refuses?(existing, imm, now) ->
               {:error, :worm_locked, Worm.blob_worm_message(existing)}
 
@@ -439,6 +442,12 @@ defmodule Smalt.DataPlane.Blob.Core do
          {:ok, container_meta} <- Store.get(:smalt_blob_containers, container_k),
          {:ok, imm} <- Worm.parse_blob_immutability(headers),
          {:ok, blocks} <- resolve_refs(refs, account, container, blob_name) do
+      existing =
+        case Store.get(:smalt_blobs, blob_key) do
+          {:ok, b} -> b
+          :error -> nil
+        end
+
       cond do
         # SHIM-COURT / KD-COVERS: KD-52 — existence-scoped WORM arm (parity
         # with put_blob): a legal hold blocks BOTH overwrite and create, but
@@ -446,10 +455,16 @@ defmodule Smalt.DataPlane.Blob.Core do
         # blob commit under an unlocked/retention container is 201, R5).
         Worm.worm_blocked?(
           container_meta,
-          if(existing_blob?(blob_key), do: "overwrite", else: "create"),
+          if(existing != nil, do: "overwrite", else: "create"),
           now
         ) ->
           {:error, :worm_locked, Worm.worm_message(container_meta, now)}
+
+        existing != nil and Worm.blob_legal_hold?(existing) ->
+          {:error, 409, "BlobImmutableDueToLegalHold", Worm.blob_legal_hold_message()}
+
+        existing != nil and Worm.blob_immutability_refuses?(existing, imm, now) ->
+          {:error, :worm_locked, Worm.blob_worm_message(existing)}
 
         Leases.mismatched_if_match?(headers, committed_etag(blob_key)) ->
           {:error, :precondition_failed, Leases.precondition_message()}
@@ -684,6 +699,7 @@ defmodule Smalt.DataPlane.Blob.Core do
     with {:ok, container_meta} <- Store.get(:smalt_blob_containers, container_key),
          {:ok, existing} <- blob_or_404(blob_key),
          :ok <- Worm.check_worm(container_meta, now),
+         :ok <- Worm.check_blob_legal_hold(existing),
          :ok <- Worm.check_blob_worm(existing, now),
          :ok <- Leases.check_if_match(headers, existing["etag"]),
          :ok <- Leases.check_if_none_match(headers),
@@ -698,6 +714,7 @@ defmodule Smalt.DataPlane.Blob.Core do
       :error -> {:error, 404, "ContainerNotFound", "Container not found."}
       {:error, :not_found} -> {:error, 404, "BlobNotFound", "The specified blob does not exist."}
       {:error, {:worm, reason}} -> {:error, 409, "ContainerLocked", Worm.worm_message_reason(reason)}
+      {:error, {:blob_legal_hold, msg}} -> {:error, 409, "BlobImmutableDueToLegalHold", msg}
       {:error, {:blob_worm, msg}} -> {:error, 409, "ContainerLocked", msg}
       {:error, {:precondition}} -> {:error, 412, "PreconditionFailed", Leases.precondition_message()}
       {:error, {:snapshots_present}} ->
@@ -1025,7 +1042,9 @@ defmodule Smalt.DataPlane.Blob.Core do
            if(Worm.worm_blocked?(container_meta, "overwrite", now),
              do: {:worm, container_meta},
              else: :ok
-           ) do
+           ),
+         :ok <- Worm.check_blob_legal_hold(blob),
+         :ok <- Worm.check_blob_worm(blob, now) do
       stripped =
         Map.reject(blob["headers"] || %{}, fn {k, _v} ->
           String.starts_with?(k, "x-ms-meta-")
@@ -1056,6 +1075,8 @@ defmodule Smalt.DataPlane.Blob.Core do
       # SHIM-COURT: WORM-blocked metadata mutation -> 409 ContainerLocked
       # (same tuple shape as put_blob / commit_block_list).
       {:worm, container_meta} -> {:error, :worm_locked, Worm.worm_message(container_meta, now)}
+      {:error, {:blob_legal_hold, msg}} -> {:error, 409, "BlobImmutableDueToLegalHold", msg}
+      {:error, {:blob_worm, msg}} -> {:error, :worm_locked, msg}
       :error -> {:error, 404, "BlobNotFound", "Blob not found."}
       {:error, 400, _code, _msg} = invalid -> invalid
     end
@@ -1078,7 +1099,9 @@ defmodule Smalt.DataPlane.Blob.Core do
            if(Worm.worm_blocked?(container_meta, "overwrite", now),
              do: {:worm, container_meta},
              else: :ok
-           ) do
+           ),
+         :ok <- Worm.check_blob_legal_hold(blob),
+         :ok <- Worm.check_blob_worm(blob, now) do
       prev = blob["content"] || ""
       offset = byte_size(prev)
       next_content = prev <> content
@@ -1107,6 +1130,8 @@ defmodule Smalt.DataPlane.Blob.Core do
       end
     else
       {:worm, container_meta} -> {:error, :worm_locked, nil, Worm.worm_message(container_meta, now)}
+      {:error, {:blob_legal_hold, msg}} -> {:error, 409, "BlobImmutableDueToLegalHold", msg}
+      {:error, {:blob_worm, msg}} -> {:error, 409, "ContainerLocked", msg}
       :error -> {:error, 404, "BlobNotFound", "The specified blob does not exist."}
     end
   end
@@ -1135,7 +1160,9 @@ defmodule Smalt.DataPlane.Blob.Core do
            if(Worm.worm_blocked?(container_meta, "overwrite", now),
              do: {:worm, container_meta},
              else: :ok
-           ) do
+           ),
+         :ok <- Worm.check_blob_legal_hold(blob),
+         :ok <- Worm.check_blob_worm(blob, now) do
       prev = blob["content"] || ""
       total = max(byte_size(prev), last + 1)
       padded = pad_zeros(prev, total)
@@ -1161,6 +1188,8 @@ defmodule Smalt.DataPlane.Blob.Core do
        }, nil}
     else
       {:worm, container_meta} -> {:error, :worm_locked, nil, Worm.worm_message(container_meta, now)}
+      {:error, {:blob_legal_hold, msg}} -> {:error, 409, "BlobImmutableDueToLegalHold", msg}
+      {:error, {:blob_worm, msg}} -> {:error, 409, "ContainerLocked", msg}
       {:error, 400, code, msg} -> {:error, 400, code, msg}
       {:error, :too_large, msg} -> {:error, 413, "RequestBodyTooLarge", msg}
       :error -> {:error, 404, "BlobNotFound", "The specified blob does not exist."}
@@ -1177,10 +1206,13 @@ defmodule Smalt.DataPlane.Blob.Core do
 
   @spec set_blob_http_headers(String.t(), String.t(), String.t(), map(), keyword()) ::
           {:ok, 200, map(), nil} | {:error, 404, String.t(), String.t()}
-  def set_blob_http_headers(account, container, blob_name, headers \\ %{}, _opts \\ []) do
+  def set_blob_http_headers(account, container, blob_name, headers \\ %{}, opts \\ []) do
     blob_key = "#{account}/#{container}/#{blob_name}"
+    now = now_ms(opts)
 
-    with {:ok, blob} <- Store.get(:smalt_blobs, blob_key) do
+    with {:ok, blob} <- Store.get(:smalt_blobs, blob_key),
+         :ok <- Worm.check_blob_legal_hold(blob),
+         :ok <- Worm.check_blob_worm(blob, now) do
       stored = blob["headers"] || %{}
       cleaned = Map.drop(stored, @blob_content_header_keys)
       incoming = Map.take(headers, @blob_content_header_keys)
@@ -1202,6 +1234,8 @@ defmodule Smalt.DataPlane.Blob.Core do
          "x-ms-version" => "2021-12-02"
        }, nil}
     else
+      {:error, {:blob_legal_hold, msg}} -> {:error, 409, "BlobImmutableDueToLegalHold", msg}
+      {:error, {:blob_worm, msg}} -> {:error, 409, "ContainerLocked", msg}
       :error -> {:error, 404, "BlobNotFound", "The specified blob does not exist."}
     end
   end
@@ -1697,10 +1731,18 @@ defmodule Smalt.DataPlane.Blob.Core do
       {:error, :conflict} ->
         case Store.get(:smalt_blobs, blob_key) do
           {:ok, current} ->
-            if Leases.mismatched_if_match?(headers, current["etag"]) do
-              {:error, :precondition_failed, Leases.precondition_message()}
-            else
-              cas_replace(account, container, blob_name, content, headers, current, imm)
+            cond do
+              Worm.blob_legal_hold?(current) ->
+                {:error, 409, "BlobImmutableDueToLegalHold", Worm.blob_legal_hold_message()}
+
+              Worm.blob_immutability_refuses?(current, imm, now_ms([])) ->
+                {:error, :worm_locked, Worm.blob_worm_message(current)}
+
+              Leases.mismatched_if_match?(headers, current["etag"]) ->
+                {:error, :precondition_failed, Leases.precondition_message()}
+
+              true ->
+                cas_replace(account, container, blob_name, content, headers, current, imm)
             end
 
           # Deleted concurrently while we held a stale expect — an If-Match

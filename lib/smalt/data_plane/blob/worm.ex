@@ -264,6 +264,155 @@ defmodule Smalt.DataPlane.Blob.Worm do
      "The value for x-ms-legal-hold must be true or false (got: #{inspect(flag)})."}
   end
 
+  @doc """
+  Parses the boolean legal-hold flag for per-blob `PUT ?comp=legalhold`.
+  Accepts the Azure `x-ms-legal-hold: true|false` request header or an XML
+  `<LegalHold><HasLegalHold>true|false</HasLegalHold></LegalHold>` body.
+  """
+  def parse_blob_legal_hold(headers, body \\ "") do
+    headers = headers || %{}
+
+    case ConditionalHeaders.header(headers, "x-ms-legal-hold") do
+      nil ->
+        parse_legal_hold_xml(body)
+
+      raw when is_binary(raw) ->
+        case String.downcase(String.trim(raw)) do
+          "true" ->
+            {:ok, true}
+
+          "false" ->
+            {:ok, false}
+
+          _ ->
+            {:error, 400, "InvalidHeaderValue",
+             "The value for x-ms-legal-hold must be true or false (got: #{inspect(raw)})."}
+        end
+    end
+  end
+
+  defp parse_legal_hold_xml(body) when is_binary(body) do
+    case Regex.run(~r/<HasLegalHold>\s*(true|false)\s*<\/HasLegalHold>/i, body) do
+      [_, flag] ->
+        {:ok, String.downcase(flag) == "true"}
+
+      _ ->
+        {:error, 400, "InvalidHeaderValue",
+         "Missing or invalid x-ms-legal-hold header or <HasLegalHold> XML body."}
+    end
+  end
+
+  defp parse_legal_hold_xml(_) do
+    {:error, 400, "InvalidHeaderValue",
+     "Missing or invalid x-ms-legal-hold header or <HasLegalHold> XML body."}
+  end
+
+  @doc """
+  PUT /{account}/{container}/{blob}?comp=legalhold — sets (`flag: true`) or
+  clears (`flag: false`) the per-blob legal hold on the blob record in
+  `:smalt_blobs`. Answers 200 with `x-ms-legal-hold: true|false` and empty body.
+  """
+  def set_blob_legal_hold(account, container, blob_name, flag, _headers \\ %{})
+
+  def set_blob_legal_hold(account, container, blob_name, flag, _headers) when is_boolean(flag) do
+    container_key = BlobStorage.container_key(account, container)
+    blob_key = "#{account}/#{container}/#{blob_name}"
+
+    with {:ok, _} <- Store.get(:smalt_blob_containers, container_key),
+         :ok <-
+           cas_blob_row(blob_key, fn blob ->
+             {:ok, Map.put(blob, "legal_hold", flag)}
+           end) do
+      Smalt.Store.DetsMirror.sync_write(:smalt_blobs)
+
+      {:ok, 200,
+       %{
+         "x-ms-request-id" => BlobStorage.request_id(),
+         "x-ms-version" => "2021-12-02",
+         "x-ms-legal-hold" => to_string(flag)
+       }, nil}
+    else
+      :error -> {:error, 404, "ContainerNotFound", "Container not found."}
+      {:error, :not_found} -> {:error, 404, "BlobNotFound", "The specified blob does not exist."}
+      {:error, status, code, msg} -> {:error, status, code, msg}
+    end
+  end
+
+  def set_blob_legal_hold(_account, _container, _blob_name, flag, _headers) do
+    {:error, 400, "InvalidHeaderValue",
+     "The value for x-ms-legal-hold must be true or false (got: #{inspect(flag)})."}
+  end
+
+  defp cas_blob_row(blob_key, update_fn), do: cas_blob_row_loop(blob_key, update_fn, 200)
+
+  defp cas_blob_row_loop(_blob_key, _update_fn, 0) do
+    {:error, 500, "OperationFailed", "blob row contention: update did not converge"}
+  end
+
+  defp cas_blob_row_loop(blob_key, update_fn, attempts) do
+    case Store.get(:smalt_blobs, blob_key) do
+      {:ok, current} ->
+        case update_fn.(current) do
+          {:ok, updated} ->
+            case Store.compare_and_swap(:smalt_blobs, blob_key, current, updated) do
+              :ok -> :ok
+              {:error, :conflict} -> cas_blob_row_loop(blob_key, update_fn, attempts - 1)
+            end
+
+          {:error, _, _, _} = refused ->
+            refused
+        end
+
+      :error ->
+        {:error, :not_found}
+    end
+  end
+
+  def blob_legal_hold?(blob) when is_map(blob), do: Map.get(blob, "legal_hold") == true
+  def blob_legal_hold?(_), do: false
+
+  def blob_legal_hold_message do
+    "This operation is not permitted as the blob is immutable due to one or more legal holds."
+  end
+
+  def check_blob_legal_hold(existing) do
+    if blob_legal_hold?(existing) do
+      {:error, {:blob_legal_hold, blob_legal_hold_message()}}
+    else
+      :ok
+    end
+  end
+
+  @doc """
+  Wire headers for per-blob legal hold and immutability policy on GET/HEAD
+  blob responses.
+  """
+  def blob_worm_wire_headers(blob) when is_map(blob) do
+    lh = [{"x-ms-legal-hold", to_string(Map.get(blob, "legal_hold") == true)}]
+
+    imm =
+      case Map.get(blob, "immutability_until") do
+        until when is_integer(until) ->
+          until_rfc1123 =
+            DateTime.from_unix!(until, :millisecond)
+            |> Calendar.strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+          base = [{"x-ms-immutability-policy-until-date", until_rfc1123}]
+
+          case Map.get(blob, "immutability_mode") do
+            mode when is_binary(mode) -> base ++ [{"x-ms-immutability-policy-mode", mode}]
+            _ -> base
+          end
+
+        _ ->
+          []
+      end
+
+    lh ++ imm
+  end
+
+  def blob_worm_wire_headers(_), do: []
+
   @doc "Returns the container's policy record or nil."
   def get_policy(account, container) do
     ensure_policy_table()
@@ -310,7 +459,11 @@ defmodule Smalt.DataPlane.Blob.Worm do
   # immutability headers (a clearing PUT on overwrite).
   def parse_blob_immutability(headers) do
     headers = headers || %{}
-    until_raw = ConditionalHeaders.header(headers, "x-ms-immutability-until-date")
+
+    until_raw =
+      ConditionalHeaders.header(headers, "x-ms-immutability-policy-until-date") ||
+        ConditionalHeaders.header(headers, "x-ms-immutability-until-date")
+
     mode_raw = ConditionalHeaders.header(headers, "x-ms-immutability-policy-mode")
 
     cond do
@@ -319,7 +472,7 @@ defmodule Smalt.DataPlane.Blob.Worm do
 
       is_nil(until_raw) ->
         {:error, 400, "InvalidHeaders",
-         "x-ms-immutability-policy-mode requires x-ms-immutability-until-date."}
+         "x-ms-immutability-policy-mode requires x-ms-immutability-policy-until-date."}
 
       true ->
         with {:ok, mode} <- validate_immutability_mode(mode_raw) do
@@ -327,7 +480,7 @@ defmodule Smalt.DataPlane.Blob.Worm do
             {:ok, until_ms} -> {:ok, %{"immutability_until" => until_ms, "immutability_mode" => mode}}
             :error ->
               {:error, 400, "InvalidHeaderValue",
-               "Value for x-ms-immutability-until-date is invalid (RFC 1123 HTTP-date expected)."}
+               "Value for x-ms-immutability-policy-until-date is invalid (RFC 1123 HTTP-date expected)."}
           end
         end
     end
@@ -347,8 +500,11 @@ defmodule Smalt.DataPlane.Blob.Worm do
   def parse_http_date_ms(raw) when is_binary(raw) do
     case :httpd_util.convert_request_date(String.to_charlist(raw)) do
       {{y, mo, d}, {h, mi, s}} ->
-        case DateTime.new(Date.new!(y, mo, d), Time.new!(h, mi, s), "Etc/UTC") do
-          {:ok, dt} -> {:ok, DateTime.to_unix(dt, :millisecond)}
+        with {:ok, date} <- Date.new(y, mo, d),
+             {:ok, time} <- Time.new(h, mi, s),
+             {:ok, dt} <- DateTime.new(date, time, "Etc/UTC") do
+          {:ok, DateTime.to_unix(dt, :millisecond)}
+        else
           _ -> :error
         end
 

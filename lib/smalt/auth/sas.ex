@@ -147,6 +147,99 @@ defmodule Smalt.Auth.Sas do
   # run after a valid HMAC, so timing/error channels never leak window state
   # for an unsigned token.
   defp verify_token(params, conn, peer_ip) do
+    if is_binary(params["skoid"]) and params["skoid"] != "" do
+      verify_user_delegation_token(params, conn, peer_ip)
+    else
+      verify_service_token(params, conn, peer_ip)
+    end
+  end
+
+  defp verify_user_delegation_token(params, conn, peer_ip) do
+    account = List.first(conn.path_info) || ""
+
+    with {:ok, udk} <-
+           Smalt.DataPlane.Blob.UserDelegationKey.lookup(
+             account,
+             params["skoid"],
+             params["sktid"],
+             params["skt"],
+             params["ske"],
+             params["sks"],
+             params["skv"]
+           ),
+         {:ok, sig} <- decode_sig(params["sig"]),
+         :ok <- required_params(params) do
+      string_to_sign =
+        Enum.join(
+          [
+            params["sp"] || "",
+            params["st"] || "",
+            params["se"],
+            udsas_canonical_resource_from_conn(conn),
+            params["skoid"] || "",
+            params["sktid"] || "",
+            params["skt"] || "",
+            params["ske"] || "",
+            params["sks"] || "",
+            params["skv"] || "",
+            params["saoid"] || "",
+            params["suoid"] || "",
+            params["scid"] || "",
+            params["sip"] || "",
+            params["spr"] || "",
+            params["sv"] || "",
+            params["sr"] || "",
+            params["snapshot"] || "",
+            params["ses"] || "",
+            params["rscc"] || "",
+            params["rscd"] || "",
+            params["rsce"] || "",
+            params["rscl"] || "",
+            params["rsct"] || ""
+          ],
+          "\n"
+        )
+
+      expected = Base.encode64(:crypto.mac(:hmac, :sha256, udk.raw_key, string_to_sign))
+
+      if Plug.Crypto.secure_compare(expected, sig) do
+        with :ok <- check_udk_expiry(udk.expiry),
+             :ok <- check_window(params),
+             :ok <- check_signed_ip(params, peer_ip),
+             :ok <- check_protocol(params, conn.scheme) do
+          validate_permissions(params)
+        end
+      else
+        {:error, :bad_signature}
+      end
+    else
+      :error -> {:error, :bad_signature}
+      {:error, _} = err -> err
+    end
+  end
+
+  defp check_udk_expiry(expiry) do
+    if DateTime.compare(expiry, DateTime.utc_now()) == :lt do
+      {:error, :expired}
+    else
+      :ok
+    end
+  end
+
+  defp udsas_canonical_resource_from_conn(conn) do
+    case conn.path_info do
+      [account, container | blob_segs] ->
+        acct = account |> URI.decode() |> String.split("/") |> List.last() |> String.downcase()
+        cont = container |> URI.decode() |> String.downcase()
+        rest = Enum.map(blob_segs, &URI.decode/1)
+        "/blob/" <> Enum.join([acct, cont | rest], "/")
+
+      other ->
+        "/blob/" <> (other |> Enum.map(&(&1 |> URI.decode() |> String.downcase())) |> Enum.join("/"))
+    end
+  end
+
+  defp verify_service_token(params, conn, peer_ip) do
     with {:ok, key} <- account_key(),
          {:ok, sig} <- decode_sig(params["sig"]),
          :ok <- required_params(params) do

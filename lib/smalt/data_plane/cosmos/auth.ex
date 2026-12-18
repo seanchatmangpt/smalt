@@ -18,6 +18,7 @@ defmodule Smalt.DataPlane.Cosmos.Auth do
   alias Smalt.DataPlane.ConditionalHeaders
 
   @request_charge "1.0"
+  @default_emulator_key "C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw=="
 
   # Master-key Authorization validation, :enforce auth_mode only (Bearer and
   # anonymous paths untouched).
@@ -38,7 +39,7 @@ defmodule Smalt.DataPlane.Cosmos.Auth do
                   :ok
 
                 sig ->
-                  if valid_master_sig?(verb, resource_type, resource_link, headers, sig, key),
+                  if valid_wire_master_sig?(verb, resource_type, resource_link, headers, sig, key),
                     do: :ok,
                     else: {:halt, unauthorized()}
               end
@@ -49,24 +50,73 @@ defmodule Smalt.DataPlane.Cosmos.Auth do
     end
   end
 
-  # :cosmos_master_key resolution: non-empty binary only, else nil (auth then
-  # passes through — an unset key never authenticates-by-omission).
+  @doc """
+  Verifies a Cosmos master-key Authorization header on a `Plug.Conn` (called by
+  `Smalt.Auth.Bearer` in `:enforce` mode for `/dbs*` requests). Returns `:ok`
+  or `{:refuse, "Unauthorized", reason}`.
+  """
+  def verify_conn(%Plug.Conn{} = conn) do
+    headers = Map.new(conn.req_headers)
+    key = master_key() || @default_emulator_key
+    raw = ConditionalHeaders.header(headers, "authorization")
+
+    case master_sig(raw) do
+      nil ->
+        {:refuse, "Unauthorized", "MalformedCosmosMasterAuthHeader"}
+
+      sig ->
+        {resource_type, resource_link} = resource_from_path(conn.path_info)
+        verb = String.downcase(conn.method)
+
+        if valid_wire_master_sig?(verb, resource_type, resource_link, headers, sig, key) do
+          :ok
+        else
+          {:refuse, "Unauthorized", "InvalidCosmosMasterSignature"}
+        end
+    end
+  end
+
+  @doc """
+  Derives `{resource_type, resource_link}` from `/dbs...` path segments per the
+  Azure Cosmos DB REST API specification.
+  """
+  def resource_from_path(["dbs", db, "colls", coll, "docs", "_changes"]) do
+    {"docs", "dbs/#{db}/colls/#{coll}"}
+  end
+
+  def resource_from_path(["dbs" | _] = segments) do
+    decoded = Enum.map(segments, &URI.decode/1)
+
+    if rem(length(decoded), 2) == 1 do
+      {prefix, [resource_type]} = Enum.split(decoded, -1)
+      {String.downcase(resource_type), Enum.join(prefix, "/")}
+    else
+      resource_type = Enum.at(decoded, -2)
+      {String.downcase(resource_type), Enum.join(decoded, "/")}
+    end
+  end
+
+  def resource_from_path(_), do: {"", ""}
+
+  # :cosmos_master_key resolution: app env first, then SMALT_COSMOS_KEY env var.
   def master_key do
-    case Application.get_env(:smalt, :cosmos_master_key) do
+    case Application.get_env(:smalt, :cosmos_master_key) || System.get_env("SMALT_COSMOS_KEY") do
       key when is_binary(key) and key != "" -> key
       _ -> nil
     end
   end
 
   # Authorization header wire form is URL-encoded:
-  # "type%3dmaster%26ver%3d1.0%26sig%3d<base64>". Returns the sig or nil when
-  # the header is not the master-key scheme.
-  def master_sig(raw) do
-    case URI.decode_query(URI.decode(raw)) do
+  # "type%3dmaster%26ver%3d1.0%26sig%3d<base64>". Uses :rfc3986 query decoding
+  # so '+' in Base64 signatures is preserved (never turned into a space).
+  def master_sig(raw) when is_binary(raw) do
+    case URI.decode_query(URI.decode(raw), %{}, :rfc3986) do
       %{"type" => "master", "sig" => sig} when is_binary(sig) and sig != "" -> sig
       _ -> nil
     end
   end
+
+  def master_sig(_), do: nil
 
   def string_to_sign(verb, resource_type, resource_link, headers) do
     date = ConditionalHeaders.header(headers || %{}, "x-ms-date") || ""
@@ -82,6 +132,36 @@ defmodule Smalt.DataPlane.Cosmos.Auth do
       {:ok, provided} ->
         expected = :crypto.mac(:hmac, :sha256, key, string_to_sign)
         Plug.Crypto.secure_compare(provided, expected)
+
+      :error ->
+        false
+    end
+  end
+
+  @doc """
+  Wire master-key verification: validates HMAC-SHA256 using the Azure Cosmos DB
+  REST spec (lowercase verb, base64-decoded master key) as well as the legacy
+  uppercase-verb form. Always constant-time compared against the real key.
+  """
+  def valid_wire_master_sig?(verb, resource_type, resource_link, headers, sig, key) do
+    case Base.decode64(sig) do
+      {:ok, provided} ->
+        date = ConditionalHeaders.header(headers || %{}, "x-ms-date") || ""
+        verb_str = if is_atom(verb), do: Atom.to_string(verb), else: to_string(verb)
+        rt = String.downcase(to_string(resource_type))
+        lower_sts = "#{String.downcase(verb_str)}\n#{rt}\n#{resource_link}\n#{String.downcase(date)}\n\n"
+        upper_sts = "#{String.upcase(verb_str)}\n#{rt}\n#{resource_link}\n#{String.downcase(date)}\n\n"
+
+        keys =
+          case Base.decode64(key) do
+            {:ok, decoded} when byte_size(decoded) > 0 -> [decoded, key]
+            _ -> [key]
+          end
+
+        Enum.any?(keys, fn k ->
+          Plug.Crypto.secure_compare(provided, :crypto.mac(:hmac, :sha256, k, lower_sts)) or
+            Plug.Crypto.secure_compare(provided, :crypto.mac(:hmac, :sha256, k, upper_sts))
+        end)
 
       :error ->
         false

@@ -25,8 +25,9 @@ defmodule Smalt.Identity.OidcIdp do
 
   @default_sub "smalt-user"
   @id_token_ttl 3600
+  @clients_table :smalt_oidc_clients
 
-  plug Plug.Parsers, parsers: [:urlencoded], pass: ["*/*"], length: 65_536
+  plug Plug.Parsers, parsers: [:urlencoded, :json], pass: ["*/*"], json_decoder: Jason, length: 65_536
   plug :secure_headers
   plug :match
   plug :dispatch
@@ -61,16 +62,23 @@ defmodule Smalt.Identity.OidcIdp do
   @doc "ID-token claims for a code record (courts and the later /authorize leg)."
   def id_token_claims(record, client_id) do
     now = System.system_time(:second)
+    tenant = record["tenant"] || "organizations"
 
     claims = %{
       "aud" => client_id,
-      "iss" => issuer(record["tenant"] || "organizations"),
+      "iss" => issuer(tenant),
       "iat" => now,
       "nbf" => now,
       "exp" => now + @id_token_ttl,
+      "auth_time" => record["auth_time"] || now,
       "sub" => record["sub"] || @default_sub,
       "oid" => record["sub"] || @default_sub,
+      "tid" => tenant,
       "name" => "Smalt User",
+      "acr" => record["acr"] || "c1",
+      "amr" => record["amr"] || ["pwd", "mfa"],
+      "groups" => record["groups"] || [],
+      "roles" => record["roles"] || [],
       "ver" => "2.0"
     }
 
@@ -132,6 +140,65 @@ defmodule Smalt.Identity.OidcIdp do
   get "/:tenant/authorize", do: Smalt.Identity.OidcAuthorize.get_authorize(conn)
 
   post "/:tenant/authorize", do: Smalt.Identity.OidcAuthorize.post_consent(conn)
+
+  post "/:tenant/oauth2/v2.0/register" do
+    params = conn.body_params
+    client_id = params["client_id"]
+
+    if is_binary(client_id) and client_id != "" do
+      ensure_clients_table()
+
+      record = %{
+        "client_id" => client_id,
+        "redirect_uris" => List.wrap(params["redirect_uris"] || []),
+        "post_logout_redirect_uris" => List.wrap(params["post_logout_redirect_uris"] || [])
+      }
+
+      if :ets.insert_new(@clients_table, {client_id, record}) do
+        conn
+        |> put_resp_content_type("application/json")
+        |> send_resp(201, Jason.encode!(record))
+      else
+        send_json_error(conn, 409, "client_already_registered", "client_id already registered")
+      end
+    else
+      send_json_error(conn, 400, "invalid_client_metadata", "client_id required")
+    end
+  end
+
+  get "/:tenant/oauth2/v2.0/logout" do
+    params = conn.query_params
+
+    case params["post_logout_redirect_uri"] do
+      uri when is_binary(uri) and uri != "" ->
+        valid? =
+          registered_post_logout_uri?(uri) or
+            Smalt.Identity.OidcAuthorize.validate_redirect_uri(uri) == :ok
+
+        if valid? do
+          parsed = URI.parse(uri)
+
+          location =
+            case params["state"] do
+              st when is_binary(st) and st != "" ->
+                q = (parsed.query || "") |> URI.decode_query() |> Map.put("state", st)
+                URI.to_string(%{parsed | query: URI.encode_query(q)})
+
+              _ ->
+                uri
+            end
+
+          conn
+          |> put_resp_header("location", location)
+          |> send_resp(302, "")
+        else
+          send_json_error(conn, 400, "invalid_request", "post_logout_redirect_uri not allowed")
+        end
+
+      _ ->
+        send_resp(conn, 200, "logged out")
+    end
+  end
 
   match _ do
     send_resp(conn, 404, "not found")
@@ -369,6 +436,7 @@ defmodule Smalt.Identity.OidcIdp do
       "issuer" => issuer(tenant),
       "authorization_endpoint" => tenant_prefix <> "/authorize",
       "token_endpoint" => tenant_prefix <> "/oauth2/v2.0/token",
+      "end_session_endpoint" => tenant_prefix <> "/oauth2/v2.0/logout",
       "jwks_uri" => tenant_prefix <> "/discovery/v2.0/keys",
       "id_token_signing_alg_values_supported" => ["RS256"],
       "subject_types_supported" => ["pairwise"],
@@ -377,7 +445,23 @@ defmodule Smalt.Identity.OidcIdp do
       "grant_types_supported" => ["authorization_code", "refresh_token"],
       "code_challenge_methods_supported" => ["S256", "plain"],
       "scopes_supported" => ["openid", "profile", "email"],
-      "claims_supported" => ["aud", "exp", "iat", "iss", "sub"]
+      "claims_supported" => [
+        "aud",
+        "exp",
+        "iat",
+        "iss",
+        "sub",
+        "oid",
+        "tid",
+        "name",
+        "nonce",
+        "ver",
+        "acr",
+        "amr",
+        "auth_time",
+        "groups",
+        "roles"
+      ]
     }
 
     Jason.encode!(doc)
@@ -444,5 +528,27 @@ defmodule Smalt.Identity.OidcIdp do
 
   defp random_token do
     :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)
+  end
+
+  defp ensure_clients_table do
+    case :ets.whereis(@clients_table) do
+      :undefined ->
+        try do
+          :ets.new(@clients_table, [:set, :public, :named_table, {:heir, Process.whereis(:init), nil}])
+        rescue
+          ArgumentError -> @clients_table
+        end
+
+      tid ->
+        tid
+    end
+  end
+
+  defp registered_post_logout_uri?(uri) do
+    ensure_clients_table()
+
+    @clients_table
+    |> :ets.tab2list()
+    |> Enum.any?(fn {_cid, rec} -> uri in (rec["post_logout_redirect_uris"] || []) end)
   end
 end

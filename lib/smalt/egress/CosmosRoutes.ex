@@ -331,7 +331,7 @@ defmodule Smalt.Egress.CosmosRoutes do
         query_post?(conn) ->
           query_post(conn, db, coll)
 
-        get_req_header(conn, "x-ms-cosmos-is-batch-request") == ["true"] or is_list(conn.body_params) ->
+        batch_request?(conn) ->
           with_valid_body(conn, fn conn ->
             ops =
               case conn.body_params do
@@ -487,6 +487,16 @@ defmodule Smalt.Egress.CosmosRoutes do
     end)
   end
 
+
+  defp batch_request?(conn) do
+    batch_hdr? =
+      case get_req_header(conn, "x-ms-cosmos-is-batch-request") do
+        [v | _] when is_binary(v) -> String.downcase(String.trim(v)) in ["true", "1"]
+        _ -> false
+      end
+
+    batch_hdr? or is_list(conn.body_params) or match?(%{"_json" => list} when is_list(list), conn.body_params)
+  end
 
   # Plug wraps a top-level JSON array as %{"_json" => list}; unwrap for the
   # sproc execute-args seam (replace passes the map through untouched).

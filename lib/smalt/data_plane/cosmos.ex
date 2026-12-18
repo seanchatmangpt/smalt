@@ -182,11 +182,8 @@ defmodule Smalt.DataPlane.Cosmos do
   end
 
   defp do_create_collection(db, coll, body, headers) do
-    paths =
-      body
-      |> Map.get("partitionKey")
-      |> paths_from_body()
-
+    pk_body = Map.get(body, "partitionKey")
+    paths = paths_from_body(pk_body)
     key = reg_coll_key(headers, db, coll)
 
     case throughput_from_body(body) do
@@ -206,27 +203,71 @@ defmodule Smalt.DataPlane.Cosmos do
                  %{"code" => "BadRequest", "message" => message}}
 
               {:ok, analytical_ttl} ->
-                record =
-                  %{
-                    "id" => coll,
-                    "_rid" => coll_rid(db, coll),
-                    "_self" => "/dbs/#{db}/colls/#{coll}",
-                    "partitionKey" => Map.put_new(%{"paths" => paths}, "kind", "Hash"),
-                    "uniqueKeyPolicy" => unique_keys,
-                    "_ts" => System.system_time(:second)
-                  }
-                  |> maybe_put_throughput(throughput)
-                  |> maybe_put_analytical_ttl(analytical_ttl)
+                case default_ttl_from_body(body) do
+                  {:error, message} ->
+                    {:ok, 400, %{"x-ms-request-charge" => @request_charge},
+                     %{"code" => "BadRequest", "message" => message}}
 
-                :ets.insert(@pk_meta_table, {key, record})
-                define_container_scoped(headers, db, coll, paths)
+                  {:ok, default_ttl} ->
+                    record =
+                      %{
+                        "id" => coll,
+                        "_rid" => coll_rid(db, coll),
+                        "_self" => "/dbs/#{db}/colls/#{coll}",
+                        "partitionKey" => partition_key_record(pk_body, paths),
+                        "uniqueKeyPolicy" => unique_keys,
+                        "_ts" => System.system_time(:second)
+                      }
+                      |> maybe_put_throughput(throughput)
+                      |> maybe_put_analytical_ttl(analytical_ttl)
+                      |> maybe_put_default_ttl(default_ttl)
 
-                {:ok, 201, success_headers(db, coll, 0, %{"etag" => quoted_sha256(record)}),
-                 record}
+                    :ets.insert(@pk_meta_table, {key, record})
+                    define_container_scoped(headers, db, coll, paths)
+
+                    {:ok, 201, success_headers(db, coll, 0, %{"etag" => quoted_sha256(record)}),
+                     record}
+                end
             end
         end
     end
   end
+
+  defp partition_key_record(pk_body, paths) do
+    default_kind = if length(paths) > 1, do: "MultiHash", else: "Hash"
+    kind = (is_map(pk_body) && Map.get(pk_body, "kind")) || default_kind
+    version = is_map(pk_body) && Map.get(pk_body, "version")
+
+    base = %{"paths" => paths, "kind" => kind}
+
+    cond do
+      is_integer(version) -> Map.put(base, "version", version)
+      kind == "MultiHash" -> Map.put(base, "version", 2)
+      true -> base
+    end
+  end
+
+  # Real Cosmos container defaultTtl: absent (TTL off), -1 (TTL on, no default;
+  # per-doc ttl governs), or positive integer seconds.
+  defp default_ttl_from_body(body) do
+    case Map.get(body, "defaultTtl") do
+      nil ->
+        {:ok, nil}
+
+      -1 ->
+        {:ok, -1}
+
+      ttl when is_integer(ttl) and ttl > 0 ->
+        {:ok, ttl}
+
+      other ->
+        {:error,
+         "Invalid defaultTtl: expected -1 or a positive integer (seconds), got: #{inspect(other)}"}
+    end
+  end
+
+  defp maybe_put_default_ttl(record, nil), do: record
+  defp maybe_put_default_ttl(record, ttl), do: Map.put(record, "defaultTtl", ttl)
 
   # analyticalStorageTtl (v26.10.19 wave-5 face): present non-negative integer
   # is stored on the container record; absent is key-absent (never null); a
@@ -528,13 +569,17 @@ defmodule Smalt.DataPlane.Cosmos do
     if defs == [] do
       :ok
     else
-      pk_val = PartitionKey.extract(body, pk_paths)
+      pk_val = PartitionKey.extract_parts(body, pk_paths)
+      rec = container_record(db, coll, headers)
 
       mine = Enum.map(defs, fn %{"paths" => ps} -> values_at(body, ps) end)
 
       conflict? =
         @docs_table
-        |> Store.list_prefix(container_prefix(db, coll))
+        |> Store.list_prefix(
+          Smalt.Auth.TenantLaw.tenant_scoped_key(tenant_of(headers), container_prefix(db, coll))
+        )
+        |> Enum.reject(&doc_expired?(&1, rec))
         |> Enum.any?(fn doc ->
           Map.get(doc, "id") != exclude_id and same_partition?(doc, pk_paths, pk_val) and
             Enum.with_index(mine)
@@ -555,8 +600,64 @@ defmodule Smalt.DataPlane.Cosmos do
     end
   end
 
+  defp same_partition?(_doc, [], _pk_val), do: true
+
   defp same_partition?(doc, pk_paths, pk_val) do
-    PartitionKey.extract(doc, pk_paths) == pk_val
+    PartitionKey.extract_parts(doc, pk_paths) == pk_val
+  end
+
+  # Real Cosmos per-document TTL eviction:
+  # - Container defaultTtl absent/nil: TTL off (doc never expires).
+  # - Container defaultTtl == -1: TTL on; doc expires iff doc["ttl"] is positive int.
+  # - Container defaultTtl > 0: TTL on; doc["ttl"] == -1 disables for that doc,
+  #   positive int overrides container default, absent inherits container default.
+  defp doc_expired?(doc, container_rec, now_sec \\ System.system_time(:second))
+
+  defp doc_expired?(doc, %{"defaultTtl" => default_ttl}, now_sec)
+       when is_map(doc) and (default_ttl == -1 or (is_integer(default_ttl) and default_ttl > 0)) do
+    effective_doc_ttl =
+      case Map.get(doc, "ttl") do
+        -1 -> nil
+        t when is_integer(t) and t > 0 -> t
+        nil when default_ttl > 0 -> default_ttl
+        _ -> nil
+      end
+
+    case effective_doc_ttl do
+      ttl when is_integer(ttl) and ttl > 0 ->
+        ts = Map.get(doc, "_ts", now_sec)
+        now_sec - ts >= ttl
+
+      _ ->
+        false
+    end
+  end
+
+  defp doc_expired?(_doc, _container_rec, _now_sec), do: false
+
+  # Filters out expired docs and lazily evicts them from @docs_table.
+  defp filter_live_docs(docs, headers, db, coll) do
+    rec = container_record(db, coll, headers)
+
+    case rec do
+      %{"defaultTtl" => d} when d == -1 or (is_integer(d) and d > 0) ->
+        now = System.system_time(:second)
+        pk_meta = container_meta(db, coll, headers)
+        paths = (pk_meta && pk_meta["paths"]) || []
+
+        Enum.reject(docs, fn doc ->
+          if doc_expired?(doc, rec, now) do
+            pk_parts = doc_pk_parts(doc, paths)
+            Store.delete(@docs_table, tkey(headers, db, coll, pk_parts, doc["id"]))
+            true
+          else
+            false
+          end
+        end)
+
+      _ ->
+        docs
+    end
   end
 
   # Resolves JSON-pointer path(s) to a comparable value tuple; missing paths
@@ -928,98 +1029,175 @@ defmodule Smalt.DataPlane.Cosmos do
   def bulk_operations(db, coll, ops, headers) when is_list(ops) do
     gate(:post, "docs", container_link(db, coll), headers, fn ->
       if store_ready?() do
-        results =
-          Enum.map(ops, fn op ->
-            op_type = Map.get(op, "operationType")
-            resource = Map.get(op, "resourceBody") || %{}
-            pk = Map.get(op, "partitionKey")
-            # KD-COVERS: KD-44 — the real TS/JS SDK bulk wire puts the per-op
-            # partition key BOTH in the request header and (raw scalar) in the
-            # operation body. Wrapping the raw scalar into the single-element
-            # JSON-array header shape the engine parses (same normalization
-            # PartitionKey.parse/1 applies to numbers/booleans) instead of
-            # feeding the engine an unparseable header (400 mismatch).
-            op_headers =
-              case pk do
-                nil ->
-                  headers
+        atomic? = header(headers, "x-ms-cosmos-batch-atomic") in ["true", "True", "1"]
 
-                pk ->
-                  pk_str = if is_binary(pk), do: pk, else: to_string(pk)
-                  Map.put(headers, "x-ms-documentdb-partitionkey", Jason.encode!([pk_str]))
-              end
-
-            case op_type do
-              "Create" ->
-                case do_create_doc(db, coll, resource, op_headers) do
-                  {:ok, status, _h, body} ->
-                    %{"statusCode" => status, "resourceBody" => body}
-                end
-
-              "Upsert" ->
-                upsert_headers = Map.put(op_headers, "x-ms-documentdb-is-upsert", "true")
-
-                case do_create_doc(db, coll, resource, upsert_headers) do
-                  {:ok, status, _h, body} ->
-                    %{"statusCode" => status, "resourceBody" => body}
-                end
-
-              "Replace" ->
-                doc_id = Map.get(resource, "id") || Map.get(op, "id")
-
-                case do_put_doc(db, coll, doc_id, resource, op_headers) do
-                  {:ok, status, _h, body} ->
-                    %{"statusCode" => status, "resourceBody" => body}
-                end
-
-              "Delete" ->
-                doc_id = Map.get(op, "id") || Map.get(resource, "id")
-
-                case do_delete_doc(db, coll, doc_id, op_headers) do
-                  {:ok, status, _h, body} ->
-                    %{"statusCode" => status, "resourceBody" => body}
-                end
-
-              "Read" ->
-                doc_id = Map.get(op, "id") || Map.get(resource, "id")
-
-                case do_get_doc_direct(db, coll, doc_id, op_headers) do
-                  {:ok, status, _h, body} ->
-                    %{"statusCode" => status, "resourceBody" => body}
-                end
-
-              _ ->
-                %{
-                  "statusCode" => 400,
-                  "resourceBody" => %{
-                    "message" => "Unsupported operationType #{inspect(op_type)}"
-                  }
-                }
-            end
-          end)
-
-        lsn = current_lsn(db, coll)
-        {:ok, 200, success_headers(db, coll, lsn, %{}), results}
+        if atomic? do
+          run_atomic_batch(db, coll, ops, headers)
+        else
+          results = Enum.map(ops, &run_batch_op(db, coll, &1, headers))
+          lsn = current_lsn(db, coll)
+          {:ok, 200, success_headers(db, coll, lsn, %{}), results}
+        end
       else
         {:error, :store_not_ready}
       end
     end)
   end
 
+  defp run_atomic_batch(db, coll, ops, headers) do
+    pk_meta = container_meta(db, coll, headers)
+    paths = (pk_meta && pk_meta["paths"]) || []
+
+    outcome =
+      ops
+      |> Enum.with_index()
+      |> Enum.reduce_while({[], %{}}, fn {op, idx}, {acc_results, snapshots} ->
+        op_headers = batch_op_headers(op, headers)
+        snapshots = maybe_snapshot_batch_key(snapshots, op, op_headers, db, coll, paths)
+        result = run_batch_op(db, coll, op, headers)
+
+        if result["statusCode"] >= 400 do
+          {:halt, {:failed, idx, result, snapshots}}
+        else
+          {:cont, {[result | acc_results], snapshots}}
+        end
+      end)
+
+    case outcome do
+      {:failed, failed_idx, failed_result, snapshots} ->
+        Enum.each(snapshots, fn
+          {key, :absent} -> Store.delete(@docs_table, key)
+          {key, {:present, old_doc}} -> Store.put(@docs_table, key, old_doc)
+        end)
+
+        rollback_results =
+          0..(length(ops) - 1)
+          |> Enum.map(fn i ->
+            if i == failed_idx, do: failed_result, else: %{"statusCode" => 424}
+          end)
+
+        {:ok, 207, success_headers(db, coll, current_lsn(db, coll), %{}), rollback_results}
+
+      {rev_results, _snapshots} ->
+        lsn = current_lsn(db, coll)
+        {:ok, 200, success_headers(db, coll, lsn, %{}), Enum.reverse(rev_results)}
+    end
+  end
+
+  defp maybe_snapshot_batch_key(snapshots, op, op_headers, db, coll, paths) do
+    resource = Map.get(op, "resourceBody")
+    doc_id = Map.get(op, "id") || (is_map(resource) && Map.get(resource, "id"))
+
+    if is_binary(doc_id) and doc_id != "" do
+      pk_parts =
+        if paths != [] do
+          header_pk_parts(op_headers) || (is_map(resource) && doc_pk_parts(resource, paths))
+        else
+          nil
+        end
+
+      key = tkey(op_headers, db, coll, pk_parts, doc_id)
+
+      if Map.has_key?(snapshots, key) do
+        snapshots
+      else
+        state =
+          case Store.get(@docs_table, key) do
+            {:ok, old_doc} -> {:present, old_doc}
+            :error -> :absent
+          end
+
+        Map.put(snapshots, key, state)
+      end
+    else
+      snapshots
+    end
+  end
+
+  defp batch_op_headers(op, headers) do
+    op_headers =
+      case Map.get(op, "partitionKey") do
+        nil ->
+          headers
+
+        pk when is_list(pk) ->
+          parts = Enum.map(pk, fn v -> if is_binary(v), do: v, else: to_string(v) end)
+          Map.put(headers, "x-ms-documentdb-partitionkey", Jason.encode!(parts))
+
+        pk ->
+          pk_str = if is_binary(pk), do: pk, else: to_string(pk)
+          Map.put(headers, "x-ms-documentdb-partitionkey", Jason.encode!([pk_str]))
+      end
+
+    case Map.get(op, "ifMatch") do
+      im when is_binary(im) and im != "" -> Map.put(op_headers, "if-match", im)
+      _ -> op_headers
+    end
+  end
+
+  defp run_batch_op(db, coll, op, headers) do
+    op_type = Map.get(op, "operationType")
+    resource = Map.get(op, "resourceBody")
+    doc_resource = if is_map(resource), do: resource, else: %{}
+    op_headers = batch_op_headers(op, headers)
+
+    resp =
+      case op_type do
+        "Create" ->
+          do_create_doc(db, coll, doc_resource, op_headers)
+
+        "Upsert" ->
+          upsert_headers = Map.put(op_headers, "x-ms-documentdb-is-upsert", "true")
+          do_create_doc(db, coll, doc_resource, upsert_headers)
+
+        "Replace" ->
+          doc_id = Map.get(doc_resource, "id") || Map.get(op, "id")
+          do_put_doc(db, coll, doc_id, doc_resource, op_headers)
+
+        "Delete" ->
+          doc_id = Map.get(op, "id") || Map.get(doc_resource, "id")
+          do_delete_doc(db, coll, doc_id, op_headers)
+
+        "Read" ->
+          doc_id = Map.get(op, "id") || Map.get(doc_resource, "id")
+          do_get_doc_direct(db, coll, doc_id, op_headers)
+
+        "Patch" ->
+          doc_id = Map.get(op, "id") || Map.get(doc_resource, "id")
+          patch_ops = if is_list(resource), do: resource, else: []
+          do_patch_doc(db, coll, doc_id, patch_ops, op_headers)
+
+        _ ->
+          {:ok, 400, %{}, %{"message" => "Unsupported operationType #{inspect(op_type)}"}}
+      end
+
+    case resp do
+      {:ok, status, resp_headers, body} ->
+        base = %{"statusCode" => status, "resourceBody" => body}
+
+        case Map.get(resp_headers, "etag") do
+          etag when is_binary(etag) -> Map.put(base, "eTag", etag)
+          _ -> base
+        end
+    end
+  end
+
   defp do_get_doc_direct(db, coll, doc_id, headers) do
     case tenant_lookup(headers, db, coll, doc_id) do
       {:ok, doc} ->
-        case ConditionalHeaders.evaluate(headers, doc["_etag"]) do
-          :proceed ->
-            lsn = current_lsn(db, coll)
-            {:ok, 200, success_headers(db, coll, lsn, %{"etag" => doc["_etag"]}), doc}
+        with :ok <- pk_point_check(headers, doc, db, coll) do
+          case ConditionalHeaders.evaluate(headers, doc["_etag"]) do
+            :proceed ->
+              lsn = current_lsn(db, coll)
+              {:ok, 200, success_headers(db, coll, lsn, %{"etag" => doc["_etag"]}), strip_lsn(doc)}
 
-          {:halt, 304} ->
-            lsn = current_lsn(db, coll)
-            {:ok, 304, success_headers(db, coll, lsn, %{"etag" => doc["_etag"]}), %{}}
+            {:halt, 304} ->
+              lsn = current_lsn(db, coll)
+              {:ok, 304, success_headers(db, coll, lsn, %{"etag" => doc["_etag"]}), %{}}
 
-          {:halt, 412} ->
-            error_response(db, coll, 412, "PreconditionFailed", precondition_message())
+            {:halt, 412} ->
+              error_response(db, coll, 412, "PreconditionFailed", precondition_message())
+          end
         end
 
       {:missing, _} ->
@@ -1117,25 +1295,39 @@ defmodule Smalt.DataPlane.Cosmos do
               |> Map.put("_ts", now)
               |> Map.put("_lsn", lsn)
 
-            case Store.insert_new(@docs_table, tkey(headers, db, coll, doc_id), stored) do
+            paths = (pk_meta && pk_meta["paths"]) || []
+            pk_parts = doc_pk_parts(stored, paths)
+            store_key = tkey(headers, db, coll, pk_parts, doc_id)
+
+            case Store.insert_new(@docs_table, store_key, stored) do
               :ok ->
                 {:ok, 201, success_headers(db, coll, lsn, %{"etag" => etag}), strip_lsn(stored)}
 
               {:error, :exists} ->
-                # KD-36: x-ms-documentdb-is-upsert -> create-or-replace. On an
-                # existing id, real Cosmos replaces (200) instead of 409;
-                # delegate to the replace path (full replace semantics, fresh
-                # _v/_gen/_etag). Without the header the 409 Conflict stands.
-                if upsert?(headers) do
-                  do_put_doc(db, coll, doc_id, body, headers)
-                else
-                  error_response(
-                    db,
-                    coll,
-                    409,
-                    "Conflict",
-                    "Entity with the specified id already exists in the system."
-                  )
+                rec = container_record(db, coll, headers)
+
+                case Store.get(@docs_table, store_key) do
+                  {:ok, existing} ->
+                    if doc_expired?(existing, rec, now) do
+                      Store.put(@docs_table, store_key, stored)
+                      {:ok, 201, success_headers(db, coll, lsn, %{"etag" => etag}), strip_lsn(stored)}
+                    else
+                      if upsert?(headers) do
+                        do_put_doc(db, coll, doc_id, body, headers)
+                      else
+                        error_response(
+                          db,
+                          coll,
+                          409,
+                          "Conflict",
+                          "Entity with the specified id already exists in the system."
+                        )
+                      end
+                    end
+
+                  :error ->
+                    Store.put(@docs_table, store_key, stored)
+                    {:ok, 201, success_headers(db, coll, lsn, %{"etag" => etag}), strip_lsn(stored)}
                 end
             end
 
@@ -1218,10 +1410,9 @@ defmodule Smalt.DataPlane.Cosmos do
 
   defp do_put_doc(db, coll, doc_id, body, headers) do
     pk_meta = container_meta(db, coll, headers)
-    key = tkey(headers, db, coll, doc_id)
 
-    case Store.get(@docs_table, key) do
-      {:ok, existing} ->
+    case tenant_lookup_with_key(headers, db, coll, doc_id) do
+      {:ok, key, existing} ->
         with :ok <- trigger_fence(headers),
              :ok <- doc_id_check(doc_id),
              :ok <- partition_check(headers, body, pk_meta),
@@ -1289,8 +1480,11 @@ defmodule Smalt.DataPlane.Cosmos do
             error_response(db, coll, status, code, error_message(code, pk_meta))
         end
 
-      :error ->
+      {:missing, _} ->
         tenant_refusal_or_not_found(headers, db, coll, doc_id)
+
+      {:foreign, resp} ->
+        resp
     end
   end
 
@@ -1320,10 +1514,8 @@ defmodule Smalt.DataPlane.Cosmos do
   end
 
   defp do_patch_doc(db, coll, doc_id, ops, headers) do
-    key = tkey(headers, db, coll, doc_id)
-
-    case Store.get(@docs_table, key) do
-      {:ok, existing} ->
+    case tenant_lookup_with_key(headers, db, coll, doc_id) do
+      {:ok, key, existing} ->
         with :ok <- doc_id_check(doc_id),
              pk_meta = container_meta(db, coll, headers),
              {:ok, patched_body} <- apply_patch_ops(existing, ops),
@@ -1402,8 +1594,11 @@ defmodule Smalt.DataPlane.Cosmos do
             error_response(db, coll, status, code, error_message(code, container_meta(db, coll, headers)))
         end
 
-      :error ->
+      {:missing, _} ->
         tenant_refusal_or_not_found(headers, db, coll, doc_id)
+
+      {:foreign, resp} ->
+        resp
     end
   end
 
@@ -1680,14 +1875,8 @@ defmodule Smalt.DataPlane.Cosmos do
   end
 
   defp do_delete_doc(db, coll, doc_id, headers) do
-    # G4 tenant fence: the delete must land on the SAME tenant-scoped key the
-    # lookup resolved — the legacy doc_key here would answer 204 while
-    # deleting nothing (court-witnessed: B's "successful" delete left the doc
-    # in place under its own namespace).
-    key = tkey(headers, db, coll, doc_id)
-
-    case tenant_lookup(headers, db, coll, doc_id) do
-      {:ok, doc} ->
+    case tenant_lookup_with_key(headers, db, coll, doc_id) do
+      {:ok, key, doc} ->
         with :ok <- pk_point_check(headers, doc, db, coll) do
           if header(headers, "if-match") == nil do
             # No If-Match: unconditional delete (real Cosmos semantics).
@@ -1734,9 +1923,9 @@ defmodule Smalt.DataPlane.Cosmos do
       %{"paths" => paths} when is_list(paths) and paths != [] ->
         raw = header(headers, PartitionKey.header_name())
 
-        case if(is_binary(raw), do: PartitionKey.parse(raw), else: :error) do
-          {:ok, pk_val} ->
-            if PartitionKey.extract(doc, paths) == pk_val do
+        case if(is_binary(raw), do: PartitionKey.parse_parts(raw), else: :error) do
+          {:ok, pk_parts} ->
+            if PartitionKey.extract_parts(doc, paths) == {:ok, pk_parts} do
               :ok
             else
               error_response(
@@ -1793,30 +1982,65 @@ defmodule Smalt.DataPlane.Cosmos do
   end
 
   defp do_change_feed(db, coll, headers) do
-    cursor_key = {2, db, coll}
+    tenant = tenant_of(headers)
+    pk_meta = container_meta(db, coll, headers)
+    paths = (pk_meta && pk_meta["paths"]) || []
+    pk_hdr = header(headers, PartitionKey.header_name())
+    pk_parts = if paths != [], do: header_pk_parts(headers), else: nil
 
-    with :ok <- cf_check_continuation(db, coll, header(headers, @continuation_header)) do
+    cursor_key =
+      if tenant == Smalt.Auth.TenantLaw.home_tenant() and pk_parts == nil do
+        {2, db, coll}
+      else
+        {2, tenant, db, coll, pk_parts}
+      end
+
+    with :ok <- cf_check_continuation(db, coll, header(headers, @continuation_header)),
+         :ok <- query_pk_check(pk_hdr, paths) do
       cursor = cf_cursor(cursor_key)
+      limit = feed_limit(headers)
 
       docs =
         @docs_table
-        |> Store.list_prefix("#{db}/#{coll}/")
-        |> Enum.filter(fn d -> cf_is_new?(d, cursor) end)
-        |> Enum.sort_by(&{&1["_ts"] || 0, &1["id"]})
+        |> Store.list_prefix(
+          Smalt.Auth.TenantLaw.tenant_scoped_key(tenant, "#{db}/#{coll}/")
+        )
+        |> filter_live_docs(headers, db, coll)
+        |> then(fn list ->
+          if pk_parts != nil and paths != [] do
+            Enum.filter(list, &pk_matches_prefix?(&1, paths, pk_parts))
+          else
+            list
+          end
+        end)
+        |> Enum.filter(fn d -> cf_is_new?(d, cursor, paths) end)
+        |> Enum.sort_by(&{&1["_ts"] || 0, &1["_lsn"] || 0, &1["id"]})
+        |> Enum.take(limit)
 
       # Cursor advances ONLY here, after a successful feed read; the 400 arm
       # above returns before any cursor write.
-      new_cursor = cf_advance(cursor, docs)
+      new_cursor = cf_advance(cursor, docs, paths)
       :ets.insert(@pk_meta_table, {cursor_key, new_cursor})
 
       lsn = current_lsn(db, coll)
+      tok = cf_token(new_cursor)
 
-      {:ok, 200, success_headers(db, coll, lsn, %{@continuation_header => cf_token(new_cursor)}),
+      {:ok, 200,
+       success_headers(db, coll, lsn, %{
+         @continuation_header => tok,
+         "etag" => "\"#{tok}\""
+       }),
        %{
          "_rid" => coll_rid(db, coll),
          "Documents" => Enum.map(docs, &strip_lsn/1),
          "_count" => length(docs)
        }}
+    else
+      {:error, 400, "BadRequest"} ->
+        error_response(db, coll, 400, "BadRequest", error_message("BadRequest", pk_meta))
+
+      other ->
+        other
     end
   end
 
@@ -1857,28 +2081,36 @@ defmodule Smalt.DataPlane.Cosmos do
     end
   end
 
+  defp cf_seen_key(doc, paths) do
+    case doc_pk_parts(doc, paths) do
+      nil -> doc["id"]
+      parts -> {parts, doc["id"]}
+    end
+  end
+
   # A doc is new when its _ts is strictly newer than the cursor ts, or when it
   # shares the boundary second and its CURRENT _etag was never returned on that
   # boundary before (so a same-second UPDATE re-surfaces exactly once).
-  defp cf_is_new?(doc, cursor) do
+  defp cf_is_new?(doc, cursor, paths) do
     ts = doc["_ts"] || 0
+    seen_key = cf_seen_key(doc, paths)
 
     ts > cursor["ts"] or
-      (ts == cursor["ts"] and cursor["seen"][doc["id"]] != doc["_etag"])
+      (ts == cursor["ts"] and cursor["seen"][seen_key] != doc["_etag"])
   end
 
-  # The advanced cursor pins id => _etag for every doc at the boundary second,
+  # The advanced cursor pins seen_key => _etag for every doc at the boundary second,
   # MERGED with the previous cursor's pins at the same boundary — so each doc
   # version is delivered exactly once even though _ts resolution is 1s.
-  defp cf_advance(cursor, []), do: cursor
+  defp cf_advance(cursor, [], _paths), do: cursor
 
-  defp cf_advance(cursor, docs) do
+  defp cf_advance(cursor, docs, paths) do
     max_ts = docs |> Enum.map(&(&1["_ts"] || 0)) |> Enum.max()
 
     seen =
       docs
       |> Enum.filter(&(&1["_ts"] == max_ts))
-      |> Map.new(&{&1["id"], &1["_etag"]})
+      |> Map.new(&{cf_seen_key(&1, paths), &1["_etag"]})
 
     seen =
       if cursor["ts"] == max_ts do
@@ -1898,8 +2130,11 @@ defmodule Smalt.DataPlane.Cosmos do
   end
 
   # Inverse of cf_token/1: decode + validate the `cf<ts>:<n>` grammar.
+  # Tolerates surrounding quotes when clients echo the response ETag header.
   defp cf_parse_token(token) when is_binary(token) do
-    with {:ok, raw} <- Base.url_decode64(token, padding: false),
+    unquoted = String.trim(token, "\"")
+
+    with {:ok, raw} <- Base.url_decode64(unquoted, padding: false),
          ["", rest] <- String.split(raw, "cf", parts: 2),
          [ts, n] <- String.split(rest, ":"),
          {ts, ""} <- Integer.parse(ts),
@@ -1942,6 +2177,10 @@ defmodule Smalt.DataPlane.Cosmos do
     with :ok <- cf_lsn_check_version(params) do
       since = cf_lsn_since(params)
 
+      pk_meta = container_meta(db, coll, headers)
+      paths = (pk_meta && pk_meta["paths"]) || []
+      pk_parts = if paths != [], do: header_pk_parts(headers), else: nil
+
       # Oldest-first on {_lsn, id}. Docs written before the _lsn stamp landed
       # carry no _lsn and sort at 0: visible on a from-the-beginning read,
       # never re-delivered to an incremental (version >= 1) consumer.
@@ -1950,6 +2189,14 @@ defmodule Smalt.DataPlane.Cosmos do
         |> Store.list_prefix(
           Smalt.Auth.TenantLaw.tenant_scoped_key(tenant_of(headers), "#{db}/#{coll}/")
         )
+        |> filter_live_docs(headers, db, coll)
+        |> then(fn list ->
+          if pk_parts != nil and paths != [] do
+            Enum.filter(list, &pk_matches_prefix?(&1, paths, pk_parts))
+          else
+            list
+          end
+        end)
         |> Enum.sort_by(&{&1["_lsn"] || 0, &1["id"]})
 
       remaining =
@@ -2059,8 +2306,16 @@ defmodule Smalt.DataPlane.Cosmos do
       docs =
         @docs_table
         |> Store.list_prefix(
-          Smalt.Auth.TenantLaw.tenant_scoped_key(tenant_of(headers), "#{db}/#{coll}/#{prefix}")
+          Smalt.Auth.TenantLaw.tenant_scoped_key(tenant_of(headers), "#{db}/#{coll}/")
         )
+        |> filter_live_docs(headers, db, coll)
+        |> then(fn list ->
+          if prefix == "" do
+            list
+          else
+            Enum.filter(list, &String.starts_with?(Map.get(&1, "id", ""), prefix))
+          end
+        end)
         |> Enum.sort_by(& &1["id"])
 
       # Same ORDER-based (deletion-safe) cursor as the query feed: the token
@@ -2221,6 +2476,7 @@ defmodule Smalt.DataPlane.Cosmos do
       |> Store.list_prefix(
         Smalt.Auth.TenantLaw.tenant_scoped_key(tenant_of(headers), "#{db}/#{coll}/")
       )
+      |> filter_live_docs(headers, db, coll)
       |> Enum.sort_by(& &1["id"])
 
     with :ok <-
@@ -2231,18 +2487,16 @@ defmodule Smalt.DataPlane.Cosmos do
           # No partition key defined: every partition (header ignored).
           docs
         else
-          # Header present and parseable: partition-scoped. (A PRESENT but
-          # malformed header is a 400 below — never a silent cross-partition
-          # scan; previously "not-json"/"[]"/multi-element headers leaked ALL
-          # partitions' docs with 200.)
+          # Header present and parseable: partition-scoped (supports both
+          # full key and HPK prefix).
           case pk_hdr do
             nil ->
               # No pk header: deliberate cross-partition scan.
               docs
 
             raw ->
-              case PartitionKey.parse(raw) do
-                {:ok, pk} -> Enum.filter(docs, fn d -> PartitionKey.extract(d, paths) == pk end)
+              case PartitionKey.parse_parts(raw) do
+                {:ok, pk_parts} -> Enum.filter(docs, &pk_matches_prefix?(&1, paths, pk_parts))
                 :error -> docs
               end
           end
@@ -2452,10 +2706,10 @@ defmodule Smalt.DataPlane.Cosmos do
   defp query_pk_check(nil, _paths), do: :ok
   defp query_pk_check(_hdr, []), do: :ok
 
-  defp query_pk_check(hdr, _paths) do
-    case PartitionKey.parse(hdr) do
-      {:ok, _pk} -> :ok
-      :error -> {:error, 400, "BadRequest"}
+  defp query_pk_check(hdr, paths) do
+    case PartitionKey.parse_parts(hdr) do
+      {:ok, parts} when length(parts) <= length(paths) -> :ok
+      _ -> {:error, 400, "BadRequest"}
     end
   end
 
@@ -2828,8 +3082,48 @@ defmodule Smalt.DataPlane.Cosmos do
 
   defp header(headers, name), do: ConditionalHeaders.header(headers || %{}, name)
 
-  defp doc_key(db, coll, doc_id), do: "#{db}/#{coll}/#{doc_id}"
+  defp doc_key(db, coll, nil, doc_id), do: "#{db}/#{coll}/#{doc_id}"
+  defp doc_key(db, coll, [], doc_id), do: "#{db}/#{coll}/#{doc_id}"
+
+  defp doc_key(db, coll, pk_parts, doc_id) when is_list(pk_parts) do
+    seg = Base.url_encode64(Jason.encode!(pk_parts), padding: false)
+    "#{db}/#{coll}/pk:#{seg}/#{doc_id}"
+  end
+
   defp container_key(db, coll), do: "#{db}/#{coll}"
+
+  defp header_pk_parts(headers) do
+    case header(headers, PartitionKey.header_name()) do
+      raw when is_binary(raw) ->
+        case PartitionKey.parse_parts(raw) do
+          {:ok, parts} -> parts
+          :error -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp doc_pk_parts(_doc, []), do: nil
+
+  defp doc_pk_parts(doc, paths) when is_map(doc) and is_list(paths) do
+    case PartitionKey.extract_parts(doc, paths) do
+      {:ok, parts} -> parts
+      :error -> nil
+    end
+  end
+
+  defp doc_pk_parts(_doc, _paths), do: nil
+
+  defp pk_matches_prefix?(doc, paths, pk_parts) when is_list(pk_parts) and pk_parts != [] do
+    case PartitionKey.extract_parts(doc, paths) do
+      {:ok, doc_parts} -> Enum.take(doc_parts, length(pk_parts)) == pk_parts
+      :error -> false
+    end
+  end
+
+  defp pk_matches_prefix?(_doc, _paths, _pk_parts), do: true
 
   # ---------------------------------------------------------------------------
   # G4 tenant fence (CZ2): doc keys are namespaced per verified bearer tenant
@@ -2882,23 +3176,124 @@ defmodule Smalt.DataPlane.Cosmos do
     end) != []
   end
 
-  defp tkey(headers, db, coll, doc_id) do
-    Smalt.Auth.TenantLaw.tenant_scoped_key(tenant_of(headers), doc_key(db, coll, doc_id))
+  defp tkey(headers, db, coll, pk_parts, doc_id) do
+    Smalt.Auth.TenantLaw.tenant_scoped_key(tenant_of(headers), doc_key(db, coll, pk_parts, doc_id))
   end
 
-  # Point-op lookup under the caller's tenant namespace. Own doc -> {:ok, doc};
-  # miss + the key exists ONLY under another tenant -> {:foreign, typed-403};
-  # plain miss -> {:missing, nil} (caller answers the legacy 404 face).
-  defp tenant_lookup(headers, db, coll, doc_id) do
+  # Point-op lookup under the caller's tenant namespace and logical partition.
+  # Returns {:ok, exact_store_key, doc} | {:foreign, typed-403} | {:missing, nil}.
+  # Enforces per-document TTL (lazy eviction on read).
+  defp tenant_lookup_with_key(headers, db, coll, doc_id) do
     tenant = tenant_of(headers)
-    legacy = doc_key(db, coll, doc_id)
-    own = Smalt.Auth.TenantLaw.tenant_scoped_key(tenant, legacy)
+    pk_meta = container_meta(db, coll, headers)
+    paths = (pk_meta && pk_meta["paths"]) || []
+    hdr_parts = header_pk_parts(headers)
+    rec = container_record(db, coll, headers)
 
-    case Store.get(@docs_table, own) do
+    cond do
+      paths != [] and hdr_parts != nil ->
+        legacy = doc_key(db, coll, hdr_parts, doc_id)
+        own = Smalt.Auth.TenantLaw.tenant_scoped_key(tenant, legacy)
+
+        case lookup_live_at_key(own, rec) do
+          {:ok, doc} ->
+            {:ok, own, doc}
+
+          :missing ->
+            # Back-compat for legacy/ETS-seeded unpartitioned keys ("db/coll/id"):
+            # only admit if the stored doc's partition key matches hdr_parts.
+            unpart_legacy = doc_key(db, coll, nil, doc_id)
+            unpart_own = Smalt.Auth.TenantLaw.tenant_scoped_key(tenant, unpart_legacy)
+
+            case lookup_live_at_key(unpart_own, rec) do
+              {:ok, doc} ->
+                if PartitionKey.extract_parts(doc, paths) == {:ok, hdr_parts} do
+                  {:ok, unpart_own, doc}
+                else
+                  {:missing, nil}
+                end
+
+              :missing ->
+                if Smalt.Auth.TenantLaw.foreign_doc?(@docs_table, tenant, legacy) or
+                     Smalt.Auth.TenantLaw.foreign_doc?(@docs_table, tenant, unpart_legacy) do
+                  {:foreign,
+                   error_response(
+                     db,
+                     coll,
+                     403,
+                     "Forbidden",
+                     Smalt.Auth.TenantLaw.mismatch_message()
+                   )}
+                else
+                  {:missing, nil}
+                end
+            end
+        end
+
+      paths == [] ->
+        legacy = doc_key(db, coll, nil, doc_id)
+        own = Smalt.Auth.TenantLaw.tenant_scoped_key(tenant, legacy)
+        lookup_single_key(own, legacy, tenant, rec, db, coll)
+
+      true ->
+        # Partitioned container accessed WITHOUT a partition-key header (legacy
+        # cross-partition point read/delete): try unpartitioned key first, then
+        # scan the container prefix for a live doc matching doc_id.
+        legacy = doc_key(db, coll, nil, doc_id)
+        own = Smalt.Auth.TenantLaw.tenant_scoped_key(tenant, legacy)
+
+        case lookup_live_at_key(own, rec) do
+          {:ok, doc} ->
+            {:ok, own, doc}
+
+          :missing ->
+            prefix = Smalt.Auth.TenantLaw.tenant_scoped_key(tenant, "#{db}/#{coll}/")
+
+            found =
+              @docs_table
+              |> Store.list_prefix(prefix)
+              |> Enum.find_value(fn doc ->
+                if doc["id"] == doc_id do
+                  pk_parts = doc_pk_parts(doc, paths)
+                  k = tkey(headers, db, coll, pk_parts, doc_id)
+
+                  if doc_expired?(doc, rec) do
+                    Store.delete(@docs_table, k)
+                    nil
+                  else
+                    {k, doc}
+                  end
+                end
+              end)
+
+            case found do
+              {k, doc} ->
+                {:ok, k, doc}
+
+              nil ->
+                if Smalt.Auth.TenantLaw.foreign_doc?(@docs_table, tenant, legacy) do
+                  {:foreign,
+                   error_response(
+                     db,
+                     coll,
+                     403,
+                     "Forbidden",
+                     Smalt.Auth.TenantLaw.mismatch_message()
+                   )}
+                else
+                  {:missing, nil}
+                end
+            end
+        end
+    end
+  end
+
+  defp lookup_single_key(own, legacy, tenant, rec, db, coll) do
+    case lookup_live_at_key(own, rec) do
       {:ok, doc} ->
-        {:ok, doc}
+        {:ok, own, doc}
 
-      :error ->
+      :missing ->
         if Smalt.Auth.TenantLaw.foreign_doc?(@docs_table, tenant, legacy) do
           {:foreign,
            error_response(
@@ -2914,11 +3309,41 @@ defmodule Smalt.DataPlane.Cosmos do
     end
   end
 
+  defp lookup_live_at_key(key, rec) do
+    case Store.get(@docs_table, key) do
+      {:ok, doc} ->
+        if doc_expired?(doc, rec) do
+          Store.delete(@docs_table, key)
+          :missing
+        else
+          {:ok, doc}
+        end
+
+      :error ->
+        :missing
+    end
+  end
+
+  defp tenant_lookup(headers, db, coll, doc_id) do
+    case tenant_lookup_with_key(headers, db, coll, doc_id) do
+      {:ok, _key, doc} -> {:ok, doc}
+      other -> other
+    end
+  end
+
   # Write-path miss face: 403 when the addressed key is another tenant's,
   # else the legacy 404. Nothing is ever created or mutated under the
   # foreign key.
   defp tenant_refusal_or_not_found(headers, db, coll, doc_id) do
-    if Smalt.Auth.TenantLaw.foreign_doc?(@docs_table, tenant_of(headers), doc_key(db, coll, doc_id)) do
+    pk_meta = container_meta(db, coll, headers)
+    paths = (pk_meta && pk_meta["paths"]) || []
+    pk_parts = if paths != [], do: header_pk_parts(headers), else: nil
+
+    if Smalt.Auth.TenantLaw.foreign_doc?(
+         @docs_table,
+         tenant_of(headers),
+         doc_key(db, coll, pk_parts, doc_id)
+       ) do
       error_response(db, coll, 403, "Forbidden", Smalt.Auth.TenantLaw.mismatch_message())
     else
       error_response(

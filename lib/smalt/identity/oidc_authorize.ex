@@ -50,19 +50,34 @@ defmodule Smalt.Identity.OidcAuthorize do
     |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
   end
 
-  @doc "GET /{tenant}/authorize — validate the authorization request, then render the auto-approve consent form."
+  @doc "GET /{tenant}/authorize — validate the authorization request, then render the auto-approve consent form (or 302 directly for step-up requests carrying acr_values/max_age/claims)."
   def get_authorize(conn) do
     params = conn.query_params
+    tenant = tenant_of(conn)
 
     case validate_authorize(params) do
       :ok ->
-        conn
-        |> Plug.Conn.put_resp_content_type("text/html; charset=utf-8")
-        |> Plug.Conn.send_resp(200, consent_form(tenant_of(conn), params))
+        if step_up_request?(params) do
+          {:ok, code} = mint_code(tenant, params)
+
+          conn
+          |> Plug.Conn.put_resp_header("location", redirect_location(params, code))
+          |> Plug.Conn.send_resp(302, "")
+        else
+          conn
+          |> Plug.Conn.put_resp_content_type("text/html; charset=utf-8")
+          |> Plug.Conn.send_resp(200, consent_form(tenant, params))
+        end
 
       {:error, reason} ->
         send_json_error(conn, reason)
     end
+  end
+
+  defp step_up_request?(params) do
+    Enum.any?(["acr_values", "max_age", "claims"], fn k ->
+      is_binary(params[k]) and params[k] != ""
+    end)
   end
 
   @doc """
@@ -226,10 +241,32 @@ defmodule Smalt.Identity.OidcAuthorize do
         "code_challenge_method" => params["code_challenge_method"],
         "sub" => consent_subject(),
         "tenant" => tenant,
-        "nonce" => params["nonce"]
+        "nonce" => params["nonce"],
+        "acr" => requested_acr(params),
+        "amr" => ["pwd", "mfa"],
+        "auth_time" => System.system_time(:second)
       })
 
     {:ok, code}
+  end
+
+  defp requested_acr(params) do
+    case params["acr_values"] do
+      v when is_binary(v) and v != "" ->
+        v |> String.split(~r/\s+/, trim: true) |> List.first() || "c1"
+
+      _ ->
+        with raw when is_binary(raw) and raw != "" <- params["claims"],
+             {:ok, %{"id_token" => %{"acr" => acr_spec}}} <- Jason.decode(raw) do
+          cond do
+            is_binary(acr_spec["value"]) -> acr_spec["value"]
+            is_list(acr_spec["values"]) and acr_spec["values"] != [] -> hd(acr_spec["values"])
+            true -> "c1"
+          end
+        else
+          _ -> "c1"
+        end
+    end
   end
 
   defp consent_subject do

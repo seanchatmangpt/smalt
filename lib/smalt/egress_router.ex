@@ -185,6 +185,7 @@ defmodule Smalt.EgressRouter do
   plug(:gcp_plane)
   plug(Smalt.Auth.Bearer)
   plug(:fetch_query_params)
+  plug(Smalt.EventGrid.BlobNotifier)
 
   # ---------------------------------------------------------------------------
   # G5 tenant fence (T-R1/L07 restore from the pre-undock source 95d4243d;

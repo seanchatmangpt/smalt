@@ -83,6 +83,7 @@ defmodule Smalt.Auth.Imds do
       "iat" => now,
       "nbf" => now,
       "exp" => now + ttl,
+      "jti" => Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false),
       "appid" => client_id,
       "azp" => client_id,
       "oid" => "00000000-0000-0000-0000-000000000003",

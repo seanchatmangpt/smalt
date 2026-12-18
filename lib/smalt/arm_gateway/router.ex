@@ -130,6 +130,7 @@ defmodule Smalt.ArmGateway.Router do
   # deep child is claimed before the generic face's api-version gate.
   plug(Smalt.ArmGateway.Providers.ManagementPoliciesRouter)
   plug(Smalt.ArmGateway.Providers.ContainerGroupsRouter)
+  plug(Smalt.Egress.GraphRoutes)
   plug(Smalt.ArmGateway.Plug.ResourceProviders)
   plug(:match)
   plug(:dispatch)

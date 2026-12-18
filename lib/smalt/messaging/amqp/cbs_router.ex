@@ -178,7 +178,7 @@ defmodule Smalt.Amqp.CbsRouter do
          :ok <- check_type(request),
          {:ok, name} <- fetch_name(request),
          {:ok, token} <- fetch_field(request, :token),
-         {:ok, claims} <- SasVerifier.verify(token, audience_for(name, state)) do
+         {:ok, claims} <- verify_token(request, name, token, state) do
       if :ets.member(state.table, {owner_ref, claims.audience}) do
         # refresh in place — always fits the cap
         insert_claim(state, owner_ref, claims.audience, expires_for(request, claims), claims.rights)
@@ -269,6 +269,39 @@ defmodule Smalt.Amqp.CbsRouter do
   # Explicit per-router audience config wins; otherwise the configured Service
   # Bus endpoint (`:smalt, :sb_endpoint`) scopes the token audience.
   defp audience_for(_name, state), do: state.audience_config || SasVerifier.endpoint()
+
+  @cbs_jwt_audiences [
+    "https://servicebus.azure.net",
+    "https://servicebus.azure.net/",
+    "https://eventhubs.azure.net",
+    "https://eventhubs.azure.net/",
+    "https://management.azure.com",
+    "https://management.azure.com/"
+  ]
+
+  defp verify_token(%{type: "jwt"}, name, token, state) when is_binary(token) do
+    if String.starts_with?(token, "SharedAccessSignature ") do
+      SasVerifier.verify(token, audience_for(name, state))
+    else
+      case Smalt.Identity.EntraToken.verify(token, aud: @cbs_jwt_audiences) do
+        {:ok, jwt_claims} ->
+          exp =
+            case jwt_claims["exp"] do
+              e when is_integer(e) -> e
+              _ -> System.system_time(:second) + 3600
+            end
+
+          {:ok, %{audience: name, se: exp, rights: nil}}
+
+        {:error, _reason} ->
+          {:error, {401, "UNAUTHORIZED"}}
+      end
+    end
+  end
+
+  defp verify_token(_request, name, token, state) do
+    SasVerifier.verify(token, audience_for(name, state))
+  end
 
   defp insert_claim(state, owner_ref, audience, expires, rights) do
     :ets.insert(state.table, {{owner_ref, audience}, %{expires: expires, rights: rights}})

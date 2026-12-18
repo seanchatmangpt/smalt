@@ -4008,16 +4008,24 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
       key = eg_es_key(sub_id, rg_name, topic, es_name)
       existed? = match?({:ok, _}, Store.get(@eg_es_table, key))
 
+      req_props = conn.body_params["properties"] || %{}
+
+      es_props =
+        %{
+          "topic" => topic_id,
+          "provisioningState" => "Succeeded",
+          "destination" => destination,
+          "eventDeliverySchema" => req_props["eventDeliverySchema"] || "CloudEventSchemaV1_0"
+        }
+        |> then(fn p ->
+          if is_map(req_props["filter"]), do: Map.put(p, "filter", req_props["filter"]), else: p
+        end)
+
       record = %{
         "id" => es_id,
         "name" => es_name,
         "type" => "Microsoft.EventGrid/systemTopics/eventSubscriptions",
-        "properties" => %{
-          "topic" => topic_id,
-          "provisioningState" => "Succeeded",
-          "destination" => destination,
-          "eventDeliverySchema" => "CloudEventSchemaV1_0"
-        },
+        "properties" => es_props,
         "tags" => normalize_tags(Map.get(conn.body_params, "tags")),
         "systemData" => @system_data
       }
@@ -4567,6 +4575,101 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
     else
       {:respond, conn} -> conn
     end
+  end
+
+  # Resource-scoped role assignments (e.g. storageAccounts / ServiceBus namespaces)
+  put "/subscriptions/:sub_id/resourceGroups/:rg_name/providers/:provider_ns/:resource_type/:resource_name/providers/Microsoft.Authorization/roleAssignments/:name" do
+    with :ok <- check_api_version(conn, @ra_type),
+         merged = Defaults.apply(@ra_type, conn.body_params),
+         :ok <- check_shape(conn, @ra_type, merged),
+         :ok <- check_properties_member(conn, merged) do
+      scope =
+        "/subscriptions/#{sub_id}/resourceGroups/#{rg_name}/providers/#{provider_ns}/#{resource_type}/#{resource_name}"
+
+      record = Policy.put_role_assignment(scope, name, conn.body_params)
+      send_json(conn, 201, Jason.encode!(record))
+    else
+      {:respond, conn} -> conn
+    end
+  end
+
+  get "/subscriptions/:sub_id/resourceGroups/:rg_name/providers/:provider_ns/:resource_type/:resource_name/providers/Microsoft.Authorization/roleAssignments/:name" do
+    with :ok <- check_api_version(conn, @ra_type) do
+      scope =
+        "/subscriptions/#{sub_id}/resourceGroups/#{rg_name}/providers/#{provider_ns}/#{resource_type}/#{resource_name}"
+
+      case Policy.get_role_assignment(scope, name) do
+        {:ok, record} ->
+          send_json(conn, 200, Jason.encode!(record))
+
+        :error ->
+          send_arm_error(conn, 404, "ResourceNotFound", "The role assignment '#{name}' was not found.")
+      end
+    else
+      {:respond, conn} -> conn
+    end
+  end
+
+  get "/subscriptions/:sub_id/resourceGroups/:rg_name/providers/:provider_ns/:resource_type/:resource_name/providers/Microsoft.Authorization/roleAssignments" do
+    with :ok <- check_api_version(conn, @ra_type) do
+      scope =
+        "/subscriptions/#{sub_id}/resourceGroups/#{rg_name}/providers/#{provider_ns}/#{resource_type}/#{resource_name}"
+
+      send_list(conn, Policy.list_role_assignments(scope))
+    else
+      {:respond, conn} -> conn
+    end
+  end
+
+  delete "/subscriptions/:sub_id/resourceGroups/:rg_name/providers/:provider_ns/:resource_type/:resource_name/providers/Microsoft.Authorization/roleAssignments/:name" do
+    with :ok <- check_api_version(conn, @ra_type) do
+      scope =
+        "/subscriptions/#{sub_id}/resourceGroups/#{rg_name}/providers/#{provider_ns}/#{resource_type}/#{resource_name}"
+
+      Policy.delete_role_assignment(scope, name)
+      send_json(conn, 200, "")
+    else
+      {:respond, conn} -> conn
+    end
+  end
+
+  # Cosmos DB SQL RBAC role assignments (Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments)
+  put "/subscriptions/:sub_id/resourceGroups/:rg_name/providers/Microsoft.DocumentDB/databaseAccounts/:account/sqlRoleAssignments/:name" do
+    props = conn.body_params["properties"] || %{}
+    scope = "/subscriptions/#{sub_id}/resourceGroups/#{rg_name}/providers/Microsoft.DocumentDB/databaseAccounts/#{account}"
+
+    record = %{
+      "id" => "#{scope}/sqlRoleAssignments/#{name}",
+      "name" => name,
+      "type" => "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
+      "properties" => %{
+        "roleDefinitionId" => props["roleDefinitionId"],
+        "principalId" => props["principalId"],
+        "scope" => props["scope"] || scope
+      }
+    }
+
+    Smalt.Auth.CosmosRbac.put(account, name, record)
+    send_json(conn, 201, Jason.encode!(record))
+  end
+
+  get "/subscriptions/:sub_id/resourceGroups/:rg_name/providers/Microsoft.DocumentDB/databaseAccounts/:account/sqlRoleAssignments/:name" do
+    case Smalt.Auth.CosmosRbac.get(account, name) do
+      {:ok, record} ->
+        send_json(conn, 200, Jason.encode!(record))
+
+      :error ->
+        send_arm_error(conn, 404, "ResourceNotFound", "The sqlRoleAssignment '#{name}' was not found.")
+    end
+  end
+
+  get "/subscriptions/:sub_id/resourceGroups/:rg_name/providers/Microsoft.DocumentDB/databaseAccounts/:account/sqlRoleAssignments" do
+    send_list(conn, Smalt.Auth.CosmosRbac.list(account))
+  end
+
+  delete "/subscriptions/:sub_id/resourceGroups/:rg_name/providers/Microsoft.DocumentDB/databaseAccounts/:account/sqlRoleAssignments/:name" do
+    Smalt.Auth.CosmosRbac.delete(account, name)
+    send_json(conn, 204, "")
   end
 
   # Role definitions — built-ins (Owner / Contributor / Reader) served

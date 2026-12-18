@@ -56,6 +56,9 @@ defmodule Smalt.DataPlane.BlobStorage do
   defdelegate set_immutability_policy(account, container, policy, headers \\ %{}, opts \\ []), to: Worm
   defdelegate delete_immutability_policy(account, container, headers \\ %{}, opts \\ []), to: Worm
   defdelegate set_legal_hold(account, container, flag, headers \\ %{}), to: Worm
+  defdelegate set_blob_legal_hold(account, container, blob_name, flag, headers \\ %{}), to: Worm
+  defdelegate parse_blob_legal_hold(headers, body \\ ""), to: Worm
+  defdelegate blob_worm_wire_headers(blob), to: Worm
   defdelegate get_policy(account, container), to: Worm
   defdelegate cas_policy_row(container_key, update_fn), to: Worm
   defdelegate ensure_policy_table(), to: Worm

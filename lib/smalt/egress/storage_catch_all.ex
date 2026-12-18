@@ -59,7 +59,7 @@ defmodule Smalt.Egress.StorageCatchAll do
   # Parity lane 2026-10-28: comp=lease (base blob, no sharesnapshot),
   # appendblock, page and properties (Set Blob HTTP Headers) registered —
   # receipted against Azurite (parity/COVERAGE_VS_TOPAZ.md gap list).
-  @blob_put_comps ~w(block blocklist metadata snapshot lease appendblock page properties)
+  @blob_put_comps ~w(block blocklist metadata snapshot lease appendblock page properties legalhold)
   # KD-COVERS: KD-60 — comp=metadata GET registered (Azure Get Blob Metadata);
   # pagelist/tags stay default-deny.
   @blob_get_comps ~w(blocklist metadata)
@@ -174,6 +174,7 @@ defmodule Smalt.Egress.StorageCatchAll do
   defp queue_plane_route("GET", [account, queue], qp, _queue_ua?) do
     cond do
       account in @queue_reserved_first_segments -> nil
+      table_segment?(queue) -> nil
       qp["restype"] == "queue" -> {:get_queue_props, account, queue}
       is_nil(qp["restype"]) and is_nil(qp["comp"]) -> {:get_queue_props, account, queue}
       qp["comp"] == "metadata" and is_nil(qp["restype"]) ->
@@ -208,6 +209,7 @@ defmodule Smalt.Egress.StorageCatchAll do
   defp queue_plane_route("DELETE", [account, queue], qp, _queue_ua?) do
     cond do
       account in @queue_reserved_first_segments -> nil
+      table_segment?(queue) -> nil
       qp["restype"] == "queue" -> {:delete_queue, account, queue}
       is_nil(qp["restype"]) and is_nil(qp["comp"]) -> {:delete_queue, account, queue}
       true -> nil
@@ -497,7 +499,7 @@ defmodule Smalt.Egress.StorageCatchAll do
   # clauses warning under --warnings-as-errors; relocated below the catch-all.)
 
   def file_plane_route("GET", [s, x | rest], qp, _c) do
-    if file_reserved_first?(s) do
+    if file_reserved_first?(s) or (rest == [] and table_segment?(x)) do
       nil
     else
       cond do
@@ -519,7 +521,7 @@ defmodule Smalt.Egress.StorageCatchAll do
   def file_plane_route("HEAD", [s | r], qp, c), do: file_plane_route("GET", [s | r], qp, c)
 
   def file_plane_route("DELETE", [s, x | rest], qp, _c) do
-    if file_reserved_first?(s) do
+    if file_reserved_first?(s) or (rest == [] and table_segment?(x)) do
       nil
     else
       cond do
@@ -533,6 +535,13 @@ defmodule Smalt.Egress.StorageCatchAll do
 
   def file_reserved_first?(first) when is_binary(first),
     do: String.downcase(URI.decode(first)) in @file_reserved_first
+
+  defp table_segment?(seg) when is_binary(seg) do
+    decoded = URI.decode(seg)
+    decoded == "Tables" or parse_table_path(decoded) != :none
+  end
+
+  defp table_segment?(_), do: false
 
   def join_segs(segs), do: Enum.join(segs, "/")
 
@@ -714,9 +723,26 @@ defmodule Smalt.Egress.StorageCatchAll do
   # byte-identical — every legacy single-tenant court keeps its exact wire.
   # ---------------------------------------------------------------------------
   def tenant_namespace(conn, _opts \\ nil) do
-    tenant = Smalt.Auth.TenantLaw.resolve_tenant(conn)
+    home = Smalt.Auth.TenantLaw.home_tenant()
 
-    if tenant == Smalt.Auth.TenantLaw.home_tenant() do
+    tenant =
+      case Smalt.Auth.TenantLaw.resolve_tenant(conn) do
+        ^home ->
+          qp = fetchd_query_params(conn)
+
+          case qp["sktid"] do
+            sktid when is_binary(sktid) and sktid != "" ->
+              String.downcase(String.trim(sktid))
+
+            _ ->
+              home
+          end
+
+        other ->
+          other
+      end
+
+    if tenant == home do
       conn
     else
       cond do
@@ -1271,6 +1297,17 @@ defmodule Smalt.Egress.StorageCatchAll do
   get "/:account/:container" do
     blob_route(conn, fn conn ->
       cond do
+        container == "Tables" ->
+          send_table_resp(conn, Smalt.DataPlane.TableStorage.list_tables())
+
+        match?({:query, _}, parse_table_path(container)) ->
+          {:query, table} = parse_table_path(container)
+          send_table_resp(conn, Smalt.DataPlane.TableStorage.query_entities(table))
+
+        match?({:entity, _, _, _}, parse_table_path(container)) ->
+          {:entity, table, pk, rk} = parse_table_path(container)
+          send_table_resp(conn, Smalt.DataPlane.TableStorage.get_entity(table, pk, rk))
+
         # R98 fail-closed container comp registration: an unknown comp on the
         # container GET arm is a typed 400, never a wrong-body 200.
         unhandled_comp?(conn, @container_get_comps) ->
@@ -1536,6 +1573,11 @@ defmodule Smalt.Egress.StorageCatchAll do
                 end
               end
             else
+            # Per-blob legal hold (PUT ?comp=legalhold): accepts x-ms-legal-hold
+            # header and/or <LegalHold><HasLegalHold>true|false</HasLegalHold></LegalHold>.
+            if conn.query_params["comp"] == "legalhold" do
+              blob_legal_hold_arm(conn, account, container, blob_name)
+            else
             # Parity lane 2026-10-28: Set Blob HTTP Headers (comp=properties).
             # Header-only request — no body read. 200 with the rotated etag.
             if conn.query_params["comp"] == "properties" do
@@ -1708,6 +1750,7 @@ defmodule Smalt.Egress.StorageCatchAll do
             end
             end
             end
+            end
           end
         end
       end
@@ -1805,6 +1848,7 @@ defmodule Smalt.Egress.StorageCatchAll do
                     {:ok, blob, nil} ->
                       conn
                       |> put_resp_headers(stored_meta_wire(blob))
+                      |> put_resp_headers(BlobStorage.blob_worm_wire_headers(blob))
                       |> put_resp_header("etag", blob["etag"])
                       |> put_resp_header(
                         "content-length",
@@ -1818,6 +1862,7 @@ defmodule Smalt.Egress.StorageCatchAll do
 
                       conn
                       |> put_resp_headers(stored_meta_wire(blob))
+                      |> put_resp_headers(BlobStorage.blob_worm_wire_headers(blob))
                       |> put_resp_header("etag", blob["etag"])
                       |> put_resp_header(
                         "content-range",
@@ -1858,6 +1903,7 @@ defmodule Smalt.Egress.StorageCatchAll do
                   {:ok, blob} ->
                     conn
                     |> put_resp_headers(stored_meta_wire(blob))
+                    |> put_resp_headers(BlobStorage.blob_worm_wire_headers(blob))
                     |> put_resp_header("etag", blob["etag"])
                      |> put_resp_header("x-ms-snapshot", conn.query_params["sharesnapshot"])
                      |> put_resp_header(
@@ -1948,6 +1994,7 @@ defmodule Smalt.Egress.StorageCatchAll do
               {:ok, blob, nil} ->
                 conn
                 |> put_resp_headers(stored_meta_wire(blob))
+                |> put_resp_headers(BlobStorage.blob_worm_wire_headers(blob))
                 |> put_resp_header("etag", blob["etag"])
                 |> put_resp_header("x-ms-request-id", generate_request_id())
                 |> put_resp_header(
@@ -1960,6 +2007,7 @@ defmodule Smalt.Egress.StorageCatchAll do
               {:ok, blob, {first, last}} ->
                 conn
                 |> put_resp_headers(stored_meta_wire(blob))
+                |> put_resp_headers(BlobStorage.blob_worm_wire_headers(blob))
                 |> put_resp_header("etag", blob["etag"])
                 |> put_resp_header(
                   "content-range",
@@ -2005,18 +2053,29 @@ defmodule Smalt.Egress.StorageCatchAll do
 
   delete "/:account/:container" do
     blob_route(conn, fn conn ->
-      if unhandled_comp?(conn, []) do
-        unhandled_container_comp_error(conn, conn.query_params["comp"])
-      else
-        case BlobStorage.delete_container(account, container, header_map(conn)) do
-          {:ok, status, headers, _record} ->
-            conn
-            |> put_resp_headers(headers)
-            |> send_resp(status, "")
+      cond do
+        match?({:entity, _, _, _}, parse_table_path(container)) ->
+          {:entity, table, pk, rk} = parse_table_path(container)
+          if_match = get_req_header(conn, "if-match") |> List.first()
+          send_table_resp(conn, Smalt.DataPlane.TableStorage.delete_entity(table, pk, rk, if_match))
 
-          {:error, status, code, msg} ->
-            blob_error(conn, status, not_found_error(code) |> put_message(msg))
-        end
+        match?({:delete_table, _}, parse_table_path(container)) ->
+          {:delete_table, name} = parse_table_path(container)
+          send_table_resp(conn, Smalt.DataPlane.TableStorage.delete_table(name))
+
+        unhandled_comp?(conn, []) ->
+          unhandled_container_comp_error(conn, conn.query_params["comp"])
+
+        true ->
+          case BlobStorage.delete_container(account, container, header_map(conn)) do
+            {:ok, status, headers, _record} ->
+              conn
+              |> put_resp_headers(headers)
+              |> send_resp(status, "")
+
+            {:error, status, code, msg} ->
+              blob_error(conn, status, not_found_error(code) |> put_message(msg))
+          end
       end
     end)
   end
@@ -2057,42 +2116,191 @@ defmodule Smalt.Egress.StorageCatchAll do
   # ---------------------------------------------------------------------------
   post "/:account/:container" do
     blob_route(conn, fn conn ->
-      if conn.query_params["comp"] == "batch" do
-        if not_ready?(conn, [BlobStorage]) do
-          route_not_ready(conn)
-        else
-          blob_batch_arm(conn, account)
-        end
-      else
-        blob_error(
-          conn,
-          404,
-          not_found_error("RouteNotFound")
-          |> put_message("No route matches #{conn.method} #{conn.request_path}")
-        )
+      cond do
+        conn.query_params["comp"] == "batch" ->
+          if not_ready?(conn, [BlobStorage]) do
+            route_not_ready(conn)
+          else
+            blob_batch_arm(conn, account)
+          end
+
+        container == "Tables" ->
+          case read_json_object(conn) do
+            {:ok, %{"TableName" => name}} when is_binary(name) and name != "" ->
+              send_table_resp(conn, Smalt.DataPlane.TableStorage.create_table(name))
+
+            _ ->
+              send_table_resp(conn, {:error, 400, "InvalidInput", "TableName required"})
+          end
+
+        true ->
+          case read_json_object(conn) do
+            {:ok, props} when is_map(props) ->
+              send_table_resp(conn, Smalt.DataPlane.TableStorage.insert_entity(container, props))
+
+            _ ->
+              blob_error(
+                conn,
+                404,
+                not_found_error("RouteNotFound")
+                |> put_message("No route matches #{conn.method} #{conn.request_path}")
+              )
+          end
       end
     end)
   end
 
   post "/:account" do
     blob_route(conn, fn conn ->
-      if conn.query_params["comp"] == "batch" do
-        if not_ready?(conn, [BlobStorage]) do
-          route_not_ready(conn)
-        else
-          blob_batch_arm(conn, account)
-        end
-      else
-        blob_error(
-          conn,
-          404,
-          not_found_error("RouteNotFound")
-          |> put_message("No route matches #{conn.method} #{conn.request_path}")
-        )
+      cond do
+        conn.query_params["restype"] == "service" and
+            conn.query_params["comp"] == "userdelegationkey" ->
+          case Plug.Conn.read_body(conn, length: 65_536) do
+            {:ok, body, conn} ->
+              case Smalt.DataPlane.Blob.UserDelegationKey.mint(account, body, header_map(conn)) do
+                {:ok, status, resp_headers, xml} ->
+                  conn
+                  |> put_resp_headers(resp_headers)
+                  |> send_resp(status, xml)
+
+                {:error, status, code, msg} ->
+                  blob_error(conn, status, not_found_error(code) |> put_message(msg))
+              end
+
+            {:more, _partial, _conn} ->
+              blob_error(conn, 413, %{
+                "error" => %{"code" => "RequestBodyTooLarge", "message" => "KeyInfo body too large."}
+              })
+
+            {:error, reason} ->
+              blob_error(conn, 400, %{
+                "error" => %{"code" => "InvalidRequestBody", "message" => inspect(reason)}
+              })
+          end
+
+        conn.query_params["comp"] == "batch" ->
+          if not_ready?(conn, [BlobStorage]) do
+            route_not_ready(conn)
+          else
+            blob_batch_arm(conn, account)
+          end
+
+        true ->
+          blob_error(
+            conn,
+            404,
+            not_found_error("RouteNotFound")
+            |> put_message("No route matches #{conn.method} #{conn.request_path}")
+          )
       end
     end)
   end
 
+  @table_entity_re ~r/^([A-Za-z][A-Za-z0-9]*)\((PartitionKey|RowKey)='([^']*)',\s*(PartitionKey|RowKey)='([^']*)'\)$/i
+  @table_query_re ~r/^([A-Za-z][A-Za-z0-9]*)\(\)$/
+  @table_delete_re ~r/^Tables\('([^']+)'\)$/i
+
+  defp parse_table_path(seg) when is_binary(seg) do
+    cond do
+      match = Regex.run(@table_delete_re, seg) ->
+        [_, name] = match
+        {:delete_table, name}
+
+      match = Regex.run(@table_query_re, seg) ->
+        [_, table] = match
+        {:query, table}
+
+      match = Regex.run(@table_entity_re, seg) ->
+        [_, table, f1, v1, _f2, v2] = match
+
+        if String.downcase(f1) == "partitionkey" do
+          {:entity, table, v1, v2}
+        else
+          {:entity, table, v2, v1}
+        end
+
+      true ->
+        :none
+    end
+  end
+
+  defp parse_table_path(_), do: :none
+
+  defp read_json_object(conn) do
+    case conn.body_params do
+      %{} = m when map_size(m) > 0 and not is_struct(m) ->
+        {:ok, m}
+
+      _ ->
+        case Plug.Conn.read_body(conn, length: 8_000_000) do
+          {:ok, body, _conn} ->
+            case Jason.decode(body) do
+              {:ok, %{} = m} -> {:ok, m}
+              _ -> :error
+            end
+
+          _ ->
+            :error
+        end
+    end
+  end
+
+  defp send_table_resp(conn, {:error, status, code, msg}) do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(status, Jason.encode!(%{"odata.error" => %{"code" => code, "message" => %{"lang" => "en-US", "value" => msg}}}))
+  end
+
+  defp send_table_resp(conn, {:ok, status, headers, body}) do
+    conn =
+      Enum.reduce(headers || %{}, conn, fn {k, v}, c ->
+        put_resp_header(c, String.downcase(k), v)
+      end)
+
+    if body in ["", nil] do
+      send_resp(conn, status, "")
+    else
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(status, Jason.encode!(body))
+    end
+  end
+
+
+  defp blob_legal_hold_arm(conn, account, container, blob_name) do
+    if not_ready?(conn, [BlobStorage]) do
+      route_not_ready(conn)
+    else
+      case Plug.Conn.read_body(conn, length: 65_536) do
+        {:ok, body, conn} ->
+          headers = header_map(conn)
+
+          with {:ok, flag} <- BlobStorage.parse_blob_legal_hold(headers, body),
+               {:ok, status, resp_headers, nil} <-
+                 BlobStorage.set_blob_legal_hold(account, container, blob_name, flag, headers) do
+            conn
+            |> put_resp_headers(resp_headers)
+            |> send_resp(status, "")
+          else
+            {:error, status, code, msg} when is_integer(status) ->
+              blob_error(conn, status, not_found_error(code) |> put_message(msg))
+          end
+
+        {:more, _partial, _conn} ->
+          blob_error(conn, 413, %{
+            "error" => %{
+              "code" => "RequestBodyTooLarge",
+              "message" => "The legal hold request body exceeds 65,536 bytes."
+            }
+          })
+
+        {:error, reason} ->
+          blob_error(conn, 400, %{
+            "error" => %{"code" => "InvalidRequestBody", "message" => inspect(reason)}
+          })
+      end
+    end
+  end
 
   # X-1 (v26.10.14): Put Block / Put Block List wire arms. Put Block stages
   # raw block content (keyed account/container/blob/block-id); Put Block List
@@ -2124,8 +2332,8 @@ defmodule Smalt.Egress.StorageCatchAll do
                    commit_response(account, container, blob_name, refs, header_map(conn)) do
               send_headers(conn, status, headers)
             else
-              {:error, 400, code, msg} ->
-                blob_error(conn, 400, not_found_error(code) |> put_message(msg))
+              {:error, status, code, msg} when is_integer(status) ->
+                blob_error(conn, status, not_found_error(code) |> put_message(msg))
 
               {:error, :worm_locked, msg} ->
                 blob_error(conn, 409, %{
