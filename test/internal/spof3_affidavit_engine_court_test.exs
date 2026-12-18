@@ -98,20 +98,31 @@ defmodule InternalTier.Spof3AffidavitEngineCourtTest do
     occupier =
       Task.async(fn -> WasmEngine.call_json(String.duplicate("x", @max_payload - 1)) end)
 
+    # The probe stream carries no iteration budget: under census-scale load
+    # the occupier task can starve past any fixed 200-probe window (census-11
+    # + census-12 double IN), so the loop halts only on (a) busy observed or
+    # (b) occupier completion — never on an iteration count while the
+    # occupier is pending. The 1ms call budgets are budgets, not pacing.
     busy =
-      Enum.reduce_while(1..200, nil, fn _n, acc ->
-        if acc == {:error, :engine_busy} do
-          {:halt, acc}
-        else
-          case WasmEngine.call(engine_pid, String.duplicate("y", 64), 1) do
-            {:error, :engine_busy} = busy -> {:halt, busy}
-            other -> {:cont, other}
-          end
+      Enum.reduce_while(Stream.repeatedly(fn -> :probe end), nil, fn _n, acc ->
+        cond do
+          acc == {:error, :engine_busy} ->
+            {:halt, acc}
+
+          not is_nil(Task.yield(occupier, 0)) ->
+            {:halt, acc}
+
+          true ->
+            case WasmEngine.call(engine_pid, String.duplicate("y", 64), 1) do
+              {:error, :engine_busy} = b -> {:halt, b}
+              other -> {:cont, other}
+            end
         end
       end)
 
     assert busy == {:error, :engine_busy},
-           "no busy observation while the engine was occupied: #{inspect(busy)}"
+           "no busy observation while the engine was occupied: #{inspect(busy)}; " <>
+             "occupier outcome: #{inspect(Task.yield(occupier, 0))}"
 
     # busy != down: same engine pid, occupier completes, next call admits.
     assert Process.whereis(WasmEngine) == engine_pid
