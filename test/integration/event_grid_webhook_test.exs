@@ -93,7 +93,8 @@ defmodule Smalt.EventGridWebhookTest do
     assert conn.status == 200
 
     # In-proc message face.
-    assert_receive {:event_grid_webhook, "sub_rt", "kd101-1", %{"data" => %{"note" => "roundtrip"}}}
+    assert_receive {:event_grid_webhook, "sub_rt", "kd101-1",
+                    %{"data" => %{"note" => "roundtrip"}}}
 
     # Pull face: recorded with aeg-* metadata.
     recs = EventGridWebhook.delivered("sub_rt")

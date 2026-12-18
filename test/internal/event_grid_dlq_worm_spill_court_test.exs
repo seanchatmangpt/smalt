@@ -187,9 +187,7 @@ defmodule Smalt.EventGridDlqWormSpillCourtTest do
     subscriber = spawn(__MODULE__, :never_acking_subscriber, [])
 
     :ok =
-      EventGrid.subscribe(topic, @sub, subscriber,
-        retry_policy: {max_attempts, 3_600}
-      )
+      EventGrid.subscribe(topic, @sub, subscriber, retry_policy: {max_attempts, 3_600})
 
     assert EventGrid.publish(topic, %{id: "probe-e-1"}) == :fresh
     # Subscriber death -> real DOWN -> mark_down keeps inflight, timer re-arms.

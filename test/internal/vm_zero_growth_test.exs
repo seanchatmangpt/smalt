@@ -91,8 +91,12 @@ defmodule InternalTier.VmZeroGrowthTest do
     # Bounded poll: all four plane supervisors named before we snapshot
     # any baseline (same observables as the blast-radius tier).
     Enum.each(
-      [Smalt.Plane.DataSupervisor, Smalt.Plane.ControlSupervisor,
-       Smalt.Plane.IntegrationSupervisor, Smalt.Plane.IdentitySupervisor],
+      [
+        Smalt.Plane.DataSupervisor,
+        Smalt.Plane.ControlSupervisor,
+        Smalt.Plane.IntegrationSupervisor,
+        Smalt.Plane.IdentitySupervisor
+      ],
       fn sup ->
         assert {:ok, _} =
                  eventually(fn ->
@@ -105,12 +109,18 @@ defmodule InternalTier.VmZeroGrowthTest do
     )
 
     # Lazy singletons up before baseline (their own public start seams).
-    assert {:ok, _} = start_singleton(Smalt.Amqp.QueueStore, fn -> Smalt.Amqp.QueueStore.start_link([]) end)
+    assert {:ok, _} =
+             start_singleton(Smalt.Amqp.QueueStore, fn -> Smalt.Amqp.QueueStore.start_link([]) end)
 
     assert {:ok, _} =
-             start_singleton(Smalt.Messaging.EventGrid, fn -> Smalt.Messaging.EventGrid.start_link([]) end)
+             start_singleton(Smalt.Messaging.EventGrid, fn ->
+               Smalt.Messaging.EventGrid.start_link([])
+             end)
 
-    assert {:ok, _} = start_singleton(Smalt.Security.LedgerWriter, fn -> Smalt.Security.LedgerWriter.start_link([]) end)
+    assert {:ok, _} =
+             start_singleton(Smalt.Security.LedgerWriter, fn ->
+               Smalt.Security.LedgerWriter.start_link([])
+             end)
 
     # Census-face hygiene (census-8/9): the churn leg re-materializes the
     # singletons via direct start_link LINKED to the churn test process, and
@@ -172,7 +182,12 @@ defmodule InternalTier.VmZeroGrowthTest do
     # strategy) and one :permanent holder (the supervisor DOES replace it).
     # Park form (`after :infinity`): the holder never times out — the test
     # kills it; a literal 86_400_000 park is a delay primitive to the gate.
-    holder = fn -> receive do after :infinity -> :ok end end
+    holder = fn ->
+      receive do
+      after
+        :infinity -> :ok
+      end
+    end
 
     temp_specs =
       for _ <- 1..2 do
@@ -216,6 +231,7 @@ defmodule InternalTier.VmZeroGrowthTest do
 
                    true ->
                      new_perm = Enum.map(kids, &elem(&1, 1)) -- [perm_pid]
+
                      if new_perm != [] and hd(new_perm) != perm_pid do
                        {:ok, :permanent_replaced}
                      else
@@ -311,9 +327,12 @@ defmodule InternalTier.VmZeroGrowthTest do
 
                        # The STALE pid still registered: keep waiting for a
                        # genuinely new registration.
-                       ^stale -> {:same_pid_stale, stale}
+                       ^stale ->
+                         {:same_pid_stale, stale}
+
                        # A DIFFERENT pid already registered: fine, take it.
-                       other when is_pid(other) -> {:ok, other}
+                       other when is_pid(other) ->
+                         {:ok, other}
                      end
                    end,
                    timeout_ms: 10_000
@@ -376,8 +395,11 @@ defmodule InternalTier.VmZeroGrowthTest do
                 Process.unlink(pid)
                 {:ok, pid}
 
-              {:error, {:already_started, pid}} -> {:ok, pid}
-              {:error, other} -> {:refused, other}
+              {:error, {:already_started, pid}} ->
+                {:ok, pid}
+
+              {:error, other} ->
+                {:refused, other}
             end
         end
       end,
