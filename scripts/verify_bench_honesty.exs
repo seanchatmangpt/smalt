@@ -1,31 +1,31 @@
 #!/usr/bin/env elixir
-# Mechanical, fail-closed lie detector for bench/jtbd/*.exs.
+# Mechanical, fail-closed lie detector for bench/**/*_bench.exs.
 # Usage: elixir scripts/verify_bench_honesty.exs [--static-only]
 #
 # Checks:
 #  1. Hard-fail static patterns:
 #     - literal `assert!(true` / `assert(true` / `assert true`
 #     - hardcoded `min_us: 0` / `max_us: 0` / `min: 0` / `max: 0`
-#     - `Process.sleep(`
+#     - `Process.sleep(` / `:timer.sleep(`
 #     - silent `rescue _ -> :ok` / `catch _, _ -> :ok`
 #  2. Live execution (unless --static-only):
-#     - runs every bench/jtbd/*.exs and requires exit code 0
+#     - runs every bench/**/*_bench.exs and requires exit code 0
 #     - fails if stdout contains `********` (format overflow masking numbers)
-#     - fails if stdout contains `[FAIL]` or `VERIFICATION FAILED`
+#     - fails if stdout contains `[FAIL]` or `VERIFICATION FAILED` (case-insensitive)
 
 static_only? = "--static-only" in System.argv()
 root = Path.expand("..", __DIR__)
-benches = Path.wildcard(Path.join(root, "bench/jtbd/*_bench.exs")) |> Enum.sort()
+benches = Path.wildcard(Path.join(root, "bench/**/*_bench.exs")) |> Enum.sort()
 
 if benches == [] do
-  IO.puts(:stderr, "FAIL: no benchmarks found in bench/jtbd/*_bench.exs")
+  IO.puts(:stderr, "FAIL: no benchmarks found in bench/**/*_bench.exs")
   System.halt(1)
 end
 
 rules = [
   {:vacuous_assert_true, ~r/(?<!\bdef\s)(?<!\bdefp\s)\bassert!?\s*\(?\s*true\b/, "literal assert true"},
   {:hardcoded_zero_latency, ~r/\b(min_us|max_us)\s*:\s*0(?:\.0+)?(?![0-9._])/, "hardcoded zero min_us/max_us"},
-  {:process_sleep, ~r/\bProcess\s*\.\s*sleep\s*\(/, "Process.sleep forbidden in benchmarks"},
+  {:process_sleep, ~r/\b(?:Process\s*\.\s*sleep|:timer\s*\.\s*sleep)\s*\(/, "Process.sleep/:timer.sleep forbidden in benchmarks"},
   {:silent_rescue_ok, ~r/\brescue\s+_[a-zA-Z0-9_]*\s*->\s*:ok\b/, "silent rescue _ -> :ok"},
   {:silent_catch_ok, ~r/\bcatch\s+_[a-zA-Z0-9_]*\s*,\s*_[a-zA-Z0-9_]*\s*->\s*:ok\b/, "silent catch _, _ -> :ok"}
 ]
@@ -93,8 +93,9 @@ unless static_only? do
       {out, status} = System.cmd("elixir", [path], stderr_to_stdout: true)
       elapsed_ms = System.monotonic_time(:millisecond) - t0
 
+      fail_marker_re = ~r/\[fail\]|verification failed|\*{8}/i
       overflow? = String.contains?(out, "********")
-      has_fail_marker? = String.contains?(out, "[FAIL]") or String.contains?(out, "VERIFICATION FAILED")
+      has_fail_marker? = Regex.match?(fail_marker_re, out)
       ok? = status == 0 and not overflow? and not has_fail_marker?
 
       tag = if ok?, do: "PASS", else: "FAIL"
@@ -117,4 +118,8 @@ unless static_only? do
   end
 end
 
-IO.puts("STATUS: HONEST_PASS")
+if static_only? do
+  IO.puts("STATUS: STATIC_ONLY_PASS")
+else
+  IO.puts("STATUS: HONEST_PASS")
+end

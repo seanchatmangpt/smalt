@@ -34,8 +34,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DIR = os.path.join(ROOT, "lib")
 
 NEW_RE = re.compile(r":ets\.new\s*\(")
+SETOPTS_RE = re.compile(r":ets\.setopts\s*\(")
 GUARD_RE = re.compile(r":ets\.(?:info|whereis)\s*\(\s*([^()\s,]+)\s*\)")
 ATTR_RE = re.compile(r"@\w+\s+:(\w+)")
+HEIR_RE = re.compile(r"(?:\{:heir\b|\bheir:)")
+DEF_RE = re.compile(r"^\s*defp?\s+")
+IDENT_RE = re.compile(r"(?<![:\w@])[a-z_][a-zA-Z0-9_]*\b")
+ELIXIR_KEYWORDS = {
+    "true", "false", "nil", "and", "or", "not", "do", "end",
+    "if", "else", "case", "when", "fn", "with", "cond", "in",
+}
 
 
 def extract_calls(text, start_re):
@@ -83,21 +91,112 @@ def resolved_name(attr_token, lines_before):
     return None
 
 
+def extract_opts_arg(call_text):
+    """Return the second argument expression from :ets.new(table, opts)."""
+    m = NEW_RE.search(call_text)
+    if not m:
+        return None
+    s = call_text[m.end():]
+    p = b = c = 0
+    in_str = False
+    esc = False
+    for idx, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "(":
+            p += 1
+        elif ch == ")":
+            if p == 0 and b == 0 and c == 0:
+                return None
+            p = max(p - 1, 0)
+        elif ch == "[":
+            b += 1
+        elif ch == "]":
+            b = max(b - 1, 0)
+        elif ch == "{":
+            c += 1
+        elif ch == "}":
+            c = max(c - 1, 0)
+        elif ch == "," and p == 0 and b == 0 and c == 0:
+            return s[idx + 1:]
+    return None
+
+
+def find_enclosing_def(lines_before):
+    start = max(len(lines_before) - 80, 0)
+    for i in range(len(lines_before) - 1, start - 1, -1):
+        if DEF_RE.match(lines_before[i]):
+            return i
+    return start
+
+
+def var_bound_with_heir(lines_before, var):
+    """Return True if `var` is bound in the enclosing function to an expr containing :heir."""
+    fn_start = find_enclosing_def(lines_before)
+    assign_re = re.compile(r"^\s*%s\s*=(?!=)" % re.escape(var))
+    n = len(lines_before)
+    for i in range(fn_start, n):
+        if assign_re.match(lines_before[i]):
+            slice_end = min(i + 15, n)
+            rhs = "\n".join(lines_before[i:slice_end])
+            if HEIR_RE.search(rhs):
+                return True
+    return False
+
+
+def has_setopts_heir(file_text, accepted):
+    """Return True if :ets.setopts(table, ...) in the same file sets :heir."""
+    for _off, call in extract_calls(file_text, SETOPTS_RE):
+        if not HEIR_RE.search(call):
+            continue
+        inner = call[call.index("(") + 1:]
+        tok_m = re.match(r"\s*([^,\s(]+)", inner)
+        if tok_m and tok_m.group(1) in accepted:
+            return True
+    return False
+
+
+def is_heir_site(call_text, file_text, lines_before, accepted):
+    """Return True if :ets.new has :heir literally, via var binding, or via :ets.setopts."""
+    if HEIR_RE.search(call_text):
+        return True
+    opts_expr = extract_opts_arg(call_text)
+    if opts_expr:
+        for var in set(IDENT_RE.findall(opts_expr)):
+            if var in ELIXIR_KEYWORDS:
+                continue
+            if var_bound_with_heir(lines_before, var):
+                return True
+    if has_setopts_heir(file_text, accepted):
+        return True
+    return False
+
+
 def classify_site(call_text, file_text, lines_before):
-    if ":heir" not in call_text:
-        return "NOT-HEIR", None
     # table token = first argument of :ets.new(
     inner = call_text[call_text.index("(") + 1:]
     tok_m = re.match(r"\s*([^,\s(]+)", inner)
     if not tok_m:
-        return "UNPROVABLE", "cannot parse table token from :ets.new"
+        if HEIR_RE.search(call_text):
+            return "UNPROVABLE", "cannot parse table token from :ets.new"
+        return "NOT-HEIR", None
     tok = tok_m.group(1)
     accepted = {tok}
     rname = resolved_name(tok, lines_before)
     if rname:
         accepted.add(":" + rname)
 
-    guards = GUARD_RE.findall  # noqa: F841
+    if not is_heir_site(call_text, file_text, lines_before, accepted):
+        return "NOT-HEIR", None
+
     guard_hits = [g for g in GUARD_RE.finditer(file_text)]
     matching = [g for g in guard_hits
                 if g.group(1) in accepted]

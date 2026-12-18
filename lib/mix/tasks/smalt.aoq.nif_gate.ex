@@ -41,12 +41,28 @@ defmodule Mix.Tasks.Smalt.Aoq.NifGate do
     end
   end
 
+  @build_timeout_ms 120_000
+
   defp build! do
     script = Path.join(["scripts", "build_aoq_nif.sh"])
 
-    case System.cmd("bash", [script], into: IO.stream(:stdio, :line), stderr_to_stdout: true) do
-      {_, 0} -> :ok
-      {_, code} -> fail("build_aoq_nif.sh exited #{code}")
+    case run_cmd_with_timeout("bash", [script], @build_timeout_ms) do
+      {:ok, {_, 0}} -> :ok
+      {:ok, {_, code}} -> fail("build_aoq_nif.sh exited #{code}")
+      {:error, :timeout} -> fail("build_aoq_nif.sh timed out after #{@build_timeout_ms}ms")
+    end
+  end
+
+  defp run_cmd_with_timeout(cmd, args, timeout_ms) do
+    task =
+      Task.async(fn ->
+        System.cmd(cmd, args, into: IO.stream(:stdio, :line), stderr_to_stdout: true)
+      end)
+
+    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> {:ok, result}
+      {:exit, reason} -> fail("#{cmd} task exited abnormally: #{inspect(reason)}")
+      nil -> {:error, :timeout}
     end
   end
 

@@ -3,7 +3,7 @@
 # adapters/exposure_lens/lib/.
 #
 # Usage:
-#   elixir scripts/verify_impl_honesty.exs [--max-to-atom N] [--max-sleep N] [--max-broad-swallow N]
+#   elixir scripts/verify_impl_honesty.exs [--max-to-atom N] [--max-sleep N] [--max-broad-swallow N] [--max-ets-no-heir N] [--strict-durability]
 #
 # Checks (comments excluded):
 #   1. Silent swallows (`rescue _ -> :ok`, `catch _, _ -> :ok`)
@@ -18,7 +18,10 @@
 #   4. `Process.sleep(` calls
 #      -> prints exact count & hits; FAIL if > --max-sleep N (default: 6)
 #   5. `:ets.new(` total vs with `:heir`
-#      -> prints exact counts and coverage % (informational ratchet)
+#      -> prints exact counts and coverage % (informational ratchet; FAIL if no-heir > --max-ets-no-heir N when given)
+#   6. `durability_audit` (informational unless --strict-durability):
+#      - `:file.sync` / `sync_dir` swallows (e.g. `_ = :file.sync(...)`)
+#      - unlinked `Agent.start(` calls
 
 defmodule ImplHonesty do
   @default_max_to_atom 10
@@ -43,6 +46,8 @@ defmodule ImplHonesty do
   @sleep_re ~r/\bProcess\s*\.\s*sleep\s*\(/
   @ets_new_re ~r/:ets\.new\s*\(/
   @heir_re ~r/(?:\{:heir\b|\bheir:)/
+  @file_sync_swallow_re ~r/_\s*=\s*:file\.sync\s*\(|_\s*=\s*sync_dir\s*\(/
+  @agent_start_re ~r/\bAgent\.start\s*\(/
 
   def run(argv) do
     opts = parse_args!(argv)
@@ -65,14 +70,16 @@ defmodule ImplHonesty do
     to_atoms = Enum.flat_map(results, & &1.to_atoms)
     sleeps = Enum.flat_map(results, & &1.sleeps)
     ets_calls = Enum.flat_map(results, & &1.ets_calls)
+    durability_hits = Enum.flat_map(results, & &1.durability_hits)
 
     swallow_ok? = report_swallows(hard_swallows)
     broad_ok? = report_broad_swallows(broad_swallows, opts.max_broad_swallow)
     to_atom_ok? = report_capped("to_atom calls", to_atoms, opts.max_to_atom)
     sleep_ok? = report_capped("Process.sleep calls", sleeps, opts.max_sleep)
-    report_ets(ets_calls)
+    ets_ok? = report_ets(ets_calls, opts.max_ets_no_heir)
+    durability_ok? = report_durability(durability_hits, opts.strict_durability)
 
-    if swallow_ok? and broad_ok? and to_atom_ok? and sleep_ok? do
+    if swallow_ok? and broad_ok? and to_atom_ok? and sleep_ok? and ets_ok? and durability_ok? do
       IO.puts("\nSTATUS: HONEST_PASS")
       System.halt(0)
     else
@@ -84,13 +91,19 @@ defmodule ImplHonesty do
   defp parse_args!(argv) do
     {parsed, rest, invalid} =
       OptionParser.parse(argv,
-        strict: [max_to_atom: :integer, max_sleep: :integer, max_broad_swallow: :integer]
+        strict: [
+          max_to_atom: :integer,
+          max_sleep: :integer,
+          max_broad_swallow: :integer,
+          max_ets_no_heir: :integer,
+          strict_durability: :boolean
+        ]
       )
 
     if invalid != [] or rest != [] do
       IO.puts(
         :stderr,
-        "Usage: elixir scripts/verify_impl_honesty.exs [--max-to-atom N] [--max-sleep N] [--max-broad-swallow N]"
+        "Usage: elixir scripts/verify_impl_honesty.exs [--max-to-atom N] [--max-sleep N] [--max-broad-swallow N] [--max-ets-no-heir N] [--strict-durability]"
       )
 
       System.halt(2)
@@ -99,13 +112,23 @@ defmodule ImplHonesty do
     max_to_atom = Keyword.get(parsed, :max_to_atom, @default_max_to_atom)
     max_sleep = Keyword.get(parsed, :max_sleep, @default_max_sleep)
     max_broad_swallow = Keyword.get(parsed, :max_broad_swallow)
+    max_ets_no_heir = Keyword.get(parsed, :max_ets_no_heir)
+    strict_durability = Keyword.get(parsed, :strict_durability, false)
 
-    if max_to_atom < 0 or max_sleep < 0 or (is_integer(max_broad_swallow) and max_broad_swallow < 0) do
+    if max_to_atom < 0 or max_sleep < 0 or
+         (is_integer(max_broad_swallow) and max_broad_swallow < 0) or
+         (is_integer(max_ets_no_heir) and max_ets_no_heir < 0) do
       IO.puts(:stderr, "FAIL: thresholds must be non-negative integers")
       System.halt(2)
     end
 
-    %{max_to_atom: max_to_atom, max_sleep: max_sleep, max_broad_swallow: max_broad_swallow}
+    %{
+      max_to_atom: max_to_atom,
+      max_sleep: max_sleep,
+      max_broad_swallow: max_broad_swallow,
+      max_ets_no_heir: max_ets_no_heir,
+      strict_durability: strict_durability
+    }
   end
 
   defp collect_files(root) do
@@ -156,7 +179,27 @@ defmodule ImplHonesty do
         {rel, idx, has_heir?, String.trim(Enum.at(raw_lines, idx - 1))}
       end
 
-    %{swallows: swallows, to_atoms: to_atoms, sleeps: sleeps, ets_calls: ets_calls}
+    sync_swallows =
+      Regex.scan(@file_sync_swallow_re, code_text, return: :index)
+      |> Enum.map(fn [{offset, _len} | _] ->
+        idx = line_at(code_text, offset)
+        {rel, idx, :file_sync_swallow, raw_lines |> Enum.at(idx - 1, "") |> String.trim()}
+      end)
+
+    agent_starts =
+      Regex.scan(@agent_start_re, code_text, return: :index)
+      |> Enum.map(fn [{offset, _len} | _] ->
+        idx = line_at(code_text, offset)
+        {rel, idx, :unlinked_agent_start, raw_lines |> Enum.at(idx - 1, "") |> String.trim()}
+      end)
+
+    %{
+      swallows: swallows,
+      to_atoms: to_atoms,
+      sleeps: sleeps,
+      ets_calls: ets_calls,
+      durability_hits: sync_swallows ++ agent_starts
+    }
   end
 
   defp line_at(text, offset) do
@@ -403,12 +446,57 @@ defmodule ImplHonesty do
     ok?
   end
 
-  defp report_ets(ets_calls) do
+  defp report_ets(ets_calls, nil) do
     total = length(ets_calls)
     with_heir = Enum.count(ets_calls, fn {_, _, has_heir?, _} -> has_heir? end)
+    no_heir = total - with_heir
     pct = if total == 0, do: 100.0, else: Float.round(with_heir * 100.0 / total, 1)
 
-    IO.puts("\nINFO [ets_heir_coverage]: #{with_heir}/#{total} :ets.new calls have :heir (#{pct}%)")
+    IO.puts("\nINFO [ets_heir_coverage]: #{with_heir}/#{total} :ets.new calls have :heir (#{pct}%, #{no_heir} without)")
+    true
+  end
+
+  defp report_ets(ets_calls, max_no_heir) do
+    total = length(ets_calls)
+    with_heir = Enum.count(ets_calls, fn {_, _, has_heir?, _} -> has_heir? end)
+    missing = Enum.reject(ets_calls, fn {_, _, has_heir?, _} -> has_heir? end)
+    no_heir = length(missing)
+    pct = if total == 0, do: 100.0, else: Float.round(with_heir * 100.0 / total, 1)
+    ok? = no_heir <= max_no_heir
+    status = if ok?, do: "PASS", else: "FAIL"
+    stream = if ok?, do: :stdio, else: :stderr
+
+    IO.puts(
+      stream,
+      "\n#{status} [ets_heir_coverage]: #{with_heir}/#{total} :ets.new calls have :heir (#{pct}%, #{no_heir} without, max_no_heir: #{max_no_heir})"
+    )
+
+    Enum.each(missing, fn {rel, idx, _has_heir?, text} ->
+      IO.puts(stream, "  #{rel}:#{idx} — #{text}")
+    end)
+
+    ok?
+  end
+
+  defp report_durability(hits, strict?) do
+    sync_count = Enum.count(hits, fn {_, _, kind, _} -> kind == :file_sync_swallow end)
+    agent_count = Enum.count(hits, fn {_, _, kind, _} -> kind == :unlinked_agent_start end)
+    total = length(hits)
+
+    ok? = not strict? or total == 0
+    label = if strict?, do: if(ok?, do: "PASS", else: "FAIL"), else: "INFO"
+    stream = if ok?, do: :stdio, else: :stderr
+
+    IO.puts(
+      stream,
+      "\n#{label} [durability_audit]: #{total} finding(s) (file_sync_swallows=#{sync_count}, unlinked_agent_start=#{agent_count})"
+    )
+
+    Enum.each(hits, fn {rel, idx, kind, text} ->
+      IO.puts(stream, "  [#{kind}] #{rel}:#{idx} — #{text}")
+    end)
+
+    ok?
   end
 end
 
