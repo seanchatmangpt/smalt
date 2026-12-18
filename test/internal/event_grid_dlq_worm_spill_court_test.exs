@@ -40,6 +40,29 @@ defmodule Smalt.EventGridDlqWormSpillCourtTest do
         nil -> Application.delete_env(:smalt, :event_grid)
         prev -> Application.put_env(:smalt, :event_grid, prev)
       end
+
+      # Census-8/9 hygiene: stop-if-alive EventGrid, bounded-poll name free (orphan face).
+      case Process.whereis(EventGrid) do
+        nil ->
+          :ok
+
+        pid ->
+          try do
+            GenServer.stop(pid)
+          catch
+            _kind, {:noproc, _} -> :ok
+          end
+      end
+
+      assert {:ok, :name_free} =
+               SmaltTest.Internal.Poll.eventually(
+                 fn ->
+                   if is_nil(Process.whereis(EventGrid)),
+                     do: {:ok, :name_free},
+                     else: {:dying, nil}
+                 end,
+                 timeout_ms: 5_000
+               )
     end)
 
     :ok

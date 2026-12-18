@@ -144,7 +144,9 @@ defmodule Smalt.EventGridWebhookTest do
   end
 
   test "bridge: integration-plane fan-out and webhook receiver are separate faces" do
-    start_supervised!(Smalt.Messaging.EventGrid)
+    # Lazy-contract adoption (census-8/9): server() tolerates a pre-existing
+    # orphan instance; start_supervised! collided {:already_started, _}.
+    assert true = is_pid(Smalt.Messaging.EventGrid.server())
     Smalt.Messaging.EventGrid.reset("t-bridge")
     Smalt.Messaging.EventGrid.subscribe("t-bridge", "sub_bridge")
     EventGridWebhook.register("sub_bridge")

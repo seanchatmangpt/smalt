@@ -112,6 +112,39 @@ defmodule InternalTier.VmZeroGrowthTest do
 
     assert {:ok, _} = start_singleton(Smalt.Security.LedgerWriter, fn -> Smalt.Security.LedgerWriter.start_link([]) end)
 
+    # Census-face hygiene (census-8/9): the churn leg re-materializes the
+    # singletons via direct start_link LINKED to the churn test process, and
+    # the test's :normal exit leaves the re-materialized EventGrid alive as
+    # an ORPHAN (non-trapping GenServers ignore normal exits) — the webhook
+    # bridge leg's start_supervised! then collides {:already_started, _}.
+    # This on_exit stops the instance THIS module leaked: stop-if-alive
+    # (never assume), then the audited bounded poll until the name is free
+    # (no-sleep doctrine). EventGrid ONLY — QueueStore/LedgerWriter orphan
+    # hygiene is a separate residue row.
+    on_exit(fn ->
+      case Process.whereis(Smalt.Messaging.EventGrid) do
+        nil ->
+          :ok
+
+        pid ->
+          try do
+            GenServer.stop(pid)
+          catch
+            _kind, {:noproc, _} -> :ok
+          end
+      end
+
+      assert {:ok, :name_free} =
+               eventually(
+                 fn ->
+                   if is_nil(Process.whereis(Smalt.Messaging.EventGrid)),
+                     do: {:ok, :name_free},
+                     else: {:dying, nil}
+                 end,
+                 timeout_ms: 5_000
+               )
+    end)
+
     :ok
   end
 

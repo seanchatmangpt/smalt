@@ -11,6 +11,9 @@ defmodule Smalt.EventGridBackpressureTest do
 
   alias Smalt.Messaging.EventGrid
 
+  # on_exit bounded-poll below rides the audited poll helper (no-sleep doctrine).
+  Code.require_file("poll_helper.exs", __DIR__)
+
   @queue_overflow [:smalt, :event_grid, :queue_overflow_dropped]
   @dedup_evicted [:smalt, :event_grid, :dedup_evicted]
 
@@ -54,6 +57,29 @@ defmodule Smalt.EventGridBackpressureTest do
       end
 
       if :ets.info(counter) != :undefined, do: :ets.delete(counter)
+
+      # Census-8/9 hygiene: stop-if-alive EventGrid, bounded-poll name free (orphan face).
+      case Process.whereis(EventGrid) do
+        nil ->
+          :ok
+
+        pid ->
+          try do
+            GenServer.stop(pid)
+          catch
+            _kind, {:noproc, _} -> :ok
+          end
+      end
+
+      assert {:ok, :name_free} =
+               SmaltTest.Internal.Poll.eventually(
+                 fn ->
+                   if is_nil(Process.whereis(EventGrid)),
+                     do: {:ok, :name_free},
+                     else: {:dying, nil}
+                 end,
+                 timeout_ms: 5_000
+               )
     end)
 
     {:ok, counter: counter}
