@@ -46,9 +46,32 @@ defmodule SmaltTest.KafkaSaslCourtTest do
     ]
   end
 
+  # Cascade-window guard (census-9 faces 17-28): the ttv5 kill legs fire a
+  # DataSupervisor rest_for_one cascade through the Kafka tail (Store ->
+  # Egress listeners -> WPS -> Kafka), and a leg landing INSIDE a restart
+  # window died GenServer.call(ConnSup) -> no process (12 census-9 legs,
+  # log lines 306808-306902). Before any leg touches ConnSup, poll the
+  # REAL observable: ConnSup's registered name, alive iff its parent
+  # Kafka.Supervisor is up. Bounded poll via the audited SmaltTest helper
+  # (no-sleep doctrine; never Process.sleep). No-op when up: the solo
+  # context hits on the first poll. Fail-closed: still nil at the 15s
+  # deadline raises ExUnit.AssertionError, so the leg reds HONESTLY
+  # against a truly-down subsystem instead of a raw no-process crash.
+  # Guard mutation site for the F-B kill-cell court: deleting the single
+  # conn_sup_ready!() call in open_conn/1 removes the guard cleanly.
+  defp conn_sup_ready! do
+    SmaltTest.AssertEventually.assert_eventually(
+      fn -> Process.whereis(Smalt.Messaging.Kafka.ConnSup) end,
+      timeout: 15_000
+    )
+  end
+
   # Boot a real loopback listener; hand the accepted socket to the REAL
-  # ConnSup so the connection under test is the real Conn GenServer.
+  # ConnSup so the connection under test is the real Conn GenServer. The
+  # cascade-window guard above gates every leg through this helper.
   defp open_conn(opts \\ []) do
+    conn_sup_ready!()
+
     {:ok, l} =
       :gen_tcp.listen(0, [
         :binary,
