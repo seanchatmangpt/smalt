@@ -30,6 +30,16 @@ defmodule Smalt.Integration.ThrottleCourtTest do
       Application.put_env(:smalt, :throttle, prev_throttle)
       Application.put_env(:smalt, :throttle_clock, prev_clock)
       ThrottlePlug.reset!()
+
+      # W61: reap the clock explicitly. The runner's exit(:shutdown) link
+      # normally reaps it (ex_unit runner.ex:467); census-13 witnessed one
+      # escape (already_started pid 0.22137.0 across 6 setups). Never adopt:
+      # the setup match at line 25 stays strict, so an alien orphan still
+      # fails loudly. whereis-guarded stop; no sleeps.
+      case Process.whereis(FakeClock) do
+        nil -> :ok
+        pid -> Agent.stop(pid)
+      end
     end)
 
     :ok
