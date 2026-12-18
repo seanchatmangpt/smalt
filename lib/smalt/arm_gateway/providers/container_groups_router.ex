@@ -306,26 +306,36 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
   # when dispatched in-process (the court), body_params is empty and the raw
   # body is read + decoded here. Decode rides the JsonCompat engine seam like
   # the rest of the gateway.
+  # W53b item 5 (KR-3): Unfetched head arm precedes the map guard (structs
+  # are maps — load-bearing arm order; see container_apps_router
+  # request_body/1 for the mechanism note).
   defp request_body(conn) do
     case conn.body_params do
+      %Plug.Conn.Unfetched{} ->
+        capped_body(conn)
+
       params when is_map(params) and map_size(params) > 0 ->
         {:ok, params, conn}
 
       _ ->
-        case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
-          {:ok, raw, conn} ->
-            case Smalt.JsonCompat.decode(raw) do
-              {:ok, decoded} -> {:ok, decoded, conn}
-              {:error, _} -> {:error, conn}
-            end
+        capped_body(conn)
+    end
+  end
 
-          # Oversize: arm_error/5 answers 413 for a conn carrying this flag.
-          {:too_large, conn} ->
-            {:error, Plug.Conn.assign(conn, :smalt_body_too_large, true)}
-
-          {:error, _reason, conn} ->
-            {:error, conn}
+  defp capped_body(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
+      {:ok, raw, conn} ->
+        case Smalt.JsonCompat.decode(raw) do
+          {:ok, decoded} -> {:ok, decoded, conn}
+          {:error, _} -> {:error, conn}
         end
+
+      # Oversize: arm_error/5 answers 413 for a conn carrying this flag.
+      {:too_large, conn} ->
+        {:error, Plug.Conn.assign(conn, :smalt_body_too_large, true)}
+
+      {:error, _reason, conn} ->
+        {:error, conn}
     end
   end
 

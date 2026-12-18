@@ -385,6 +385,8 @@ defmodule InternalTier.CensusTest do
                  "Smalt.Store.DetsMirror",
                  "Smalt.Planes",
                  "Smalt.Plane.DataSupervisor",
+                 # W53 topology re-pin (census-6 S1): app-level Bandit listeners.
+                 "Smalt.Posh.Supervisor",
                  "Smalt.Plane.ControlSupervisor",
                  "Smalt.Plane.IntegrationSupervisor",
                  "Smalt.Plane.IdentitySupervisor",

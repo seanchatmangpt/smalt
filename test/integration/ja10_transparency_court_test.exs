@@ -98,7 +98,16 @@ defmodule Smalt.Integration.Ja10.TransparencyCourtTest do
                             Smalt.ServengineSim.RpcContractProbe.Store,
                             Smalt.Messaging.OffsetJournal,
                             Smalt.Aoq.LogSink,
-                            Smalt.Plane.ControlSupervisor.PoshEngine
+                            Smalt.Plane.ControlSupervisor.PoshEngine,
+                            # W53b item 3 (census-5 Ja10 leg-2): the two
+                            # supervised Cachex instances (one per account,
+                            # prefix smalt_azure_cache_, azure_cache.ex:71)
+                            # carry no OTP label today — adoption pending.
+                            # Prewarmed in this leg via RedisWire.ensure_cache/1
+                            # so both entries keep observed-unlabeled referents
+                            # in solo AND census orderings (anti-vacuity).
+                            :smalt_azure_cache_default,
+                            :smalt_azure_cache_s3acct
                           ])
 
   # ---------------------------------------------------------------------------
@@ -299,6 +308,17 @@ defmodule Smalt.Integration.Ja10.TransparencyCourtTest do
   @tag timeout: 120_000
   test "leg 2: every supervised process carries a proc_lib label or a documented exception" do
     ensure_app!()
+
+    # W53b item 3: prewarm BOTH AzureCache accounts through the supervised
+    # path (RedisWire.ensure_cache/1, DynamicSupervisor under the wire conn
+    # sup; redis_wire.ex:87-111) BEFORE the census, so the two
+    # :smalt_azure_cache_* Cachex processes are observed-unlabeled referents
+    # for their allowlist entries in every test ordering (solo AND census;
+    # the census-5 red was ordering-dependent). Never first-caller-linked
+    # from a conn process (redis_wire.ex:87-93 law).
+    {:ok, _} = Smalt.DataPlane.RedisWire.ensure_cache("default")
+    {:ok, _} = Smalt.DataPlane.RedisWire.ensure_cache("s3acct")
+
     {members, _} = tree_members()
 
     {labeled, exempt, unlabeled} =

@@ -433,26 +433,38 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
 
   # --- wire helpers ---------------------------------------------------------------------------
 
+  # W53b item 5 (KR-3): %Plug.Conn.Unfetched{} is a struct-as-map — with no
+  # parser having run, map_size(Unfetched) == 1 passed the map guard and the
+  # Unfetched struct was returned AS the body (handler 400; CappedBody/413
+  # never engaged). The Unfetched head arm MUST precede the map guard
+  # (load-bearing arm order: structs are maps).
   defp request_body(conn) do
     case conn.body_params do
+      %Plug.Conn.Unfetched{} ->
+        capped_body(conn)
+
       params when is_map(params) and map_size(params) > 0 ->
         {:ok, params, conn}
 
       _ ->
-        case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
-          {:ok, raw, conn} ->
-            case Smalt.JsonCompat.decode(raw) do
-              {:ok, decoded} -> {:ok, decoded, conn}
-              {:error, _} -> {:error, conn}
-            end
+        capped_body(conn)
+    end
+  end
 
-          # Oversize: arm_error/5 answers 413 for a conn carrying this flag.
-          {:too_large, conn} ->
-            {:error, Plug.Conn.assign(conn, :smalt_body_too_large, true)}
-
-          {:error, _reason, conn} ->
-            {:error, conn}
+  defp capped_body(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
+      {:ok, raw, conn} ->
+        case Smalt.JsonCompat.decode(raw) do
+          {:ok, decoded} -> {:ok, decoded, conn}
+          {:error, _} -> {:error, conn}
         end
+
+      # Oversize: arm_error/5 answers 413 for a conn carrying this flag.
+      {:too_large, conn} ->
+        {:error, Plug.Conn.assign(conn, :smalt_body_too_large, true)}
+
+      {:error, _reason, conn} ->
+        {:error, conn}
     end
   end
 

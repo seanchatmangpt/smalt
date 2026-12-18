@@ -2153,8 +2153,11 @@ defmodule Smalt.Egress.StorageCatchAll do
   post "/:account" do
     blob_route(conn, fn conn ->
       cond do
-        conn.query_params["restype"] == "service" and
-            conn.query_params["comp"] == "userdelegationkey" ->
+        # KD-62 (W53b item 2): the restype/comp AND-gate made
+        # POST comp=userdelegationkey without restype unreachable
+        # (census-5 legs 27/28 answered 404, never 200). The comp verb
+        # alone claims the arm; restype=service stays accepted.
+        conn.query_params["comp"] == "userdelegationkey" ->
           case Plug.Conn.read_body(conn, length: 65_536) do
             {:ok, body, conn} ->
               case Smalt.DataPlane.Blob.UserDelegationKey.mint(account, body, header_map(conn)) do

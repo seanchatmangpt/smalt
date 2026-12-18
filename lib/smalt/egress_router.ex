@@ -56,9 +56,21 @@ defmodule Smalt.EgressRouter do
   plug(Smalt.Egress.ThrottlePlug)
 
   defp nosniff(conn, _opts) do
-    register_before_send(conn, fn conn ->
-      put_resp_header(conn, "x-content-type-options", "nosniff")
-    end)
+    # W53b item 4 halt-guard: the router can be entered with an ALREADY-sent
+    # conn (e.g. a caller that ran Smalt.Auth.Bearer standalone first, as the
+    # blob SharedKey court's call_raw/4 does). Plug.Builder runs the FIRST
+    # plug unconditionally, and register_before_send/2 raises
+    # AlreadySentError on a sent conn (census-5 legs 60/62). Pass a sent or
+    # halted conn through untouched; every response this router itself
+    # produces still carries the stamp, and both :file_share_plane mounts
+    # (the documented byte-parity double mount, r7 receipt) are untouched.
+    if conn.halted or conn.state in [:sent, :chunked] do
+      conn
+    else
+      register_before_send(conn, fn conn ->
+        put_resp_header(conn, "x-content-type-options", "nosniff")
+      end)
+    end
   end
 
   # Hardening2: 415 gate for the JSON-only POST body routes. A request that
@@ -3246,12 +3258,28 @@ defmodule Smalt.EgressRouter do
     # regression). Skip the fence so Plug.ErrorHandler's re-raise reaches the
     # adapter, which renders the exception's own typed status.
     if kind == :error and Plug.Exception.status(reason) < 500 do
-      Logger.error(
-        "egress_router typed plug-status crash (fence skipped, adapter renders typed status): " <>
-          Exception.format(kind, reason, stack)
-      )
+      if is_struct(reason, Plug.Parsers.ParseError) do
+        # W53b item 6 (KR-2 ParseError fence, JA5 gate 1(d)): a malformed
+        # JSON body must answer the house typed 400 InvalidBody envelope,
+        # never the naked adapter face. BK-XPRIF law preserved: ONLY
+        # ParseError narrows the skip; every other <500 plug-status crash
+        # still reaches the adapter with its own typed status.
+        Logger.error("egress_router ParseError fence: house 400 InvalidBody envelope")
 
-      :ok
+        if conn.state in [:unset, :set] do
+          send_json(conn, 400, invalid_body_error())
+        end
+
+        :ok
+      else
+        Logger.error(
+          "egress_router typed plug-status crash " <>
+            "(fence skipped, adapter renders typed status): " <>
+            Exception.format(kind, reason, stack)
+        )
+
+        :ok
+      end
     else
       try do
         Logger.error("egress_router crash 500: #{Exception.format(kind, reason, stack)}")

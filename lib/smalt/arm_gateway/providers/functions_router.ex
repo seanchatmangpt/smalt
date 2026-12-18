@@ -459,25 +459,37 @@ defmodule Smalt.ArmGateway.Providers.FunctionsRouter do
   # Parsed JSON body (Plug.Parsers runs earlier in the gateway chain and
   # leaves the decoded object in body_params); the read fallback covers
   # callers that POST a JSON body with no/other content-type.
+  # W53b item 5 (KR-3): Unfetched head arm precedes the map guard (structs
+  # are maps — load-bearing arm order). Without it the no-parser face
+  # returned the Unfetched struct AS the params map; the existing
+  # throw({:body_too_large, conn}) -> 413 catch in dispatch_capped then
+  # works unchanged on the oversize face.
   defp body_json(conn) do
     case conn.body_params do
+      %Plug.Conn.Unfetched{} ->
+        capped_json_params(conn)
+
       params when is_map(params) and map_size(params) > 0 ->
         params
 
       _other ->
-        case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
-          {:ok, raw, _conn} when is_binary(raw) and raw != "" ->
-            case Jason.decode(raw) do
-              {:ok, %{} = params} -> params
-              _other -> %{}
-            end
+        capped_json_params(conn)
+    end
+  end
 
-          {:too_large, conn} ->
-            throw({:body_too_large, conn})
-
-          _empty ->
-            %{}
+  defp capped_json_params(conn) do
+    case Smalt.HTTP.CappedBody.read(conn, 8_000_000) do
+      {:ok, raw, _conn} when is_binary(raw) and raw != "" ->
+        case Jason.decode(raw) do
+          {:ok, %{} = params} -> params
+          _other -> %{}
         end
+
+      {:too_large, conn} ->
+        throw({:body_too_large, conn})
+
+      _empty ->
+        %{}
     end
   end
 

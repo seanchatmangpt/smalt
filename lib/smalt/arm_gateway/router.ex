@@ -169,12 +169,17 @@ defmodule Smalt.ArmGateway.Router do
   end
 
   # Audit4: error and token-endpoint responses must never be cached by an
-  # intermediary. Stamped only when the producer did not set cache-control.
+  # intermediary. Stamped when the producer did not already stamp no-store:
+  # Plug seeds cache-control with the default "max-age=0, private,
+  # must-revalidate", so an emptiness check never fires (census-5 legs 6/7).
+  # Match on the header VALUE, not emptiness (W53b item 1).
   defp no_store(conn, _opts) do
     register_before_send(conn, fn conn ->
       token? = String.contains?(conn.request_path, "/oauth2/")
+      headers = get_resp_header(conn, "cache-control")
+      stamped? = Enum.any?(headers, &String.contains?(&1, "no-store"))
 
-      if (conn.status >= 400 or token?) and get_resp_header(conn, "cache-control") == [] do
+      if (conn.status >= 400 or token?) and not stamped? do
         put_resp_header(conn, "cache-control", "no-store")
       else
         conn
