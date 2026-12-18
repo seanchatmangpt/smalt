@@ -41,6 +41,7 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
     )
 
     PushRouter.reset()
+
     on_exit(fn ->
       if prev_push == nil do
         Application.delete_env(:smalt, :eventgrid_push)
@@ -54,7 +55,9 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
       # parent). Catch :noproc: absorbs the dying-instant race
       # (already_started(dying pid) -> call -> no-process face).
       case Process.whereis(PushRouter) do
-        nil -> :ok
+        nil ->
+          :ok
+
         pid ->
           try do
             PushRouter.reset()
@@ -63,6 +66,7 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
           end
       end
     end)
+
     :ok
   end
 
@@ -70,7 +74,9 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
 
   describe "F4 PushRouter scope matching" do
     test "scope /smalt/prod does NOT match source /smalt/prod2/x" do
-      {:ok, sub} = PushRouter.put_subscription("f4-no", "/smalt/prod", shape_ref(), %{"type" => "wal"})
+      {:ok, sub} =
+        PushRouter.put_subscription("f4-no", "/smalt/prod", shape_ref(), %{"type" => "wal"})
+
       assert sub.scope == "/smalt/prod"
 
       {:ok, summary} =
@@ -87,12 +93,13 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
     end
 
     test "scope /smalt/prod DOES match source /smalt/prod/x (child path)" do
-      {:ok, _} = PushRouter.put_subscription("f4-yes", "/smalt/prod", shape_ref(), %{"type" => "wal"})
+      {:ok, _} =
+        PushRouter.put_subscription("f4-yes", "/smalt/prod", shape_ref(), %{"type" => "wal"})
 
       {:ok, summary} =
         PushRouter.ingest(%{
           "specversion" => "1.0",
-      "id" => "e2",
+          "id" => "e2",
           "source" => "/smalt/prod/x",
           "data" => %{"total" => 5}
         })
@@ -103,7 +110,8 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
     end
 
     test "scope matches its own exact source (baseline)" do
-      {:ok, _} = PushRouter.put_subscription("f4-self", "/smalt/prod", shape_ref(), %{"type" => "wal"})
+      {:ok, _} =
+        PushRouter.put_subscription("f4-self", "/smalt/prod", shape_ref(), %{"type" => "wal"})
 
       {:ok, summary} =
         PushRouter.ingest(%{
@@ -156,19 +164,32 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
     end
 
     defp status_of(conn), do: conn.status
+
     defp code_of(conn) do
       {:ok, %{"error" => %{"code" => code}}} = Jason.decode(conn.resp_body)
       code
     end
 
     test "nil name -> typed 400 InvalidSubscriptionName (never a 500)" do
-      conn = plug_put(%{"scope" => "/smalt/prod", "shape_ref" => shape_ref(), "destination" => %{"type" => "wal"}})
+      conn =
+        plug_put(%{
+          "scope" => "/smalt/prod",
+          "shape_ref" => shape_ref(),
+          "destination" => %{"type" => "wal"}
+        })
+
       assert status_of(conn) == 400, "got: #{inspect(conn.status)} #{inspect(conn.resp_body)}"
       assert code_of(conn) == "InvalidSubscriptionName"
     end
 
     test "nil scope -> typed 400 InvalidScope" do
-      conn = plug_put(%{"name" => "f10a", "shape_ref" => shape_ref(), "destination" => %{"type" => "wal"}})
+      conn =
+        plug_put(%{
+          "name" => "f10a",
+          "shape_ref" => shape_ref(),
+          "destination" => %{"type" => "wal"}
+        })
+
       assert status_of(conn) == 400
       assert code_of(conn) == "InvalidScope"
     end
