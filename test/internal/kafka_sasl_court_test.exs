@@ -308,9 +308,8 @@ defmodule SmaltTest.KafkaSaslCourtTest do
     c = open_conn()
 
     body =
-      <<1::integer-size(16), 5000::integer-size(32), 1::integer-size(32),
-        0::integer-size(16), 1::integer-size(32), 1::integer-size(32),
-        0::integer-size(32), 0::integer-size(32)>>
+      <<1::integer-size(16), 5000::integer-size(32), 1::integer-size(32), 0::integer-size(16),
+        1::integer-size(32), 1::integer-size(32), 0::integer-size(32), 0::integer-size(32)>>
 
     req(c, 0, 2, 9, body)
     assert recv_closed(c)
@@ -340,7 +339,10 @@ defmodule SmaltTest.KafkaSaslCourtTest do
       <<5::unsigned-integer-size(16), "PLAIN">> <>
         <<3::unsigned-integer-size(32), "abc">>
 
-    payload = <<36::integer-size(16), 0::integer-size(16), 7::integer-size(32), 0::integer-size(16)>> <> body
+    payload =
+      <<36::integer-size(16), 0::integer-size(16), 7::integer-size(32), 0::integer-size(16)>> <>
+        body
+
     :ok = :gen_tcp.send(c, <<:erlang.iolist_size(payload)::integer-size(32), payload::binary>>)
     assert recv_closed(c)
   end
@@ -415,7 +417,9 @@ defmodule SmaltTest.KafkaSaslCourtTest do
     Application.put_env(:smalt, :auth_mode, :enforce)
 
     {out, 0} =
-      System.cmd("python3", [@negative, "--port", to_string(Smalt.Messaging.Kafka.Listener.port())],
+      System.cmd(
+        "python3",
+        [@negative, "--port", to_string(Smalt.Messaging.Kafka.Listener.port())],
         env: [
           {"KAFKALIB", Path.join(File.cwd!(), "tmp/kafkalib")},
           {"PATH", System.get_env("PATH") || ""}
