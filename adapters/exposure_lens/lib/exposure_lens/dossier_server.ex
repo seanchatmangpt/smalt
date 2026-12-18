@@ -205,6 +205,12 @@ defmodule ExposureLens.DossierServer do
   def handle_call({:seal, channels}, _from, %__MODULE__{phase: :REVIEWED} = state)
       when is_list(channels) do
     with :ok <-
+           RoleFence.validate_three_roles(
+             state.original_signatory,
+             state.reviewing_executive,
+             state.assurance_principal
+           ),
+         :ok <-
            Enum.reduce_while(channels, :ok, fn c, :ok ->
              case DisclosureSealer.verify_no_vault_leak(c) do
                :ok -> {:cont, :ok}

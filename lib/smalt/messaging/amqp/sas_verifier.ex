@@ -389,7 +389,12 @@ defmodule Smalt.Amqp.SasVerifier do
       try do
         Smalt.Amqp.SbAuthRules.rules_for_skn(skn)
       rescue
-        _ -> []
+        ArgumentError ->
+          []
+
+        e ->
+          Logger.warning("sas_verifier verify_rule_signature failed unexpectedly: #{Exception.message(e)}")
+          []
       end
 
     candidate_keys =

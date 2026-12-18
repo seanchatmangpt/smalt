@@ -239,7 +239,12 @@ defmodule Smalt.Messaging.OffsetJournal do
       topic = Smalt.SafeTerm.decode(t_bin)
       {:ok, dialect, group, topic, partition, offset, epoch, receipt}
     rescue
-      _ -> :error
+      ArgumentError ->
+        :error
+
+      e ->
+        Logger.warning("[offset_journal] decode_payload failed unexpectedly: #{Exception.message(e)}")
+        :error
     end
   end
 

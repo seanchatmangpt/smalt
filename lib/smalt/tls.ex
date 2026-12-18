@@ -423,15 +423,31 @@ defmodule Smalt.TLS do
 
   defp safe_ec_decode(der) do
     {:ok, :public_key.der_decode(:ECPrivateKey, der)}
-  rescue
-    _ -> :error
+  catch
+    :error, {:badmatch, {:error, {:asn1, _}}} ->
+      :error
+
+    :exit, {:asn1, _} ->
+      :error
+
+    kind, reason ->
+      Logger.warning("tls safe_ec_decode failed unexpectedly: #{kind} #{inspect(reason)}")
+      :error
   end
 
   defp safe_cert_spki(cert_der) do
     otp = :public_key.pkix_decode_cert(cert_der, :otp)
     {:ok, elem(elem(otp, 1), 7)}
-  rescue
-    _ -> :error
+  catch
+    :error, {:badmatch, {:error, {:asn1, _}}} ->
+      :error
+
+    :exit, {:asn1, _} ->
+      :error
+
+    kind, reason ->
+      Logger.warning("tls safe_cert_spki failed unexpectedly: #{kind} #{inspect(reason)}")
+      :error
   end
 
   # OTP :otp-decode shape for an EC SPKI (witnessed by the first boot of this
@@ -544,13 +560,32 @@ defmodule Smalt.TLS do
   defp safe_pem_decode(pem) do
     {:ok, :public_key.pem_decode(pem)}
   rescue
-    _ -> :error
+    ArgumentError ->
+      :error
+
+    FunctionClauseError ->
+      :error
+
+    MatchError ->
+      :error
+
+    e ->
+      Logger.warning("tls safe_pem_decode failed unexpectedly: #{Exception.message(e)}")
+      :error
   end
 
   defp safe_decode(der) do
     {:ok, :public_key.der_decode(:Certificate, der)}
-  rescue
-    _ -> :error
+  catch
+    :error, {:badmatch, {:error, {:asn1, _}}} ->
+      :error
+
+    :exit, {:asn1, _} ->
+      :error
+
+    kind, reason ->
+      Logger.warning("tls safe_decode failed unexpectedly: #{kind} #{inspect(reason)}")
+      :error
   end
 
   @doc false

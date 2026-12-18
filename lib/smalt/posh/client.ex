@@ -18,6 +18,8 @@ defmodule Smalt.Posh.Client do
 
   use GenServer
 
+  require Logger
+
   @max_frame_bytes 4 * 1024 * 1024
   @default_deadline_ms 5_000
   @initial_backoff_ms 50
@@ -302,6 +304,11 @@ defmodule Smalt.Posh.Client do
   defp safe_to_string(v) do
     {:ok, to_string(v)}
   rescue
-    _ -> :error
+    Protocol.UndefinedError ->
+      :error
+
+    e ->
+      Logger.warning("Smalt.Posh.Client.safe_to_string/1 failed unexpectedly: #{Exception.message(e)}")
+      :error
   end
 end

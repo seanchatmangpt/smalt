@@ -9,6 +9,8 @@ defmodule Smalt.Mcp.Tool.Core do
   not in this family (the router falls through to the next family).
   """
 
+  require Logger
+
   @doc """
   Input schemas for this family. `nil` for ids outside the family.
   """
@@ -134,7 +136,18 @@ defmodule Smalt.Mcp.Tool.Core do
             plane = sanitize_child_id(id)
             flatten_children(pid, depth + 1) |> Enum.map(&put_plane(&1, plane))
           catch
-            _class, _reason -> []
+            :exit, {:noproc, _} ->
+              []
+
+            :exit, :noproc ->
+              []
+
+            class, reason ->
+              Logger.warning(
+                "Smalt.Mcp.Tool.Core.flatten_children/2 failed descending into #{inspect(id)}: #{class} #{inspect(reason)}"
+              )
+
+              []
           end
         else
           []

@@ -22,6 +22,8 @@ defmodule Smalt.Powl2.HsmSigner do
 
   use GenServer
 
+  require Logger
+
   @curve_oid {1, 2, 840, 10045, 3, 1, 7}
 
   def start_link(opts \\ []) do
@@ -48,7 +50,18 @@ defmodule Smalt.Powl2.HsmSigner do
       false
     end
   rescue
-    _ -> false
+    ArgumentError ->
+      false
+
+    FunctionClauseError ->
+      false
+
+    MatchError ->
+      false
+
+    e ->
+      Logger.warning("Smalt.Powl2.HsmSigner.verify_digest/3 failed unexpectedly: #{Exception.message(e)}")
+      false
   end
 
   def public_key(pid_or_name \\ __MODULE__), do: GenServer.call(pid_or_name, :pub)

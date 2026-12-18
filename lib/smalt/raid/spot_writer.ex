@@ -436,7 +436,12 @@ defmodule Smalt.Raid.SpotWriter do
   defp preempted?(url) do
     match?({:ok, %{status: 200}}, WireHttp.request("GET", url <> @imds_path, [], <<>>, timeout: 500))
   rescue
-    _ -> false
+    e ->
+      Logger.warning(
+        "Smalt.Raid.SpotWriter.preempted?/1 unexpected error probing #{url}: #{Exception.message(e)}"
+      )
+
+      false
   catch
     # An exit from the HTTP client (e.g. a dead pool) must read as "no notice", not
     # crash the probe Task and, through its link, the writer.

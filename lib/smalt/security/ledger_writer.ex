@@ -269,7 +269,21 @@ defmodule Smalt.Security.LedgerWriter do
     {:ok, json} = safe_encode(contents)
     {:ok, hash(json)}
   rescue
-    _ -> :error
+    Protocol.UndefinedError ->
+      :error
+
+    Jason.EncodeError ->
+      :error
+
+    MatchError ->
+      :error
+
+    ArgumentError ->
+      :error
+
+    e ->
+      Logger.warning("Smalt.Security.LedgerWriter.encode_contents/1 failed unexpectedly: #{Exception.message(e)}")
+      :error
   end
 
   defp safe_encode(contents) do
