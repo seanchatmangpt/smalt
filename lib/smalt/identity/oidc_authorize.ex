@@ -573,13 +573,24 @@ defmodule Smalt.Identity.OidcAuthorize do
       if :ets.whereis(@refresh_table) == :undefined do
         # Same erts-17.1 law as OidcCodeStore: the `:heir` must be a real
         # pid (`Process.whereis(:init)`), not the `:init` atom.
-        :ets.new(@refresh_table, [
+        opts = [
           :named_table,
           :public,
           :set,
-          {:read_concurrency, true},
-          {:heir, Process.whereis(:init), nil}
-        ])
+          {:read_concurrency, true}
+        ]
+
+        opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []} | opts]
+            _ -> opts
+          end
+
+        try do
+          :ets.new(@refresh_table, opts)
+        rescue
+          ArgumentError -> :ok
+        end
       end
     end)
 

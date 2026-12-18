@@ -2826,6 +2826,12 @@ defmodule Smalt.DataPlane.Cosmos do
             do: [{:write_concurrency, :auto}],
             else: []
 
+        heir =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
         :ets.new(
           :smalt_cosmos_ru,
           List.flatten([
@@ -2840,7 +2846,7 @@ defmodule Smalt.DataPlane.Cosmos do
             # to a fresh window every request). Heir to :init makes it
             # node-permanent; the ArgumentError rescue keeps the create race
             # fail-safe.
-            {:heir, Process.whereis(:init), []}
+            heir
           ])
         )
       rescue

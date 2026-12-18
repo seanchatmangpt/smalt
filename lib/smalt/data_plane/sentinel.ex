@@ -98,8 +98,17 @@ defmodule Smalt.DataPlane.Sentinel do
       table = :smalt_sentinel_forensic
 
       if :ets.info(table) == :undefined do
+        heir =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
         try do
-          :ets.new(table, [:named_table, :public, :ordered_set, write_concurrency: true])
+          :ets.new(
+            table,
+            heir ++ [:named_table, :public, :ordered_set, write_concurrency: true]
+          )
         rescue
           ArgumentError -> :ok
         end

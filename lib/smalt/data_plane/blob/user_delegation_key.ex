@@ -14,15 +14,24 @@ defmodule Smalt.DataPlane.Blob.UserDelegationKey do
 
   def ensure_table do
     if :ets.info(@table) == :undefined do
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
       try do
-        :ets.new(@table, [
-          :set,
-          :public,
-          :named_table,
-          {:heir, Process.whereis(:init), nil},
-          read_concurrency: true,
-          write_concurrency: true
-        ])
+        :ets.new(
+          @table,
+          heir ++
+            [
+              :set,
+              :public,
+              :named_table,
+              read_concurrency: true,
+              write_concurrency: true
+            ]
+        )
       rescue
         ArgumentError -> :ok
       end

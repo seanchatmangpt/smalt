@@ -20,23 +20,31 @@ defmodule Smalt.Policy.Store do
   def ensure_tables do
     for table <- [:smalt_policy, :smalt_rbac] do
       if :ets.info(table) == :undefined do
+        heir_opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
         try do
-          :ets.new(table, [
-            :named_table,
-            :public,
-            :set,
-            {:read_concurrency, true},
-            {:write_concurrency, true},
-            # Shadow-table law (PW lane, wire witness 2026-10-19): these tables
-            # are NOT in Store's boot list (StoreTables.shadow_tables), so the
-            # first creator can be a Bandit request task — without an heir the
-            # table DIES with that request process and every later request sees
-            # a fresh store (witnessed: PUT 201 then GET 404 on the same beam).
-            # Heir to :init (permanent, node-local) makes the table outlive its
-            # creator; ensure_tables' ArgumentError rescue keeps the create race
-            # fail-safe when several requests race the first insert.
-            {:heir, Process.whereis(:init), []}
-          ])
+          :ets.new(
+            table,
+            [
+              :named_table,
+              :public,
+              :set,
+              {:read_concurrency, true},
+              {:write_concurrency, true}
+              # Shadow-table law (PW lane, wire witness 2026-10-19): these tables
+              # are NOT in Store's boot list (StoreTables.shadow_tables), so the
+              # first creator can be a Bandit request task — without an heir the
+              # table DIES with that request process and every later request sees
+              # a fresh store (witnessed: PUT 201 then GET 404 on the same beam).
+              # Heir to :init (permanent, node-local) makes the table outlive its
+              # creator; ensure_tables' ArgumentError rescue keeps the create race
+              # fail-safe when several requests race the first insert.
+            ] ++ heir_opts
+          )
         rescue
           ArgumentError -> :ok
         end

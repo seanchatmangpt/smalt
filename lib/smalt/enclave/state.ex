@@ -106,8 +106,10 @@ defmodule Smalt.Enclave.State do
   Raises on any delete that is not 200/202, on a non-terminal LRO, or on a
   post-delete GET that is not 404. Fail-closed.
   """
-  @spec destroy(map()) :: %{deleted: [map()], residue: %{atom() => [term()]}}
-  def destroy(outcome) when is_map(outcome) do
+  @spec destroy(map(), keyword()) :: %{deleted: [map()], residue: %{atom() => [term()]}}
+  def destroy(outcome, opts \\ []) when is_map(outcome) and is_list(opts) do
+    wait = Keyword.get(opts, :wait, &default_wait/1)
+
     ordered =
       outcome
       |> Enum.map(fn {label, term} ->
@@ -117,7 +119,7 @@ defmodule Smalt.Enclave.State do
 
     deleted =
       for e <- ordered do
-        delete_one(e)
+        delete_one(e, wait)
       end
 
     # NFR-3: reclaim this lifecycle's terminal operation rows through the
@@ -143,7 +145,7 @@ defmodule Smalt.Enclave.State do
     %{deleted: deleted, residue: residue()}
   end
 
-  defp delete_one(e) do
+  defp delete_one(e, wait) do
     conn = dispatch(:delete, e.id, api_version(e.type))
     status = conn.status
 
@@ -152,7 +154,7 @@ defmodule Smalt.Enclave.State do
     end
 
     lro_terminal =
-      if status == 202, do: poll_lro(conn), else: nil
+      if status == 202, do: poll_lro(conn, wait), else: nil
 
     final_status = get_status(e.id, e.type)
 
@@ -163,11 +165,11 @@ defmodule Smalt.Enclave.State do
     %{label: e.label, id: e.id, status: status, lro_terminal: lro_terminal, verified: true}
   end
 
-  defp poll_lro(delete_conn) do
+  defp poll_lro(delete_conn, wait) do
     [loc] = resp_headers(delete_conn, "location")
     deadline = System.monotonic_time(:millisecond) + @lro_deadline_ms
 
-    case poll_loop(loc, @lro_poll_max, deadline) do
+    case poll_loop(loc, @lro_poll_max, deadline, wait) do
       {:error, {:lro_timeout, _} = err} ->
         raise "destroy: LRO never reached terminal: #{inspect(err)}"
 
@@ -176,25 +178,32 @@ defmodule Smalt.Enclave.State do
     end
   end
 
-  defp poll_loop(_loc, 0, _deadline), do: {:error, {:lro_timeout, :attempt_cap}}
+  defp poll_loop(_loc, 0, _deadline, _wait), do: {:error, {:lro_timeout, :attempt_cap}}
 
-  defp poll_loop(loc, n, deadline) do
+  defp poll_loop(loc, n, deadline, wait) do
     if System.monotonic_time(:millisecond) >= deadline do
       {:error, {:lro_timeout, :deadline}}
     else
-      poll_step(loc, n, deadline)
+      poll_step(loc, n, deadline, wait)
     end
   end
 
-  defp poll_step(loc, n, deadline) do
+  defp poll_step(loc, n, deadline, wait) do
     conn = plain_request(:get, loc)
-    # SLEEP-CLASS: POLL-STEP (bounded by @lro_poll_max; observable = LRO location status; redesign: see
-    # docs/jira/v26.10.18/rewrite-drafts/lib-redesign-wasm-lro.md). Fixed
-    # 2026-10-18: predicate was inverted (slept AFTER terminal, polled hot
-    # on 202 InProgress); sleep now covers only the still-InProgress step.
-    # SLEEP-CLASS: POLL-STEP
-    if conn.status == 202, do: Process.sleep(@lro_poll_ms)
-    if conn.status == 202, do: poll_loop(loc, n - 1, deadline), else: conn.status
+
+    if conn.status == 202 do
+      wait.(@lro_poll_ms)
+      poll_loop(loc, n - 1, deadline, wait)
+    else
+      conn.status
+    end
+  end
+
+  defp default_wait(ms) do
+    receive do
+    after
+      ms -> :ok
+    end
   end
 
   # ===========================================================================

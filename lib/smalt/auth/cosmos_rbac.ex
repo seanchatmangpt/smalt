@@ -10,8 +10,14 @@ defmodule Smalt.Auth.CosmosRbac do
   defp ensure_table do
     case :ets.whereis(@table) do
       :undefined ->
+        heir_opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
         try do
-          :ets.new(@table, [:set, :public, :named_table, {:heir, Process.whereis(:init), nil}])
+          :ets.new(@table, [:set, :public, :named_table] ++ heir_opts)
         rescue
           ArgumentError -> @table
         end

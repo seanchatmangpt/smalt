@@ -541,15 +541,24 @@ defmodule Smalt.DataPlane.KeyVault.Keys do
   @doc false
   def ensure_deleted_table do
     if :ets.info(@deleted_table) == :undefined do
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
       try do
-        :ets.new(@deleted_table, [
-          :ordered_set,
-          :public,
-          :named_table,
-          {:read_concurrency, true},
-          {:write_concurrency, true},
-          {:heir, Process.whereis(:init), []}
-        ])
+        :ets.new(
+          @deleted_table,
+          heir ++
+            [
+              :ordered_set,
+              :public,
+              :named_table,
+              {:read_concurrency, true},
+              {:write_concurrency, true}
+            ]
+        )
       rescue
         ArgumentError -> :ok
       end

@@ -17,13 +17,26 @@ defmodule Smalt.DataPlane.BlobCors do
   @doc "Ensure the CORS rules table exists (`:heir` 3-tuple — shadow-table law)."
   def ensure_table do
     if :ets.info(@table) == :undefined do
-      :ets.new(@table, [
-        :set,
-        :named_table,
-        :public,
-        {:heir, Process.whereis(:init), []},
-        read_concurrency: true
-      ])
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @table,
+          heir ++
+            [
+              :set,
+              :named_table,
+              :public,
+              read_concurrency: true
+            ]
+        )
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok

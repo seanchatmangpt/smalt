@@ -35,14 +35,23 @@ defmodule Smalt.DataPlane.BlobSoftDelete do
   # table as the outcome. Never a crash on the request path.
   defp ensure_table(name) do
     if :ets.info(name) == :undefined do
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
       try do
-        :ets.new(name, [
-          :set,
-          :named_table,
-          :public,
-          {:heir, Process.whereis(:init), []},
-          read_concurrency: true
-        ])
+        :ets.new(
+          name,
+          heir ++
+            [
+              :set,
+              :named_table,
+              :public,
+              read_concurrency: true
+            ]
+        )
       rescue
         ArgumentError -> :ok
       end
@@ -338,13 +347,26 @@ defmodule Smalt.DataPlane.BlobSoftDelete do
 
   defp ensure_props_table do
     if :ets.info(@props_table) == :undefined do
-      :ets.new(@props_table, [
-        :set,
-        :named_table,
-        :public,
-        {:heir, Process.whereis(:init), []},
-        read_concurrency: true
-      ])
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @props_table,
+          heir ++
+            [
+              :set,
+              :named_table,
+              :public,
+              read_concurrency: true
+            ]
+        )
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok

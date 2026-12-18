@@ -325,6 +325,12 @@ defmodule Smalt.DataPlane.ApimGateway do
 
   defp rate_table do
     if :ets.info(@rate_table) == :undefined do
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
       try do
         # Mirrors the ARM-wide throttle's table law (router.ex rate_table/0):
         # the first creator is a request task — without an heir the counter
@@ -332,14 +338,17 @@ defmodule Smalt.DataPlane.ApimGateway do
         # table mid-window. Heir to :init (permanent, node-local) makes the
         # window survive its creator; the ArgumentError rescue keeps the
         # create race fail-safe.
-        :ets.new(@rate_table, [
-          :named_table,
-          :public,
-          :set,
-          {:read_concurrency, true},
-          {:write_concurrency, true},
-          {:heir, Process.whereis(:init), []}
-        ])
+        :ets.new(
+          @rate_table,
+          heir ++
+            [
+              :named_table,
+              :public,
+              :set,
+              {:read_concurrency, true},
+              {:write_concurrency, true}
+            ]
+        )
       rescue
         ArgumentError -> :ok
       end

@@ -278,7 +278,7 @@ defmodule Smalt.RuntimeContracts do
     |> Module.split()
     |> List.last()
     |> Macro.underscore()
-    |> String.to_atom()
+    |> String.to_existing_atom()
   rescue
     _ -> {:error, :bad_name}
   end

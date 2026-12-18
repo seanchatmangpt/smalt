@@ -340,13 +340,27 @@ defmodule Smalt.DataPlane.Blob.Core do
   @doc false
   def ensure_block_table do
     if :ets.info(@block_table) == :undefined do
-      :ets.new(@block_table, [
-        :set,
-        :public,
-        :named_table,
-        read_concurrency: true,
-        write_concurrency: true
-      ])
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @block_table,
+          heir ++
+            [
+              :set,
+              :public,
+              :named_table,
+              read_concurrency: true,
+              write_concurrency: true
+            ]
+        )
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok
@@ -872,7 +886,20 @@ defmodule Smalt.DataPlane.Blob.Core do
   @doc false
   def ensure_snapshot_table do
     if :ets.info(@snapshot_table) == :undefined do
-      :ets.new(@snapshot_table, [:set, :named_table, :public, read_concurrency: true])
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @snapshot_table,
+          heir ++ [:set, :named_table, :public, read_concurrency: true]
+        )
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok

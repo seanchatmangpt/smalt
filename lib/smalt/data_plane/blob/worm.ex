@@ -806,13 +806,27 @@ defmodule Smalt.DataPlane.Blob.Worm do
   @doc false
   def ensure_policy_table do
     if :ets.info(@policy_table) == :undefined do
-      :ets.new(@policy_table, [
-        :set,
-        :public,
-        :named_table,
-        read_concurrency: true,
-        write_concurrency: true
-      ])
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @policy_table,
+          heir ++
+            [
+              :set,
+              :public,
+              :named_table,
+              read_concurrency: true,
+              write_concurrency: true
+            ]
+        )
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok

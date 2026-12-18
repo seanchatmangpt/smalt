@@ -20,6 +20,7 @@ defmodule Smalt.TaxSanctions.Http do
               signed_on capacity treaty_country lob_qualified treaty_rate_pct)a
   @seller_keys ~w(name tin vat residence listings activities quarterly_consideration_cents fees_cents)a
   @entry_keys ~w(id name aliases program)a
+  @tin_types %{"ssn" => :ssn, "ein" => :ein}
 
   post "/tin-match" do
     with {:ok, name} <- str(conn, "name"),
@@ -152,8 +153,11 @@ defmodule Smalt.TaxSanctions.Http do
   end
 
   defp registry(%{} = r) do
-    for {tin, %{"name" => n, "type" => t}} <- r, t in ["ssn", "ein"], is_binary(n), into: %{} do
-      {tin, %{name: n, type: String.to_atom(t)}}
+    for {tin, %{"name" => n, "type" => t}} <- r,
+        {:ok, type} <- [Map.fetch(@tin_types, t)],
+        is_binary(n),
+        into: %{} do
+      {tin, %{name: n, type: type}}
     end
   end
 

@@ -34,14 +34,27 @@ defmodule Smalt.AppConfigRevisions do
   @spec ensure_table() :: :ok
   def ensure_table do
     if :ets.info(@table) == :undefined do
-      :ets.new(@table, [
-        :ordered_set,
-        :public,
-        :named_table,
-        {:heir, Process.whereis(:init), []},
-        read_concurrency: true,
-        write_concurrency: true
-      ])
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @table,
+          heir ++
+            [
+              :ordered_set,
+              :public,
+              :named_table,
+              read_concurrency: true,
+              write_concurrency: true
+            ]
+        )
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok

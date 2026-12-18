@@ -644,12 +644,12 @@ defmodule Smalt.Messaging.EventHubs do
 
     defp reap_or_take(name, holder, attempts) do
       if rogue_holder?(holder) do
+        ref = Process.monitor(holder)
         Process.exit(holder, :kill)
-        :ok = await_name_released(holder)
-        # Small post-kill settle: a concurrent lazy caller may re-mint in
-        # the registration gap; re-check and re-reap (bounded).
-        # SLEEP-CLASS: POLL-STEP — bounded settle between reclaim attempts.
-        Process.sleep(5)
+        :ok = await_name_released(holder, ref)
+        # Yield once so any concurrent lazy caller re-minting in the
+        # registration gap is visible on the next start attempt (bounded).
+        :erlang.yield()
 
         case GenServer.start_link(__MODULE__, :ok, name: name) do
           {:error, {:already_started, next}} when is_pid(next) ->
@@ -663,26 +663,15 @@ defmodule Smalt.Messaging.EventHubs do
       end
     end
 
-    defp await_name_released(dead_pid) do
-      deadline = System.monotonic_time(:millisecond) + 1_000
-
-      retry = fn
-        retry ->
-          if Process.whereis(@name) in [nil, dead_pid] do
-            :ok
-          else
-            if System.monotonic_time(:millisecond) < deadline do
-              # SLEEP-CLASS: POLL-STEP — bounded poll awaiting name release
-              # after the rogue-holder kill (1 s deadline).
-              Process.sleep(5)
-              retry.(retry)
-            else
-              :timeout
-            end
-          end
+    defp await_name_released(dead_pid, ref) do
+      receive do
+        {:DOWN, ^ref, :process, ^dead_pid, _reason} ->
+          :ok
+      after
+        1_000 ->
+          Process.demonitor(ref, [:flush])
+          :timeout
       end
-
-      retry.(retry)
     end
 
     # True when the holder was NOT minted by the current IntegrationSupervisor.

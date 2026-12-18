@@ -49,15 +49,24 @@ defmodule Smalt.DataPlane.AppConfigSnapshots do
       # PUT /snapshots 201 then GET /snapshots/:name 404 on the same beam).
       # Heir to :init (permanent, node-local) makes the table outlive its
       # creator; the ArgumentError rescue keeps the create race fail-safe.
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
       try do
-        :ets.new(@table, [
-          :set,
-          :public,
-          :named_table,
-          {:read_concurrency, true},
-          {:write_concurrency, true},
-          {:heir, Process.whereis(:init), []}
-        ])
+        :ets.new(
+          @table,
+          heir ++
+            [
+              :set,
+              :public,
+              :named_table,
+              {:read_concurrency, true},
+              {:write_concurrency, true}
+            ]
+        )
       rescue
         ArgumentError -> :ok
       end

@@ -68,7 +68,11 @@ defmodule Smalt.DataPlane.AzureCache do
   @default_account "default"
   @default_subscription "00000000-0000-0000-0000-000000000000"
   @registry_table :smalt_azure_cache
-  @cache_prefix "smalt_azure_cache_"
+  @shared_cache :smalt_azure_cache_shared
+  @static_caches %{
+    "default" => :smalt_azure_cache_default,
+    "s3acct" => :smalt_azure_cache_s3acct
+  }
 
   @wrongtype "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
   @not_integer "-ERR value is not an integer or out of range\r\n"
@@ -81,9 +85,13 @@ defmodule Smalt.DataPlane.AzureCache do
   def default_account, do: @default_account
 
   @doc """
-  The named Cachex instance for `account`. Accounts are validated
-  (`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`) before becoming atoms — the namespace
-  is bounded by that charset + length cap (no unbounded atom creation).
+  The named Cachex instance for `account`.
+
+  Accounts are validated (`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`). To avoid
+  unbounded atom creation, this function never calls `String.to_atom/1`:
+  known static accounts resolve to their compile-time atom names, and all
+  other valid accounts share the bounded `#{inspect(@shared_cache)}` instance
+  with keyspace isolation via `{account_downcased, key}` composite keys.
   """
   def cache_name(account) when is_binary(account) do
     unless valid_account?(account) do
@@ -92,7 +100,7 @@ defmodule Smalt.DataPlane.AzureCache do
               "(must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$)"
     end
 
-    String.to_atom(@cache_prefix <> String.downcase(account))
+    Map.get(@static_caches, String.downcase(account), @shared_cache)
   end
 
   @doc """
@@ -221,8 +229,8 @@ defmodule Smalt.DataPlane.AzureCache do
 
   # -- Strings ------------------------------------------------------------------
 
-  defp dispatch(_account, cache, "SET", [k, v]) do
-    case Cachex.put(cache, k, {:string, v}) do
+  defp dispatch(account, cache, "SET", [k, v]) do
+    case Cachex.put(cache, cache_key(account, k), {:string, v}) do
       {:ok, true} -> resp_simple("OK")
       {:error, reason} -> resp_error("ERR set failed: #{inspect(reason)}")
     end
@@ -234,15 +242,17 @@ defmodule Smalt.DataPlane.AzureCache do
   # Parses a bounded option tail (NX / XX / EX n / PX n) over the base put;
   # NX with an existing key answers the faithful RESP2 nil bulk. EX/PX
   # semantics match EXPIRE: wire seconds/millis -> Cachex milliseconds.
-  defp dispatch(_account, cache, "SET", [k, v | opts]) when opts != [] do
+  defp dispatch(account, cache, "SET", [k, v | opts]) when opts != [] do
+    ck = cache_key(account, k)
+
     case parse_set_opts(opts, false, nil) do
       {:ok, nx?, millis} ->
         cond do
-          nx? and Cachex.exists?(cache, k) == {:ok, true} ->
+          nx? and Cachex.exists?(cache, ck) == {:ok, true} ->
             resp_bulk(nil)
 
           true ->
-            case Cachex.put(cache, k, {:string, v}, expire: millis) do
+            case Cachex.put(cache, ck, {:string, v}, expire: millis) do
               {:ok, true} -> resp_simple("OK")
               {:error, reason} -> resp_error("ERR set failed: #{inspect(reason)}")
             end
@@ -276,8 +286,8 @@ defmodule Smalt.DataPlane.AzureCache do
 
   defp dispatch(_account, _cache, "SET", _), do: wrong_arity("set")
 
-  defp dispatch(_account, cache, "GET", [k]) do
-    case Cachex.get(cache, k) do
+  defp dispatch(account, cache, "GET", [k]) do
+    case Cachex.get(cache, cache_key(account, k)) do
       {:ok, nil} -> resp_bulk(nil)
       {:ok, {:string, v}} -> resp_bulk(v)
       # Cachex.incr/4's native untagged integer (see incr_decr) renders as the
@@ -290,10 +300,11 @@ defmodule Smalt.DataPlane.AzureCache do
 
   defp dispatch(_account, _cache, "GET", _), do: wrong_arity("get")
 
-  defp dispatch(_account, cache, "DEL", keys) when keys != [] do
+  defp dispatch(account, cache, "DEL", keys) when keys != [] do
     count =
       Enum.count(keys, fn k ->
-        match?({:ok, true}, Cachex.exists?(cache, k)) and match?({:ok, true}, Cachex.del(cache, k))
+        ck = cache_key(account, k)
+        match?({:ok, true}, Cachex.exists?(cache, ck)) and match?({:ok, true}, Cachex.del(cache, ck))
       end)
 
     resp_int(count)
@@ -301,8 +312,12 @@ defmodule Smalt.DataPlane.AzureCache do
 
   defp dispatch(_account, _cache, "DEL", _), do: wrong_arity("del")
 
-  defp dispatch(_account, cache, "EXISTS", keys) when keys != [] do
-    count = Enum.count(keys, fn k -> match?({:ok, true}, Cachex.exists?(cache, k)) end)
+  defp dispatch(account, cache, "EXISTS", keys) when keys != [] do
+    count =
+      Enum.count(keys, fn k ->
+        match?({:ok, true}, Cachex.exists?(cache, cache_key(account, k)))
+      end)
+
     resp_int(count)
   end
 
@@ -311,10 +326,10 @@ defmodule Smalt.DataPlane.AzureCache do
   # EXPIRE key seconds — Cachex.expire is millisecond; non-positive evicts
   # immediately (matches Redis: an expired-away key answers 1). Missing key
   # answers 0 (Cachex.expire -> {:ok, false}).
-  defp dispatch(_account, cache, "EXPIRE", [k, seconds]) do
+  defp dispatch(account, cache, "EXPIRE", [k, seconds]) do
     case parse_int(seconds) do
       {:ok, s} ->
-        case Cachex.expire(cache, k, s * 1000) do
+        case Cachex.expire(cache, cache_key(account, k), s * 1000) do
           {:ok, true} -> resp_int(1)
           {:ok, false} -> resp_int(0)
           {:error, reason} -> resp_error("ERR expire failed: #{inspect(reason)}")
@@ -329,13 +344,15 @@ defmodule Smalt.DataPlane.AzureCache do
 
   # TTL key — -2 missing / -1 no expiry / remaining seconds (faithful Redis
   # truncation: div of the remaining milliseconds).
-  defp dispatch(_account, cache, "TTL", [k]) do
-    case Cachex.exists?(cache, k) do
+  defp dispatch(account, cache, "TTL", [k]) do
+    ck = cache_key(account, k)
+
+    case Cachex.exists?(cache, ck) do
       {:ok, false} ->
         resp_int(-2)
 
       {:ok, true} ->
-        case Cachex.ttl(cache, k) do
+        case Cachex.ttl(cache, ck) do
           {:ok, nil} -> resp_int(-1)
           {:ok, ms} -> resp_int(div(ms, 1000))
           {:error, reason} -> resp_error("ERR ttl failed: #{inspect(reason)}")
@@ -351,27 +368,27 @@ defmodule Smalt.DataPlane.AzureCache do
   # INCR/DECR — atomic via Cachex.incr/decr (amount ±1, :default 0 for a
   # missing key). A non-integer string value answers the exact Redis -ERR;
   # a structured (list/set/hash) entry answers WRONGTYPE.
-  defp dispatch(_account, cache, "INCR", [k]), do: incr_decr(cache, k, 1)
+  defp dispatch(account, cache, "INCR", [k]), do: incr_decr(cache, cache_key(account, k), 1)
   defp dispatch(_account, _cache, "INCR", _), do: wrong_arity("incr")
-  defp dispatch(_account, cache, "DECR", [k]), do: incr_decr(cache, k, -1)
+  defp dispatch(account, cache, "DECR", [k]), do: incr_decr(cache, cache_key(account, k), -1)
   defp dispatch(_account, _cache, "DECR", _), do: wrong_arity("decr")
 
   # -- Lists / sets / hashes (whole-structure Cachex values + row locking) ------
 
-  defp dispatch(_account, cache, "LPUSH", [k | vals]) when vals != [],
-    do: list_push(cache, k, vals, :left)
+  defp dispatch(account, cache, "LPUSH", [k | vals]) when vals != [],
+    do: list_push(cache, cache_key(account, k), vals, :left)
 
   defp dispatch(_account, _cache, "LPUSH", _), do: wrong_arity("lpush")
 
-  defp dispatch(_account, cache, "RPUSH", [k | vals]) when vals != [],
-    do: list_push(cache, k, vals, :right)
+  defp dispatch(account, cache, "RPUSH", [k | vals]) when vals != [],
+    do: list_push(cache, cache_key(account, k), vals, :right)
 
   defp dispatch(_account, _cache, "RPUSH", _), do: wrong_arity("rpush")
 
-  defp dispatch(_account, cache, "LRANGE", [k, start, stop]) do
+  defp dispatch(account, cache, "LRANGE", [k, start, stop]) do
     with {:ok, s} <- parse_int(start),
          {:ok, e} <- parse_int(stop) do
-      case Cachex.get(cache, k) do
+      case Cachex.get(cache, cache_key(account, k)) do
         {:ok, nil} -> resp_array([])
         {:ok, {:azure_list, list}} -> resp_array(lrange(list, s, e))
         {:ok, _other} -> wrongtype()
@@ -384,13 +401,13 @@ defmodule Smalt.DataPlane.AzureCache do
 
   defp dispatch(_account, _cache, "LRANGE", _), do: wrong_arity("lrange")
 
-  defp dispatch(_account, cache, "SADD", [k | members]) when members != [],
-    do: set_add(cache, k, members)
+  defp dispatch(account, cache, "SADD", [k | members]) when members != [],
+    do: set_add(cache, cache_key(account, k), members)
 
   defp dispatch(_account, _cache, "SADD", _), do: wrong_arity("sadd")
 
-  defp dispatch(_account, cache, "SMEMBERS", [k]) do
-    case Cachex.get(cache, k) do
+  defp dispatch(account, cache, "SMEMBERS", [k]) do
+    case Cachex.get(cache, cache_key(account, k)) do
       {:ok, nil} -> resp_array([])
       {:ok, {:azure_set, set}} -> resp_array(Enum.sort(MapSet.to_list(set)))
       {:ok, _other} -> wrongtype()
@@ -400,17 +417,17 @@ defmodule Smalt.DataPlane.AzureCache do
 
   defp dispatch(_account, _cache, "SMEMBERS", _), do: wrong_arity("smembers")
 
-  defp dispatch(_account, cache, "HSET", [k | field_vals]) do
+  defp dispatch(account, cache, "HSET", [k | field_vals]) do
     case field_vals |> Enum.chunk_every(2) |> pairs_or_incomplete() do
-      {:ok, pairs} -> hash_set(cache, k, pairs)
+      {:ok, pairs} -> hash_set(cache, cache_key(account, k), pairs)
       :incomplete -> wrong_arity("hset")
     end
   end
 
   defp dispatch(_account, _cache, "HSET", _), do: wrong_arity("hset")
 
-  defp dispatch(_account, cache, "HGET", [k, field]) do
-    case Cachex.get(cache, k) do
+  defp dispatch(account, cache, "HGET", [k, field]) do
+    case Cachex.get(cache, cache_key(account, k)) do
       {:ok, nil} -> resp_bulk(nil)
       {:ok, {:azure_hash, map}} -> resp_bulk(Map.get(map, field))
       {:ok, _other} -> wrongtype()
@@ -420,8 +437,8 @@ defmodule Smalt.DataPlane.AzureCache do
 
   defp dispatch(_account, _cache, "HGET", _), do: wrong_arity("hget")
 
-  defp dispatch(_account, cache, "HGETALL", [k]) do
-    case Cachex.get(cache, k) do
+  defp dispatch(account, cache, "HGETALL", [k]) do
+    case Cachex.get(cache, cache_key(account, k)) do
       {:ok, nil} ->
         resp_array([])
 
@@ -447,8 +464,8 @@ defmodule Smalt.DataPlane.AzureCache do
 
   # -- Keyspace enumeration ------------------------------------------------------
 
-  defp dispatch(_account, cache, "KEYS", [pattern]) do
-    case keys_matching(cache, pattern) do
+  defp dispatch(account, cache, "KEYS", [pattern]) do
+    case keys_matching(account, cache, pattern) do
       {:matched, found} -> resp_array(found)
       error -> error
     end
@@ -458,10 +475,10 @@ defmodule Smalt.DataPlane.AzureCache do
 
   # SCAN cursor [MATCH pattern] [COUNT n] — single-bucket simple form: every
   # cursor is answered with the full matching page and cursor "0" back.
-  defp dispatch(_account, cache, "SCAN", [cursor | opts]) when is_binary(cursor) do
+  defp dispatch(account, cache, "SCAN", [cursor | opts]) when is_binary(cursor) do
     {pattern, _count} = parse_scan_opts(opts, nil, nil)
 
-    case keys_matching(cache, pattern || "*") do
+    case keys_matching(account, cache, pattern || "*") do
       {:matched, found} -> resp_array(["0" | found])
       error -> error
     end
@@ -699,7 +716,11 @@ defmodule Smalt.DataPlane.AzureCache do
 
   @max_glob_bytes 4096
 
-  defp keys_matching(cache, pattern) do
+  defp cache_key(account, key), do: {String.downcase(account), key}
+
+  defp keys_matching(account, cache, pattern) do
+    account_key = String.downcase(account)
+
     case Cachex.keys(cache) do
       {:ok, keys} ->
         if byte_size(pattern) > @max_glob_bytes do
@@ -707,7 +728,10 @@ defmodule Smalt.DataPlane.AzureCache do
         else
           {:matched,
            keys
-           |> Enum.filter(&is_binary/1)
+           |> Enum.flat_map(fn
+             {^account_key, k} when is_binary(k) -> [k]
+             _other -> []
+           end)
            |> Enum.filter(&glob_match?(pattern, &1))
            |> Enum.sort()}
         end

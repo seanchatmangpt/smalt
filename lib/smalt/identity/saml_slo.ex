@@ -56,18 +56,25 @@ defmodule Smalt.Identity.SamlSlo do
   @spec ensure_table() :: :ok
   def ensure_table do
     if :ets.info(@table) == :undefined do
+      opts = [
+        :named_table,
+        :public,
+        :set,
+        {:read_concurrency, true},
+        {:write_concurrency, true}
+      ]
+
+      # Shadow-table law: NOT in Store's boot list, so the first creator
+      # can be a Bandit request task — heir to :init keeps the table
+      # node-permanent.
+      opts =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []} | opts]
+          _ -> opts
+        end
+
       try do
-        :ets.new(@table, [
-          :named_table,
-          :public,
-          :set,
-          {:read_concurrency, true},
-          {:write_concurrency, true},
-          # Shadow-table law: NOT in Store's boot list, so the first creator
-          # can be a Bandit request task — heir to :init keeps the table
-          # node-permanent.
-          {:heir, Process.whereis(:init), []}
-        ])
+        :ets.new(@table, opts)
       rescue
         ArgumentError -> :ok
       end

@@ -260,15 +260,24 @@ defmodule Smalt.DataPlane.TableStorage do
   end
 
   defp ensure_tables do
+    heir =
+      case Process.whereis(:init) do
+        init when is_pid(init) -> [{:heir, init, []}]
+        _ -> []
+      end
+
     if :ets.info(@tables_table) == :undefined do
       try do
-        :ets.new(@tables_table, [
-          :named_table,
-          :public,
-          :set,
-          {:read_concurrency, true},
-          {:heir, Process.whereis(:init), []}
-        ])
+        :ets.new(
+          @tables_table,
+          heir ++
+            [
+              :named_table,
+              :public,
+              :set,
+              {:read_concurrency, true}
+            ]
+        )
       rescue
         ArgumentError -> :ok
       end
@@ -276,13 +285,16 @@ defmodule Smalt.DataPlane.TableStorage do
 
     if :ets.info(@entities_table) == :undefined do
       try do
-        :ets.new(@entities_table, [
-          :named_table,
-          :public,
-          :set,
-          {:read_concurrency, true},
-          {:heir, Process.whereis(:init), []}
-        ])
+        :ets.new(
+          @entities_table,
+          heir ++
+            [
+              :named_table,
+              :public,
+              :set,
+              {:read_concurrency, true}
+            ]
+        )
       rescue
         ArgumentError -> :ok
       end

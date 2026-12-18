@@ -124,13 +124,26 @@ defmodule Smalt.DataPlane.CosmosConsistency do
 
   defp ensure_table do
     if :ets.info(@table) == :undefined do
-      :ets.new(@table, [
-        :set,
-        :named_table,
-        :public,
-        {:read_concurrency, true},
-        {:heir, Process.whereis(:init), []}
-      ])
+      heir =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @table,
+          heir ++
+            [
+              :set,
+              :named_table,
+              :public,
+              {:read_concurrency, true}
+            ]
+        )
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok

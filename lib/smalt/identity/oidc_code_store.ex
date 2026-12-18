@@ -141,13 +141,24 @@ defmodule Smalt.Identity.OidcCodeStore do
         # `{:heir, :init, nil}` (atom shorthand) is refused by erts-17.1
         # option validation ("invalid options"); the same semantics — heir
         # to the init process — hold by handing the real pid.
-        :ets.new(@table, [
+        opts = [
           :named_table,
           :public,
           :set,
-          {:read_concurrency, true},
-          {:heir, Process.whereis(:init), nil}
-        ])
+          {:read_concurrency, true}
+        ]
+
+        opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []} | opts]
+            _ -> opts
+          end
+
+        try do
+          :ets.new(@table, opts)
+        rescue
+          ArgumentError -> :ok
+        end
       end
     end)
 

@@ -543,8 +543,16 @@ defmodule Smalt.Identity.OidcIdp do
   defp ensure_clients_table do
     case :ets.whereis(@clients_table) do
       :undefined ->
+        opts = [:set, :public, :named_table]
+
+        opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []} | opts]
+            _ -> opts
+          end
+
         try do
-          :ets.new(@clients_table, [:set, :public, :named_table, {:heir, Process.whereis(:init), nil}])
+          :ets.new(@clients_table, opts)
         rescue
           ArgumentError -> @clients_table
         end

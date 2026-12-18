@@ -52,15 +52,24 @@ defmodule Smalt.DataPlane.CosmosAuthz do
   def ensure_tables do
     for t <- [@users_table, @perms_table, @tokens_table] do
       if :ets.info(t) == :undefined do
+        heir =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []}]
+            _ -> []
+          end
+
         try do
-          :ets.new(t, [
-            :set,
-            :public,
-            :named_table,
-            {:heir, Process.whereis(:init), []},
-            read_concurrency: true,
-            write_concurrency: true
-          ])
+          :ets.new(
+            t,
+            heir ++
+              [
+                :set,
+                :public,
+                :named_table,
+                read_concurrency: true,
+                write_concurrency: true
+              ]
+          )
         rescue
           ArgumentError -> :ok
         end

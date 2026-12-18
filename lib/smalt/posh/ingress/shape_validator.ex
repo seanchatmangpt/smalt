@@ -496,18 +496,34 @@ defmodule Smalt.Posh.Ingress.ShapeValidator do
           ["type" | Enum.map(props, & &1.key)] ++ Enum.map(Map.get(shape, :ignored, []), & &1)
         ),
       banned: MapSet.new(for(p <- props, p.max == 0, do: p.key)),
-      required: for(p <- props, is_integer(p.min) and p.min >= 1, do: String.to_atom(p.key)),
+      required:
+        for(p <- props, is_integer(p.min) and p.min >= 1, do: existing_prop_atom!(p.key)),
       types:
-        for(p <- props, p.datatype == :string, into: %{}, do: {String.to_atom(p.key), :string}),
+        for(
+          p <- props,
+          p.datatype == :string,
+          into: %{},
+          do: {existing_prop_atom!(p.key), :string}
+        ),
       class_checks:
         props
         |> Enum.filter(& &1.class)
         |> Map.new(fn p ->
           # Fail-closed: a class with zero compiled individuals yields an
           # EMPTY MapSet — Admission refuses every value for it.
-          {String.to_atom(p.key), MapSet.new(Map.get(@individuals, p.class) || MapSet.new())}
+          {existing_prop_atom!(p.key),
+           MapSet.new(Map.get(@individuals, p.class) || MapSet.new())}
         end)
     }
+  end
+
+  defp existing_prop_atom!(key) when is_atom(key), do: key
+
+  defp existing_prop_atom!(key) when is_binary(key) do
+    String.to_existing_atom(key)
+  rescue
+    ArgumentError ->
+      raise ParseError, message: "unknown shape property key #{inspect(key)}"
   end
 
   @doc """

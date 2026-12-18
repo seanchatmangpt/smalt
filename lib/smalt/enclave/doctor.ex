@@ -245,9 +245,12 @@ defmodule Smalt.Enclave.Doctor do
           raise "doctor: LRO op #{path} never reached terminality: #{inspect(body)}"
         end
 
-        # SLEEP-CLASS: POLL-STEP — bounded poll step on LRO status, deadline-checked above.
-        Process.sleep(20)
-        do_poll(path, api, opts, deadline)
+        # Own-mailbox receive-after poll step (matches await_engine/2 below) —
+        # no Process.sleep, deadline-checked above.
+        receive do
+        after
+          20 -> do_poll(path, api, opts, deadline)
+        end
 
       _status ->
         :ok

@@ -32,8 +32,16 @@ defmodule Smalt.Identity.Scim do
   def ensure_tables do
     Enum.each([@users_table, @groups_table], fn t ->
       if :ets.whereis(t) == :undefined do
+        opts = [:named_table, :public, :set, {:write_concurrency, true}]
+
+        opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []} | opts]
+            _ -> opts
+          end
+
         try do
-          :ets.new(t, [:named_table, :public, :set, {:write_concurrency, true}])
+          :ets.new(t, opts)
         rescue
           e in ArgumentError ->
             if :ets.whereis(t) == :undefined, do: reraise(e, __STACKTRACE__), else: :ok
