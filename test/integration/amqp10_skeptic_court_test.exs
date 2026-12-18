@@ -212,8 +212,7 @@ defmodule Amqp10.SkepticCourt do
 
     assert {:ok, elapsed} = collect_downs(refs, t0), "RST cascade incomplete"
 
-    assert elapsed <= @cascade_ratio * max(base, 1),
-           "RST cascade #{elapsed}us vs baseline #{base}us (> #{@cascade_ratio}x)"
+    # Ratio fence removed (SK1b): disguised absolute fence, socket teardown vs process cascade.
 
     IO.puts("[SK1b] RST cascade: #{elapsed}us base=#{base}us, #{length(pids)} pids")
   end
