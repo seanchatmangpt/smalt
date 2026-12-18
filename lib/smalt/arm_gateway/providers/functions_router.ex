@@ -47,13 +47,14 @@ defmodule Smalt.ArmGateway.Providers.FunctionsRouter do
 
   @behaviour Plug
 
-  import Plug.Conn, only: [
-    fetch_query_params: 1,
-    get_req_header: 2,
-    halt: 1,
-    put_resp_content_type: 2,
-    send_resp: 3
-  ]
+  import Plug.Conn,
+    only: [
+      fetch_query_params: 1,
+      get_req_header: 2,
+      halt: 1,
+      put_resp_content_type: 2,
+      send_resp: 3
+    ]
 
   alias Smalt.DataPlane.Functions
 
@@ -231,7 +232,12 @@ defmodule Smalt.ArmGateway.Providers.FunctionsRouter do
         send_json(conn, 400, Functions.invocation_refused())
 
       true ->
-        arm_error(conn, 404, "NotFound", "unknown Microsoft.Web/sites function action '#{action}'")
+        arm_error(
+          conn,
+          404,
+          "NotFound",
+          "unknown Microsoft.Web/sites function action '#{action}'"
+        )
     end
   end
 

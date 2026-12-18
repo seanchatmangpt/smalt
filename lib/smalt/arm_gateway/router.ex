@@ -411,8 +411,10 @@ defmodule Smalt.ArmGateway.Router do
           400,
           "InvalidRequestBody",
           # Hardening2: never leak inspect/exception text on the wire.
-          (Logger.warning("arm_gateway sb_atom_alias body read failed: #{inspect(reason)}")
-           "The request body could not be read."),
+          (
+            Logger.warning("arm_gateway sb_atom_alias body read failed: #{inspect(reason)}")
+            "The request body could not be read."
+          ),
           path
         )
     end
@@ -443,7 +445,6 @@ defmodule Smalt.ArmGateway.Router do
         |> send_resp(status, payload)
     end
   end
-
 
   # Hardening2: STS token endpoint is POST-only; any other mutating/reading
   # method answers a typed 405 with an Allow header instead of the 404 catch-all.

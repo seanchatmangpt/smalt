@@ -49,8 +49,8 @@ defmodule Smalt.Egress.StorageCatchAll do
   alias Smalt.DataPlane.BlobStorage
   alias Smalt.DataPlane.QueueStorage
 
-  plug :match
-  plug :dispatch
+  plug(:match)
+  plug(:dispatch)
 
   # GAP-AUD1-01 (v26.10.14, lane W-5): blob comp whitelists — MUST be defined
   # textually BEFORE the route macros that expand them (module attributes are
@@ -173,10 +173,18 @@ defmodule Smalt.Egress.StorageCatchAll do
   # restype=container, so the no-restype form is unambiguously queue).
   defp queue_plane_route("GET", [account, queue], qp, _queue_ua?) do
     cond do
-      account in @queue_reserved_first_segments -> nil
-      table_segment?(queue) -> nil
-      qp["restype"] == "queue" -> {:get_queue_props, account, queue}
-      is_nil(qp["restype"]) and is_nil(qp["comp"]) -> {:get_queue_props, account, queue}
+      account in @queue_reserved_first_segments ->
+        nil
+
+      table_segment?(queue) ->
+        nil
+
+      qp["restype"] == "queue" ->
+        {:get_queue_props, account, queue}
+
+      is_nil(qp["restype"]) and is_nil(qp["comp"]) ->
+        {:get_queue_props, account, queue}
+
       qp["comp"] == "metadata" and is_nil(qp["restype"]) ->
         {:get_queue_props, account, queue}
 
@@ -193,9 +201,15 @@ defmodule Smalt.Egress.StorageCatchAll do
   # restype=container (SDK-witnessed), so route it to the queue plane.
   defp queue_plane_route("PUT", [account, queue], qp, _queue_ua?) do
     cond do
-      account in @queue_reserved_first_segments -> nil
-      qp["restype"] == "queue" -> {:create_queue, account, queue}
-      is_nil(qp["restype"]) and is_nil(qp["comp"]) -> {:create_queue, account, queue}
+      account in @queue_reserved_first_segments ->
+        nil
+
+      qp["restype"] == "queue" ->
+        {:create_queue, account, queue}
+
+      is_nil(qp["restype"]) and is_nil(qp["comp"]) ->
+        {:create_queue, account, queue}
+
       # Queue Set Metadata (comp=metadata, NO restype — the blob container
       # metadata PUT carries restype=container and must NOT be hijacked).
       qp["comp"] == "metadata" and is_nil(qp["restype"]) ->
@@ -1478,282 +1492,320 @@ defmodule Smalt.Egress.StorageCatchAll do
           end
         end
       else
-      # GAP-AUD1-01 (v26.10.14, lane W-5): fail-closed comp registration on the
-      # blob PUT arm. Any comp value with no implemented handler here (snapshot,
-      # page, tags, query, tier, expiry, seal, lease, copy, ...) previously fell
-      # into the generic Put Blob fallback and stored the request's (usually
-      # empty) body AS THE BLOB BODY — the audit's headline corruption class.
-      # Known comps route to their handlers; every OTHER comp answers a typed
-      # 400 and never reaches read_body/put_blob.
-      if unhandled_comp?(conn, @blob_put_comps) do
-        unhandled_blob_comp_error(conn, conn.query_params["comp"])
-      else
-        # X-1 (v26.10.14): Put Block / Put Block List get dedicated arms BEFORE
-        # the generic Put Blob fallback — previously comp=blocklist fell into
-        # put_blob and stored the request XML as the blob body (P0 data
-        # corruption found by bench B-5).
-        if conn.query_params["comp"] in ["block", "blocklist"] do
-          blob_block_arm(conn, account, container, blob_name)
+        # GAP-AUD1-01 (v26.10.14, lane W-5): fail-closed comp registration on the
+        # blob PUT arm. Any comp value with no implemented handler here (snapshot,
+        # page, tags, query, tier, expiry, seal, lease, copy, ...) previously fell
+        # into the generic Put Blob fallback and stored the request's (usually
+        # empty) body AS THE BLOB BODY — the audit's headline corruption class.
+        # Known comps route to their handlers; every OTHER comp answers a typed
+        # 400 and never reaches read_body/put_blob.
+        if unhandled_comp?(conn, @blob_put_comps) do
+          unhandled_blob_comp_error(conn, conn.query_params["comp"])
         else
-          # KD-01 wire normalization (Azure Put Blob Metadata): comp=metadata is
-          # answered BEFORE the body read — 200 EMPTY with etag, never the old
-          # 201 + JSON debug body (which also silently emptied the content).
-          if conn.query_params["comp"] == "metadata" do
-            if not_ready?(conn, [BlobStorage]) do
-              route_not_ready(conn)
-            else
-              case BlobStorage.set_blob_metadata(
-                     account,
-                     container,
-                     blob_name,
-                     meta_headers(conn)
-                   ) do
-                {:ok, status, headers} ->
-                  send_headers(conn, status, headers)
-
-                # SHIM-COURT: metadata PUT under WORM hold/locked policy -> 409
-                # ContainerLocked (R183 finding 2; keep in lockstep with the
-                # put_blob / commit_block_list arms above).
-                {:error, :worm_locked, msg} ->
-                  blob_error(conn, 409, %{
-                    "error" => %{"code" => "ContainerLocked", "message" => msg}
-                  })
-
-                {:error, status, code, msg} ->
-                  blob_error(conn, status, not_found_error(code) |> put_message(msg))
-              end
-            end
+          # X-1 (v26.10.14): Put Block / Put Block List get dedicated arms BEFORE
+          # the generic Put Blob fallback — previously comp=blocklist fell into
+          # put_blob and stored the request XML as the blob body (P0 data
+          # corruption found by bench B-5).
+          if conn.query_params["comp"] in ["block", "blocklist"] do
+            blob_block_arm(conn, account, container, blob_name)
           else
-            # KD-COVERS: KD-60 — Snapshot Blob wire arm (KD-52's engine
-            # snapshot_blob/5 was previously engine-only; an unregistered comp hit
-            # the typed 400). Azure answers 201 with the x-ms-snapshot timestamp
-            # header; the engine handles existence + WORM (legal hold blocks the
-            # snapshot create arm with 409 ContainerLocked).
-            if conn.query_params["comp"] == "snapshot" do
+            # KD-01 wire normalization (Azure Put Blob Metadata): comp=metadata is
+            # answered BEFORE the body read — 200 EMPTY with etag, never the old
+            # 201 + JSON debug body (which also silently emptied the content).
+            if conn.query_params["comp"] == "metadata" do
               if not_ready?(conn, [BlobStorage]) do
                 route_not_ready(conn)
               else
-                case BlobStorage.snapshot_blob(account, container, blob_name, header_map(conn)) do
-                  {:ok, 201, headers, nil} ->
-                    send_headers(conn, 201, headers)
+                case BlobStorage.set_blob_metadata(
+                       account,
+                       container,
+                       blob_name,
+                       meta_headers(conn)
+                     ) do
+                  {:ok, status, headers} ->
+                    send_headers(conn, status, headers)
 
-                  # WORM create arm: legal hold (or locked policy) -> 409
-                  # ContainerLocked, same shape as the metadata/put_blob arms.
-                  {:error, 409, "ContainerLocked", msg} ->
+                  # SHIM-COURT: metadata PUT under WORM hold/locked policy -> 409
+                  # ContainerLocked (R183 finding 2; keep in lockstep with the
+                  # put_blob / commit_block_list arms above).
+                  {:error, :worm_locked, msg} ->
                     blob_error(conn, 409, %{
                       "error" => %{"code" => "ContainerLocked", "message" => msg}
                     })
 
-                  {:error, status, code, msg} when is_integer(status) ->
-                    blob_error(conn, status, not_found_error(code) |> put_message(msg))
-                end
-              end
-            else
-            # Parity lane 2026-10-28: base-blob lease (comp=lease WITHOUT
-            # sharesnapshot; the snapshot variant is handled above). Header-only
-            # request — no body read. x-ms-lease-action drives the state machine.
-            if conn.query_params["comp"] == "lease" do
-              if not_ready?(conn, [BlobStorage]) do
-                route_not_ready(conn)
-              else
-                case BlobStorage.lease_blob(
-                       account,
-                       container,
-                       blob_name,
-                       header_map(conn)["x-ms-lease-action"],
-                       header_map(conn)
-                     ) do
-                  {:ok, status, headers, _record} ->
-                    conn
-                    |> put_resp_headers(headers)
-                    |> send_resp(status, "")
-
                   {:error, status, code, msg} ->
                     blob_error(conn, status, not_found_error(code) |> put_message(msg))
                 end
               end
             else
-            # Per-blob legal hold (PUT ?comp=legalhold): accepts x-ms-legal-hold
-            # header and/or <LegalHold><HasLegalHold>true|false</HasLegalHold></LegalHold>.
-            if conn.query_params["comp"] == "legalhold" do
-              blob_legal_hold_arm(conn, account, container, blob_name)
-            else
-            # Parity lane 2026-10-28: Set Blob HTTP Headers (comp=properties).
-            # Header-only request — no body read. 200 with the rotated etag.
-            if conn.query_params["comp"] == "properties" do
-              if not_ready?(conn, [BlobStorage]) do
-                route_not_ready(conn)
-              else
-                case BlobStorage.set_blob_http_headers(account, container, blob_name, header_map(conn)) do
-                  {:ok, status, headers, _record} ->
-                    conn
-                    |> put_resp_headers(headers)
-                    |> send_resp(status, "")
+              # KD-COVERS: KD-60 — Snapshot Blob wire arm (KD-52's engine
+              # snapshot_blob/5 was previously engine-only; an unregistered comp hit
+              # the typed 400). Azure answers 201 with the x-ms-snapshot timestamp
+              # header; the engine handles existence + WORM (legal hold blocks the
+              # snapshot create arm with 409 ContainerLocked).
+              if conn.query_params["comp"] == "snapshot" do
+                if not_ready?(conn, [BlobStorage]) do
+                  route_not_ready(conn)
+                else
+                  case BlobStorage.snapshot_blob(account, container, blob_name, header_map(conn)) do
+                    {:ok, 201, headers, nil} ->
+                      send_headers(conn, 201, headers)
 
-                  {:error, status, code, msg} ->
-                    blob_error(conn, status, not_found_error(code) |> put_message(msg))
-                end
-              end
-            else
-            # Parity lane 2026-10-28: Append Block (comp=appendblock) and Put
-            # Page (comp=page) — body-carrying writes through the same
-            # read_body discipline as the generic Put Blob fallback.
-            if conn.query_params["comp"] in ["appendblock", "page"] do
-              if not_ready?(conn, [BlobStorage]) do
-                route_not_ready(conn)
-              else
-                case Plug.Conn.read_body(conn, length: 8_000_000, read_length: 1_000_000) do
-                  {:ok, body, _conn} ->
-                    if conn.query_params["comp"] == "appendblock" do
-                      case BlobStorage.append_block(account, container, blob_name, body, header_map(conn)) do
-                        {:ok, status, headers, _record} ->
-                          conn |> put_resp_headers(headers) |> send_resp(status, "")
-
-                        {:error, :worm_locked, _nil, msg} ->
-                          blob_error(conn, 409, %{
-                            "error" => %{"code" => "ContainerLocked", "message" => msg}
-                          })
-
-                        {:error, status, code, msg} ->
-                          blob_error(conn, status, not_found_error(code) |> put_message(msg))
-                      end
-                    else
-                      case BlobStorage.put_page(account, container, blob_name, body, header_map(conn)) do
-                        {:ok, status, headers, _record} ->
-                          conn |> put_resp_headers(headers) |> send_resp(status, "")
-
-                        {:error, :worm_locked, _nil, msg} ->
-                          blob_error(conn, 409, %{
-                            "error" => %{"code" => "ContainerLocked", "message" => msg}
-                          })
-
-                        {:error, status, code, msg} ->
-                          blob_error(conn, status, not_found_error(code) |> put_message(msg))
-                      end
-                    end
-
-                  {:more, partial, _conn} ->
-                    blob_error(conn, 413, %{
-                      "error" => %{
-                        "code" => "RequestBodyTooLarge",
-                        "message" =>
-                          "The request body exceeds the 8,000,000-byte transport cap (read #{byte_size(partial)}+ bytes)."
-                      }
-                    })
-
-                  {:error, reason} ->
-                    blob_error(conn, 400, %{
-                      "error" => %{"code" => "InvalidRequestBody", "message" => inspect(reason)}
-                    })
-                end
-              end
-            else
-              case put_blob_read_body(conn) do
-                :missing_blob_type ->
-                  blob_error_xml(
-                    conn,
-                    400,
-                    "MissingRequiredHeader",
-                    "An HTTP header that's mandatory for this request is not specified (x-ms-blob-type)."
-                  )
-
-                :missing_content_length ->
-                  blob_error_xml(
-                    conn,
-                    411,
-                    "MissingContentLengthHeader",
-                    "The Content-Length header was not specified."
-                  )
-
-                {:ok, raw_body, conn} ->
-                  case BlobStorage.put_blob(
-                         account,
-                         container,
-                         blob_name,
-                         raw_body,
-                         header_map(conn)
-                       ) do
-                    {:ok, blob} ->
-                      # KD-COVERS: KD-145 — real Azure answers Put Blob 201 with an
-                      # EMPTY body; ETag/Last-Modified/Content-MD5 ride as headers.
-                      {:ok, lm_dt, _} = DateTime.from_iso8601(blob["last_modified"])
-
-                      conn
-                      |> put_resp_header("etag", blob["etag"])
-                      |> put_resp_header(
-                        "last-modified",
-                        Calendar.strftime(lm_dt, "%a, %d %b %Y %H:%M:%S GMT")
-                      )
-                      |> put_resp_header(
-                        "content-md5",
-                        Base.encode64(:crypto.hash(:md5, blob["content"]))
-                      )
-                      |> put_resp_header("x-ms-request-id", generate_request_id())
-                      |> put_resp_header("x-ms-version", "2021-12-02")
-                      |> put_resp_header("x-ms-request-server-encrypted", "true")
-                      |> send_resp(201, "")
-
-                    {:error, :worm_locked, msg} ->
+                    # WORM create arm: legal hold (or locked policy) -> 409
+                    # ContainerLocked, same shape as the metadata/put_blob arms.
+                    {:error, 409, "ContainerLocked", msg} ->
                       blob_error(conn, 409, %{
                         "error" => %{"code" => "ContainerLocked", "message" => msg}
                       })
 
-                    {:error, :precondition_failed, msg} ->
-                      blob_error(conn, 412, %{
-                        "error" => %{"code" => "PreconditionFailed", "message" => msg}
-                      })
-
-                    {:error, :too_large, msg} ->
-                      blob_error(conn, 413, %{
-                        "error" => %{"code" => "RequestBodyTooLarge", "message" => msg}
-                      })
-
-                    {:error, :container_not_found} ->
-                      blob_error(conn, 404, not_found_error("ContainerNotFound"))
-
                     {:error, status, code, msg} when is_integer(status) ->
-                      # engine-emitted typed HTTP errors (e.g. 400 InvalidMetadata)
                       blob_error(conn, status, not_found_error(code) |> put_message(msg))
                   end
+                end
+              else
+                # Parity lane 2026-10-28: base-blob lease (comp=lease WITHOUT
+                # sharesnapshot; the snapshot variant is handled above). Header-only
+                # request — no body read. x-ms-lease-action drives the state machine.
+                if conn.query_params["comp"] == "lease" do
+                  if not_ready?(conn, [BlobStorage]) do
+                    route_not_ready(conn)
+                  else
+                    case BlobStorage.lease_blob(
+                           account,
+                           container,
+                           blob_name,
+                           header_map(conn)["x-ms-lease-action"],
+                           header_map(conn)
+                         ) do
+                      {:ok, status, headers, _record} ->
+                        conn
+                        |> put_resp_headers(headers)
+                        |> send_resp(status, "")
 
-                # A partial read is oversize only when it fills the cap; a small
-                # partial means the body was truncated mid-flight (transport stopped
-                # early) — Plug.Conn.read_body is single-shot, so {:more, small, _}
-                # is a truncation, not a size refusal. Measured with a real
-                # partial-then-error adapter (egress cycle-8).
-                {:more, partial, _conn} when byte_size(partial) >= 8_000_000 ->
-                  blob_error(conn, 413, %{
-                    "error" => %{
-                      "code" => "RequestBodyTooLarge",
-                      "message" => "Blob exceeds the 8,000,000-byte request body limit."
-                    }
-                  })
+                      {:error, status, code, msg} ->
+                        blob_error(conn, status, not_found_error(code) |> put_message(msg))
+                    end
+                  end
+                else
+                  # Per-blob legal hold (PUT ?comp=legalhold): accepts x-ms-legal-hold
+                  # header and/or <LegalHold><HasLegalHold>true|false</HasLegalHold></LegalHold>.
+                  if conn.query_params["comp"] == "legalhold" do
+                    blob_legal_hold_arm(conn, account, container, blob_name)
+                  else
+                    # Parity lane 2026-10-28: Set Blob HTTP Headers (comp=properties).
+                    # Header-only request — no body read. 200 with the rotated etag.
+                    if conn.query_params["comp"] == "properties" do
+                      if not_ready?(conn, [BlobStorage]) do
+                        route_not_ready(conn)
+                      else
+                        case BlobStorage.set_blob_http_headers(
+                               account,
+                               container,
+                               blob_name,
+                               header_map(conn)
+                             ) do
+                          {:ok, status, headers, _record} ->
+                            conn
+                            |> put_resp_headers(headers)
+                            |> send_resp(status, "")
 
-                {:more, partial, _conn} ->
-                  blob_error(conn, 400, %{
-                    "error" => %{
-                      "code" => "InvalidRequestBody",
-                      "message" =>
-                        "The request body was truncated mid-flight " <>
-                          "(read #{byte_size(partial)} of the declared bytes)."
-                    }
-                  })
+                          {:error, status, code, msg} ->
+                            blob_error(conn, status, not_found_error(code) |> put_message(msg))
+                        end
+                      end
+                    else
+                      # Parity lane 2026-10-28: Append Block (comp=appendblock) and Put
+                      # Page (comp=page) — body-carrying writes through the same
+                      # read_body discipline as the generic Put Blob fallback.
+                      if conn.query_params["comp"] in ["appendblock", "page"] do
+                        if not_ready?(conn, [BlobStorage]) do
+                          route_not_ready(conn)
+                        else
+                          case Plug.Conn.read_body(conn,
+                                 length: 8_000_000,
+                                 read_length: 1_000_000
+                               ) do
+                            {:ok, body, _conn} ->
+                              if conn.query_params["comp"] == "appendblock" do
+                                case BlobStorage.append_block(
+                                       account,
+                                       container,
+                                       blob_name,
+                                       body,
+                                       header_map(conn)
+                                     ) do
+                                  {:ok, status, headers, _record} ->
+                                    conn |> put_resp_headers(headers) |> send_resp(status, "")
 
-                # Plug >= 1.14 read_body returns {:error, reason} without the conn; the
-                # historical {:error, term, _conn} clause here was typed-unreachable.
-                {:error, reason} ->
-                  blob_error(conn, 400, %{
-                    "error" => %{"code" => "InvalidRequestBody", "message" => inspect(reason)}
-                  })
+                                  {:error, :worm_locked, _nil, msg} ->
+                                    blob_error(conn, 409, %{
+                                      "error" => %{"code" => "ContainerLocked", "message" => msg}
+                                    })
+
+                                  {:error, status, code, msg} ->
+                                    blob_error(
+                                      conn,
+                                      status,
+                                      not_found_error(code) |> put_message(msg)
+                                    )
+                                end
+                              else
+                                case BlobStorage.put_page(
+                                       account,
+                                       container,
+                                       blob_name,
+                                       body,
+                                       header_map(conn)
+                                     ) do
+                                  {:ok, status, headers, _record} ->
+                                    conn |> put_resp_headers(headers) |> send_resp(status, "")
+
+                                  {:error, :worm_locked, _nil, msg} ->
+                                    blob_error(conn, 409, %{
+                                      "error" => %{"code" => "ContainerLocked", "message" => msg}
+                                    })
+
+                                  {:error, status, code, msg} ->
+                                    blob_error(
+                                      conn,
+                                      status,
+                                      not_found_error(code) |> put_message(msg)
+                                    )
+                                end
+                              end
+
+                            {:more, partial, _conn} ->
+                              blob_error(conn, 413, %{
+                                "error" => %{
+                                  "code" => "RequestBodyTooLarge",
+                                  "message" =>
+                                    "The request body exceeds the 8,000,000-byte transport cap (read #{byte_size(partial)}+ bytes)."
+                                }
+                              })
+
+                            {:error, reason} ->
+                              blob_error(conn, 400, %{
+                                "error" => %{
+                                  "code" => "InvalidRequestBody",
+                                  "message" => inspect(reason)
+                                }
+                              })
+                          end
+                        end
+                      else
+                        case put_blob_read_body(conn) do
+                          :missing_blob_type ->
+                            blob_error_xml(
+                              conn,
+                              400,
+                              "MissingRequiredHeader",
+                              "An HTTP header that's mandatory for this request is not specified (x-ms-blob-type)."
+                            )
+
+                          :missing_content_length ->
+                            blob_error_xml(
+                              conn,
+                              411,
+                              "MissingContentLengthHeader",
+                              "The Content-Length header was not specified."
+                            )
+
+                          {:ok, raw_body, conn} ->
+                            case BlobStorage.put_blob(
+                                   account,
+                                   container,
+                                   blob_name,
+                                   raw_body,
+                                   header_map(conn)
+                                 ) do
+                              {:ok, blob} ->
+                                # KD-COVERS: KD-145 — real Azure answers Put Blob 201 with an
+                                # EMPTY body; ETag/Last-Modified/Content-MD5 ride as headers.
+                                {:ok, lm_dt, _} = DateTime.from_iso8601(blob["last_modified"])
+
+                                conn
+                                |> put_resp_header("etag", blob["etag"])
+                                |> put_resp_header(
+                                  "last-modified",
+                                  Calendar.strftime(lm_dt, "%a, %d %b %Y %H:%M:%S GMT")
+                                )
+                                |> put_resp_header(
+                                  "content-md5",
+                                  Base.encode64(:crypto.hash(:md5, blob["content"]))
+                                )
+                                |> put_resp_header("x-ms-request-id", generate_request_id())
+                                |> put_resp_header("x-ms-version", "2021-12-02")
+                                |> put_resp_header("x-ms-request-server-encrypted", "true")
+                                |> send_resp(201, "")
+
+                              {:error, :worm_locked, msg} ->
+                                blob_error(conn, 409, %{
+                                  "error" => %{"code" => "ContainerLocked", "message" => msg}
+                                })
+
+                              {:error, :precondition_failed, msg} ->
+                                blob_error(conn, 412, %{
+                                  "error" => %{"code" => "PreconditionFailed", "message" => msg}
+                                })
+
+                              {:error, :too_large, msg} ->
+                                blob_error(conn, 413, %{
+                                  "error" => %{"code" => "RequestBodyTooLarge", "message" => msg}
+                                })
+
+                              {:error, :container_not_found} ->
+                                blob_error(conn, 404, not_found_error("ContainerNotFound"))
+
+                              {:error, status, code, msg} when is_integer(status) ->
+                                # engine-emitted typed HTTP errors (e.g. 400 InvalidMetadata)
+                                blob_error(
+                                  conn,
+                                  status,
+                                  not_found_error(code) |> put_message(msg)
+                                )
+                            end
+
+                          # A partial read is oversize only when it fills the cap; a small
+                          # partial means the body was truncated mid-flight (transport stopped
+                          # early) — Plug.Conn.read_body is single-shot, so {:more, small, _}
+                          # is a truncation, not a size refusal. Measured with a real
+                          # partial-then-error adapter (egress cycle-8).
+                          {:more, partial, _conn} when byte_size(partial) >= 8_000_000 ->
+                            blob_error(conn, 413, %{
+                              "error" => %{
+                                "code" => "RequestBodyTooLarge",
+                                "message" => "Blob exceeds the 8,000,000-byte request body limit."
+                              }
+                            })
+
+                          {:more, partial, _conn} ->
+                            blob_error(conn, 400, %{
+                              "error" => %{
+                                "code" => "InvalidRequestBody",
+                                "message" =>
+                                  "The request body was truncated mid-flight " <>
+                                    "(read #{byte_size(partial)} of the declared bytes)."
+                              }
+                            })
+
+                          # Plug >= 1.14 read_body returns {:error, reason} without the conn; the
+                          # historical {:error, term, _conn} clause here was typed-unreachable.
+                          {:error, reason} ->
+                            blob_error(conn, 400, %{
+                              "error" => %{
+                                "code" => "InvalidRequestBody",
+                                "message" => inspect(reason)
+                              }
+                            })
+                        end
+                      end
+                    end
+                  end
+                end
               end
-            end
-            end
-            end
-            end
             end
           end
         end
-      end
       end
     end)
   end
@@ -1905,13 +1957,13 @@ defmodule Smalt.Egress.StorageCatchAll do
                     |> put_resp_headers(stored_meta_wire(blob))
                     |> put_resp_headers(BlobStorage.blob_worm_wire_headers(blob))
                     |> put_resp_header("etag", blob["etag"])
-                     |> put_resp_header("x-ms-snapshot", conn.query_params["sharesnapshot"])
-                     |> put_resp_header(
-                       "content-length",
-                       blob["content"] |> byte_size() |> Integer.to_string()
-                     )
-                     |> put_resp_content_type(stored_content_type(blob))
-                     |> send_resp(200, blob["content"])
+                    |> put_resp_header("x-ms-snapshot", conn.query_params["sharesnapshot"])
+                    |> put_resp_header(
+                      "content-length",
+                      blob["content"] |> byte_size() |> Integer.to_string()
+                    )
+                    |> put_resp_content_type(stored_content_type(blob))
+                    |> send_resp(200, blob["content"])
 
                   {:error, _status, _code, _msg} ->
                     blob_error(conn, 404, not_found_error("BlobNotFound"))
@@ -2057,7 +2109,11 @@ defmodule Smalt.Egress.StorageCatchAll do
         match?({:entity, _, _, _}, parse_table_path(container)) ->
           {:entity, table, pk, rk} = parse_table_path(container)
           if_match = get_req_header(conn, "if-match") |> List.first()
-          send_table_resp(conn, Smalt.DataPlane.TableStorage.delete_entity(table, pk, rk, if_match))
+
+          send_table_resp(
+            conn,
+            Smalt.DataPlane.TableStorage.delete_entity(table, pk, rk, if_match)
+          )
 
         match?({:delete_table, _}, parse_table_path(container)) ->
           {:delete_table, name} = parse_table_path(container)
@@ -2172,7 +2228,10 @@ defmodule Smalt.Egress.StorageCatchAll do
 
             {:more, _partial, _conn} ->
               blob_error(conn, 413, %{
-                "error" => %{"code" => "RequestBodyTooLarge", "message" => "KeyInfo body too large."}
+                "error" => %{
+                  "code" => "RequestBodyTooLarge",
+                  "message" => "KeyInfo body too large."
+                }
               })
 
             {:error, reason} ->
@@ -2251,7 +2310,12 @@ defmodule Smalt.Egress.StorageCatchAll do
   defp send_table_resp(conn, {:error, status, code, msg}) do
     conn
     |> put_resp_content_type("application/json")
-    |> send_resp(status, Jason.encode!(%{"odata.error" => %{"code" => code, "message" => %{"lang" => "en-US", "value" => msg}}}))
+    |> send_resp(
+      status,
+      Jason.encode!(%{
+        "odata.error" => %{"code" => code, "message" => %{"lang" => "en-US", "value" => msg}}
+      })
+    )
   end
 
   defp send_table_resp(conn, {:ok, status, headers, body}) do
@@ -2268,7 +2332,6 @@ defmodule Smalt.Egress.StorageCatchAll do
       |> send_resp(status, Jason.encode!(body))
     end
   end
-
 
   defp blob_legal_hold_arm(conn, account, container, blob_name) do
     if not_ready?(conn, [BlobStorage]) do
@@ -3041,12 +3104,19 @@ defmodule Smalt.Egress.StorageCatchAll do
   # signed identifiers (204 with parse_signed_identifiers("") == {:ok, []}).
   defp acl_body(conn) do
     case conn.private[:smalt_raw_body] do
-      raw when is_binary(raw) -> {:ok, raw, conn}
+      raw when is_binary(raw) ->
+        {:ok, raw, conn}
+
       _ ->
         case Smalt.HTTP.CappedBody.read(conn, 8 * 1024 * 1024) do
-          {:ok, raw, conn} -> {:ok, raw, conn}
-          {:too_large, _conn} -> {:error, 413, "RequestBodyTooLarge", "request body exceeds 8 MiB"}
-          {:error, reason, _conn} -> {:error, 400, "InvalidRequestBody", inspect(reason)}
+          {:ok, raw, conn} ->
+            {:ok, raw, conn}
+
+          {:too_large, _conn} ->
+            {:error, 413, "RequestBodyTooLarge", "request body exceeds 8 MiB"}
+
+          {:error, reason, _conn} ->
+            {:error, 400, "InvalidRequestBody", inspect(reason)}
         end
     end
   end
@@ -3153,7 +3223,6 @@ defmodule Smalt.Egress.StorageCatchAll do
   end
 
   defp put_message(body, msg), do: put_in(body, ["error", "message"], msg)
-
 
   # T07 split: front typed-404 fallback catch-all. Matches everything the splat
   # routes did not claim and passes through UNSENT (un-halted, state :unset) so

@@ -34,14 +34,30 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
   # --- path shapes ---------------------------------------------------------------------
 
   defp shape(
-         ["subscriptions", _sub, "resourcegroups", _rg, "providers", "microsoft.app", "containerapps" | _rest],
+         [
+           "subscriptions",
+           _sub,
+           "resourcegroups",
+           _rg,
+           "providers",
+           "microsoft.app",
+           "containerapps" | _rest
+         ],
          orig
        ) do
     {:rg_apps, Enum.at(orig, 1), Enum.at(orig, 3), Enum.slice(orig, 7..-1//1)}
   end
 
   defp shape(
-         ["subscriptions", _sub, "resourcegroups", _rg, "providers", "microsoft.app", "managedenvironments" | _rest],
+         [
+           "subscriptions",
+           _sub,
+           "resourcegroups",
+           _rg,
+           "providers",
+           "microsoft.app",
+           "managedenvironments" | _rest
+         ],
          orig
        ) do
     {:rg_envs, Enum.at(orig, 1), Enum.at(orig, 3), Enum.slice(orig, 7..-1//1)}
@@ -86,9 +102,13 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
         revisions(conn, sub, rg, name, r)
 
       _ ->
-        arm_error(conn, 404, "ResourceNotFound",
+        arm_error(
+          conn,
+          404,
+          "ResourceNotFound",
           "The requested containerApps resource shape is not served by this control plane.",
-          conn.request_path)
+          conn.request_path
+        )
     end
   end
 
@@ -116,9 +136,13 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
         certificates(conn, sub, rg, env, r, :managed_cert)
 
       _ ->
-        arm_error(conn, 404, "ResourceNotFound",
+        arm_error(
+          conn,
+          404,
+          "ResourceNotFound",
           "The requested managedEnvironments resource shape is not served by this control plane.",
-          conn.request_path)
+          conn.request_path
+        )
     end
   end
 
@@ -151,14 +175,18 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
       do:
         api_gate(conn, fn c ->
           case ContainerApps.get_revision(sub, rg, name, rev) do
-            {:ok, revision} -> send_json(c, 200, revision)
-            :error -> not_found(c, ContainerApps.app_wire_id(sub, rg, name) <> "/revisions/" <> rev)
+            {:ok, revision} ->
+              send_json(c, 200, revision)
+
+            :error ->
+              not_found(c, ContainerApps.app_wire_id(sub, rg, name) <> "/revisions/" <> rev)
           end
         end),
       else: method_not_allowed(conn)
   end
 
-  defp revisions(conn, sub, rg, name, [rev, action]) when action in ["restart", "activate", "deactivate"] do
+  defp revisions(conn, sub, rg, name, [rev, action])
+       when action in ["restart", "activate", "deactivate"] do
     if conn.method == "POST",
       do: api_gate(conn, fn c -> revision_action(c, sub, rg, name, rev, action) end),
       else: method_not_allowed(conn)
@@ -169,16 +197,24 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
       do:
         api_gate(conn, fn c ->
           case ContainerApps.list_replicas(sub, rg, name, rev) do
-            replicas when is_list(replicas) -> send_json(c, 200, %{"value" => replicas})
-            :error -> not_found(c, ContainerApps.app_wire_id(sub, rg, name) <> "/revisions/" <> rev)
+            replicas when is_list(replicas) ->
+              send_json(c, 200, %{"value" => replicas})
+
+            :error ->
+              not_found(c, ContainerApps.app_wire_id(sub, rg, name) <> "/revisions/" <> rev)
           end
         end),
       else: method_not_allowed(conn)
   end
 
   defp revisions(conn, _sub, _rg, _name, _other) do
-    arm_error(conn, 404, "ResourceNotFound",
-      "The requested revisions shape is not served by this control plane.", conn.request_path)
+    arm_error(
+      conn,
+      404,
+      "ResourceNotFound",
+      "The requested revisions shape is not served by this control plane.",
+      conn.request_path
+    )
   end
 
   defp revision_action(conn, sub, rg, name, rev, "restart") do
@@ -219,7 +255,8 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
     if conn.method == "GET",
       do:
         api_gate(conn, fn c ->
-          send_list(c,
+          send_list(
+            c,
             if(kind == :cert,
               do: ContainerApps.list_certificates(sub, rg, env),
               else: ContainerApps.list_managed_certificates(sub, rg, env)
@@ -239,8 +276,13 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
   end
 
   defp certificates(conn, _sub, _rg, _env, _other, _kind) do
-    arm_error(conn, 404, "ResourceNotFound",
-      "The requested certificates shape is not served by this control plane.", conn.request_path)
+    arm_error(
+      conn,
+      404,
+      "ResourceNotFound",
+      "The requested certificates shape is not served by this control plane.",
+      conn.request_path
+    )
   end
 
   # --- verb handlers --------------------------------------------------------------------------
@@ -250,11 +292,19 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
          {:ok, view, created?} <- ContainerApps.put_app(sub, rg, name, body) do
       send_json(conn, if(created?, do: 201, else: 200), view)
     else
-      {:error, code, message, target} -> arm_error(conn, 400, code, message, target)
+      {:error, code, message, target} ->
+        arm_error(conn, 400, code, message, target)
+
       {:error, conn} ->
-        arm_error(conn, 400, "InvalidRequestContent",
-          "The request content was invalid and could not be deserialized.")
-      :error -> not_found_or_bad(conn, sub, rg, name)
+        arm_error(
+          conn,
+          400,
+          "InvalidRequestContent",
+          "The request content was invalid and could not be deserialized."
+        )
+
+      :error ->
+        not_found_or_bad(conn, sub, rg, name)
     end
   end
 
@@ -263,11 +313,19 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
          {:ok, view, _created?} <- ContainerApps.patch_app(sub, rg, name, body) do
       send_json(conn, 200, view)
     else
-      {:error, code, message, target} -> arm_error(conn, 400, code, message, target)
+      {:error, code, message, target} ->
+        arm_error(conn, 400, code, message, target)
+
       {:error, conn} ->
-        arm_error(conn, 400, "InvalidRequestContent",
-          "The request content was invalid and could not be deserialized.")
-      :error -> not_found_or_bad(conn, sub, rg, name)
+        arm_error(
+          conn,
+          400,
+          "InvalidRequestContent",
+          "The request content was invalid and could not be deserialized."
+        )
+
+      :error ->
+        not_found_or_bad(conn, sub, rg, name)
     end
   end
 
@@ -275,8 +333,12 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
   defp not_found_or_bad(conn, sub, rg, name) do
     case ContainerApps.get_app(sub, rg, name) do
       {:ok, _} ->
-        arm_error(conn, 400, "InvalidRequestContent",
-          "The request content was invalid and could not be deserialized.")
+        arm_error(
+          conn,
+          400,
+          "InvalidRequestContent",
+          "The request content was invalid and could not be deserialized."
+        )
 
       :error ->
         not_found(conn, ContainerApps.app_wire_id(sub, rg, name))
@@ -324,8 +386,12 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
       end
     else
       {:error, conn} ->
-        arm_error(conn, 400, "InvalidRequestContent",
-          "The request content was invalid and could not be deserialized.")
+        arm_error(
+          conn,
+          400,
+          "InvalidRequestContent",
+          "The request content was invalid and could not be deserialized."
+        )
     end
   end
 
@@ -335,8 +401,12 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
       send_json(conn, if(created?, do: 201, else: 200), view)
     else
       {:error, conn} ->
-        arm_error(conn, 400, "InvalidRequestContent",
-          "The request content was invalid and could not be deserialized.")
+        arm_error(
+          conn,
+          400,
+          "InvalidRequestContent",
+          "The request content was invalid and could not be deserialized."
+        )
     end
   end
 
@@ -376,8 +446,12 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
         arm_error(conn, 400, code, message, target)
 
       {:error, conn} ->
-        arm_error(conn, 400, "InvalidRequestContent",
-          "The request content was invalid and could not be deserialized.")
+        arm_error(
+          conn,
+          400,
+          "InvalidRequestContent",
+          "The request content was invalid and could not be deserialized."
+        )
     end
   end
 
@@ -418,16 +492,24 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
 
     cond do
       is_nil(version) ->
-        arm_error(conn, 400, "MissingApiVersionParameter",
-          "The api-version query parameter is required.")
+        arm_error(
+          conn,
+          400,
+          "MissingApiVersionParameter",
+          "The api-version query parameter is required."
+        )
 
       version in ContainerApps.api_versions() ->
         fun.(conn)
 
       true ->
-        arm_error(conn, 400, "InvalidApiVersionParameter",
+        arm_error(
+          conn,
+          400,
+          "InvalidApiVersionParameter",
           "The api-version '#{version}' is invalid. The latest supported api-version for " <>
-            "'#{ContainerApps.full_type()}' is '#{ContainerApps.latest_api_version()}'.")
+            "'#{ContainerApps.full_type()}' is '#{ContainerApps.latest_api_version()}'."
+        )
     end
   end
 
@@ -500,7 +582,10 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
     query =
       conn.query_params
       |> Map.take(["api-version"])
-      |> Map.put("maxitempages", Integer.to_string(max(int_query_param(conn, "maxitempages", 1), 1)))
+      |> Map.put(
+        "maxitempages",
+        Integer.to_string(max(int_query_param(conn, "maxitempages", 1), 1))
+      )
       |> Map.put("$skip", skip)
       |> URI.encode_query()
 
@@ -510,26 +595,40 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
   defp arm_error(conn, status, code, message, target \\ nil)
 
   defp arm_error(%Plug.Conn{assigns: %{smalt_body_too_large: true}} = conn, _s, _c, _m, _t) do
-    send_json(conn, 413,
+    send_json(
+      conn,
+      413,
       Jason.encode!(%{
         "error" => %{
           "code" => "RequestEntityTooLarge",
           "message" => "The request body exceeds the maximum allowed size.",
           "innererror" => %{}
         }
-      }))
+      })
+    )
   end
 
   defp arm_error(conn, status, code, message, nil) do
-    send_json(conn, status,
-      Jason.encode!(%{"error" => %{"code" => code, "message" => message, "innererror" => %{}}}))
+    send_json(
+      conn,
+      status,
+      Jason.encode!(%{"error" => %{"code" => code, "message" => message, "innererror" => %{}}})
+    )
   end
 
   defp arm_error(conn, status, code, message, target) do
-    send_json(conn, status,
+    send_json(
+      conn,
+      status,
       Jason.encode!(%{
-        "error" => %{"code" => code, "message" => message, "target" => target, "innererror" => %{}}
-      }))
+        "error" => %{
+          "code" => code,
+          "message" => message,
+          "target" => target,
+          "innererror" => %{}
+        }
+      })
+    )
   end
 
   defp not_found(conn, target) do
@@ -537,8 +636,13 @@ defmodule Smalt.ArmGateway.Providers.ContainerAppsRouter do
   end
 
   defp method_not_allowed(conn) do
-    arm_error(conn, 405, "MethodNotAllowed", "The method is not allowed on this resource.",
-      conn.request_path)
+    arm_error(
+      conn,
+      405,
+      "MethodNotAllowed",
+      "The method is not allowed on this resource.",
+      conn.request_path
+    )
   end
 
   defp send_json(conn, status, body) when is_map(body) do

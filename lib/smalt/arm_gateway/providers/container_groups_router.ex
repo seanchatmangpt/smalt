@@ -188,8 +188,13 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
             send_json(conn, 200, Jason.encode!(view))
 
           :error ->
-            arm_error(conn, 404, "ResourceNotFound", "The Resource '#{name}' was not found.",
-              ContainerGroups.group_wire_id(sub, rg, name))
+            arm_error(
+              conn,
+              404,
+              "ResourceNotFound",
+              "The Resource '#{name}' was not found.",
+              ContainerGroups.group_wire_id(sub, rg, name)
+            )
         end
 
       {:respond, conn} ->
@@ -214,8 +219,13 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
             |> send_json(202, "")
 
           :error ->
-            arm_error(conn, 404, "ResourceNotFound", "The Resource '#{name}' was not found.",
-              ContainerGroups.group_wire_id(sub, rg, name))
+            arm_error(
+              conn,
+              404,
+              "ResourceNotFound",
+              "The Resource '#{name}' was not found.",
+              ContainerGroups.group_wire_id(sub, rg, name)
+            )
         end
 
       {:respond, conn} ->
@@ -251,8 +261,13 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
             end
 
           :error ->
-            arm_error(conn, 404, "ResourceNotFound", "The Resource '#{name}' was not found.",
-              ContainerGroups.group_wire_id(sub, rg, name))
+            arm_error(
+              conn,
+              404,
+              "ResourceNotFound",
+              "The Resource '#{name}' was not found.",
+              ContainerGroups.group_wire_id(sub, rg, name)
+            )
         end
 
       {:respond, conn} ->
@@ -374,7 +389,10 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
     query =
       conn.query_params
       |> Map.take(["api-version"])
-      |> Map.put("maxitempages", Integer.to_string(max(int_query_param(conn, "maxitempages", 1), 1)))
+      |> Map.put(
+        "maxitempages",
+        Integer.to_string(max(int_query_param(conn, "maxitempages", 1), 1))
+      )
       |> Map.put("$skip", skip)
       |> URI.encode_query()
 
@@ -388,7 +406,9 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
   defp arm_error(conn, status, code, message, target \\ nil)
 
   defp arm_error(%Plug.Conn{assigns: %{smalt_body_too_large: true}} = conn, _s, _c, _m, _t) do
-    send_json(conn, 413,
+    send_json(
+      conn,
+      413,
       Jason.encode!(%{
         "error" => %{
           "code" => "RequestEntityTooLarge",
@@ -400,7 +420,9 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
   end
 
   defp arm_error(conn, status, code, message, nil) do
-    send_json(conn, status,
+    send_json(
+      conn,
+      status,
       Jason.encode!(%{"error" => %{"code" => code, "message" => message, "innererror" => %{}}})
     )
   end
@@ -410,7 +432,12 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
       conn,
       status,
       Jason.encode!(%{
-        "error" => %{"code" => code, "message" => message, "target" => target, "innererror" => %{}}
+        "error" => %{
+          "code" => code,
+          "message" => message,
+          "target" => target,
+          "innererror" => %{}
+        }
       })
     )
   end
@@ -422,8 +449,13 @@ defmodule Smalt.ArmGateway.Providers.ContainerGroupsRouter do
   end
 
   defp method_not_allowed(conn) do
-    arm_error(conn, 405, "MethodNotAllowed", "The method is not allowed on this resource.",
-      conn.request_path)
+    arm_error(
+      conn,
+      405,
+      "MethodNotAllowed",
+      "The method is not allowed on this resource.",
+      conn.request_path
+    )
   end
 
   defp send_json(conn, status, body) do

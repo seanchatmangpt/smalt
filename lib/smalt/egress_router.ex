@@ -39,7 +39,6 @@ defmodule Smalt.EgressRouter do
   alias Smalt.Security.Attestation
   alias Smalt.Security.ConfidentialLedger
 
-
   # Adaptive health probes (envelope Phase 4): zero-auth readiness/liveness.
   # Readiness degrades only on structural failure, never on load.
   # Hardening2: nosniff stamped (before_send) on every response, including the
@@ -233,14 +232,11 @@ defmodule Smalt.EgressRouter do
 
   plug(:file_share_plane)
 
-
-
   # T07 split: the file-plane banner + body moved to
   # Smalt.Egress.StorageCatchAll. This SECOND mount is preserved verbatim —
   # the pre-split front mounted :file_share_plane twice (L02 restore
   # artifact), and byte-parity law keeps both mounts (see r7 receipt).
   plug(:file_share_plane)
-
 
   # w6R structural split (re-landed from the pre-undock source 95d4243d): the
   # delegator sub-routers under lib/smalt/egress/ (SyncRoutes /sync/journal/batch,
@@ -352,28 +348,74 @@ defmodule Smalt.EgressRouter do
 
   defp gcp_family(%Plug.Conn{path_info: pi, host: host}) do
     cond do
-      gcp_host_family(host) != nil -> gcp_host_family(host)
-      is_binary(host) and String.ends_with?(host, "storage.googleapis.com") -> :gcs
-      match?(["storage", "v1" | _], pi) -> :gcs
-      match?(["upload", "storage" | _], pi) -> :gcs
-      match?(["upload", "resumable" | _], pi) -> :gcs
-      match?(["computeMetadata", "v1" | _], pi) -> :identity
-      match?(["tokeninfo"], pi) -> :identity
-      match?(["v3", "tokeninfo"], pi) -> :identity
-      match?(["v1", "projects", _, "serviceAccounts" | _], pi) -> :iam
-      match?(["v3", "projects:search"], pi) -> :iam
-      match?(["v3", "projects" | _], pi) -> :iam
-      match?(["v1", "projects", _, c | _] when c in ["topics", "subscriptions", "snapshots"], pi) -> :pubsub
-      match?(["v1", "projects", _, "databases" | _], pi) -> :firestore
-      match?(["v1", "projects", _, "secrets" | _], pi) -> :secrets
-      match?(["v1", "projects", _, "locations", _, "keyRings" | _], pi) -> :kms
-      match?(["v2", "projects", _, "locations", _, "queues" | _], pi) -> :cloud_tasks
-      match?(["v2", "projects", _, "locations", _, "functions" | _], pi) -> :functions
-      match?(["v2", "projects", _, "locations", _, s | _] when s in ["services", "operations"], pi) -> :run
-      match?(["v2", "projects", _, "sinks" | _], pi) -> :run
-      match?(["v2", "entries:write"], pi) -> :run
-      match?(["v2", "entries:list"], pi) -> :run
-      true -> nil
+      gcp_host_family(host) != nil ->
+        gcp_host_family(host)
+
+      is_binary(host) and String.ends_with?(host, "storage.googleapis.com") ->
+        :gcs
+
+      match?(["storage", "v1" | _], pi) ->
+        :gcs
+
+      match?(["upload", "storage" | _], pi) ->
+        :gcs
+
+      match?(["upload", "resumable" | _], pi) ->
+        :gcs
+
+      match?(["computeMetadata", "v1" | _], pi) ->
+        :identity
+
+      match?(["tokeninfo"], pi) ->
+        :identity
+
+      match?(["v3", "tokeninfo"], pi) ->
+        :identity
+
+      match?(["v1", "projects", _, "serviceAccounts" | _], pi) ->
+        :iam
+
+      match?(["v3", "projects:search"], pi) ->
+        :iam
+
+      match?(["v3", "projects" | _], pi) ->
+        :iam
+
+      match?(["v1", "projects", _, c | _] when c in ["topics", "subscriptions", "snapshots"], pi) ->
+        :pubsub
+
+      match?(["v1", "projects", _, "databases" | _], pi) ->
+        :firestore
+
+      match?(["v1", "projects", _, "secrets" | _], pi) ->
+        :secrets
+
+      match?(["v1", "projects", _, "locations", _, "keyRings" | _], pi) ->
+        :kms
+
+      match?(["v2", "projects", _, "locations", _, "queues" | _], pi) ->
+        :cloud_tasks
+
+      match?(["v2", "projects", _, "locations", _, "functions" | _], pi) ->
+        :functions
+
+      match?(
+        ["v2", "projects", _, "locations", _, s | _] when s in ["services", "operations"],
+        pi
+      ) ->
+        :run
+
+      match?(["v2", "projects", _, "sinks" | _], pi) ->
+        :run
+
+      match?(["v2", "entries:write"], pi) ->
+        :run
+
+      match?(["v2", "entries:list"], pi) ->
+        :run
+
+      true ->
+        nil
     end
   end
 
@@ -431,10 +473,17 @@ defmodule Smalt.EgressRouter do
         Smalt.GCP.Router.call(c, [])
       else
         case c.path_info do
-          ["tokeninfo"] -> Smalt.GCP.Identity.tokeninfo(c)
-          ["v3", "tokeninfo"] -> Smalt.GCP.Identity.tokeninfo(c)
-          ["computeMetadata", "v1" | _] = segs -> Smalt.GCP.Identity.metadata(fetch_query_params(c), segs)
-          _ -> Smalt.GCP.IAM.err(c, 404, "NOT_FOUND", "Method not found.")
+          ["tokeninfo"] ->
+            Smalt.GCP.Identity.tokeninfo(c)
+
+          ["v3", "tokeninfo"] ->
+            Smalt.GCP.Identity.tokeninfo(c)
+
+          ["computeMetadata", "v1" | _] = segs ->
+            Smalt.GCP.Identity.metadata(fetch_query_params(c), segs)
+
+          _ ->
+            Smalt.GCP.IAM.err(c, 404, "NOT_FOUND", "Method not found.")
         end
       end
     end)
@@ -516,7 +565,10 @@ defmodule Smalt.EgressRouter do
   end
 
   defp gcp_parse_json(%{body_params: %Plug.Conn.Unfetched{}} = conn) do
-    Plug.Parsers.call(conn, Plug.Parsers.init(parsers: [:json], json_decoder: Jason, pass: ["*/*"]))
+    Plug.Parsers.call(
+      conn,
+      Plug.Parsers.init(parsers: [:json], json_decoder: Jason, pass: ["*/*"])
+    )
   end
 
   defp gcp_parse_json(conn), do: conn
@@ -545,9 +597,14 @@ defmodule Smalt.EgressRouter do
             results =
               Smalt.GCP.CloudTasks.drain(p, l, q)
               |> Enum.map(fn
-                {tid, {:ok, {:done, res}}} -> Map.merge(res, %{"task" => tid, "status" => "done"})
-                {tid, {:ok, {:failed, res}}} -> Map.merge(res, %{"task" => tid, "status" => "failed"})
-                {tid, {:error, {_code, status, msg}}} -> %{"task" => tid, "status" => status, "error" => msg}
+                {tid, {:ok, {:done, res}}} ->
+                  Map.merge(res, %{"task" => tid, "status" => "done"})
+
+                {tid, {:ok, {:failed, res}}} ->
+                  Map.merge(res, %{"task" => tid, "status" => "failed"})
+
+                {tid, {:error, {_code, status, msg}}} ->
+                  %{"task" => tid, "status" => status, "error" => msg}
               end)
 
             Smalt.GCP.Identity.json(conn, 200, %{"results" => results})
@@ -569,9 +626,14 @@ defmodule Smalt.EgressRouter do
         case String.split(seg, ":", parts: 2) do
           [tid, "run"] ->
             case Smalt.GCP.CloudTasks.run_task(p, l, q, tid) do
-              {:ok, {:done, res}} -> Smalt.GCP.Identity.json(conn, 200, Map.put(res, "status", "done"))
-              {:ok, {:failed, res}} -> Smalt.GCP.Identity.json(conn, 200, Map.put(res, "status", "failed"))
-              {:error, _} = err -> gcp_reply(conn, err)
+              {:ok, {:done, res}} ->
+                Smalt.GCP.Identity.json(conn, 200, Map.put(res, "status", "done"))
+
+              {:ok, {:failed, res}} ->
+                Smalt.GCP.Identity.json(conn, 200, Map.put(res, "status", "failed"))
+
+              {:error, _} = err ->
+                gcp_reply(conn, err)
             end
 
           _ ->
@@ -594,7 +656,9 @@ defmodule Smalt.EgressRouter do
         end)
 
       {"GET", ["v2", "projects", p, "locations", l, "functions"]} ->
-        Smalt.GCP.Identity.json(conn, 200, %{"functions" => Smalt.GCP.Functions.list_functions(p, l)})
+        Smalt.GCP.Identity.json(conn, 200, %{
+          "functions" => Smalt.GCP.Functions.list_functions(p, l)
+        })
 
       {"GET", ["v2", "projects", p, "locations", l, "functions", f]} ->
         gcp_reply(conn, Smalt.GCP.Functions.get_function(p, l, f))
@@ -795,6 +859,7 @@ defmodule Smalt.EgressRouter do
   # their own :plug_route on the conn they return.
   def match(conn, _opts) do
     conn = %{conn | private: Map.delete(conn.private, :plug_route)}
+
     try do
       super(conn, _opts)
     rescue
@@ -830,6 +895,7 @@ defmodule Smalt.EgressRouter do
       |> Plug.Conn.halt()
     end
   end
+
   # ---------------------------------------------------------------------------
   # Microsoft Azure Attestation (MAA) (/attest/:type)
   # ---------------------------------------------------------------------------
@@ -1110,7 +1176,8 @@ defmodule Smalt.EgressRouter do
         query_post?(conn) ->
           query_post(conn, db, coll)
 
-        get_req_header(conn, "x-ms-cosmos-is-batch-request") == ["true"] or is_list(conn.body_params) ->
+        get_req_header(conn, "x-ms-cosmos-is-batch-request") == ["true"] or
+            is_list(conn.body_params) ->
           with_valid_body(conn, fn conn ->
             ops =
               case conn.body_params do
@@ -1720,7 +1787,6 @@ defmodule Smalt.EgressRouter do
   get "/secrets/:name/versions" do
     secret_subverb_refusal(conn, "list versions")
   end
-
 
   # ---------------------------------------------------------------------------
   # Key Vault Certificates (KD-104, Smalt.DataPlane.Certificates)
@@ -2506,6 +2572,7 @@ defmodule Smalt.EgressRouter do
       })
     )
   end
+
   # ---------------------------------------------------------------------------
   # Internals
   # ---------------------------------------------------------------------------
@@ -2620,9 +2687,10 @@ defmodule Smalt.EgressRouter do
   # (re-landed from the pre-undock source 95d4243d)
   defp raw_blob_put?(%Plug.Conn{method: m, path_info: ["saas" | _]})
        when m in ["POST", "PATCH"],
-    do: true
+       do: true
 
   defp raw_blob_put?(_conn), do: false
+
   def fetchd_query_params(%Plug.Conn{query_params: %Plug.Conn.Unfetched{}} = conn),
     do: fetch_query_params(conn).query_params
 
@@ -2668,7 +2736,7 @@ defmodule Smalt.EgressRouter do
   # coordinator-owned tables are gone, every guarded surface answers the same
   # typed retryable 503 the module-load guard already yields.
   def not_ready?(_conn, modules) do
-    (not Enum.all?(modules, &Code.ensure_loaded?/1)) or not tables_ready?(Smalt.Store.table_names())
+    not Enum.all?(modules, &Code.ensure_loaded?/1) or not tables_ready?(Smalt.Store.table_names())
   end
 
   # Restored (was dropped from source post-c72e47c3 while callers in
@@ -2688,8 +2756,12 @@ defmodule Smalt.EgressRouter do
   # Restored from 8261a435:150 — see account_key/1 note above.
   def loopback_origin?(origin) when is_binary(origin) do
     case URI.parse(origin).host do
-      nil -> false
-      host -> String.downcase(host) in ["127.0.0.1", "localhost", "::1"] or String.ends_with?(host, ".localhost")
+      nil ->
+        false
+
+      host ->
+        String.downcase(host) in ["127.0.0.1", "localhost", "::1"] or
+          String.ends_with?(host, ".localhost")
     end
   end
 
@@ -2731,6 +2803,7 @@ defmodule Smalt.EgressRouter do
        }}
     end
   end
+
   # R143 (GAP D8, repaired R173): the real azure-monitor-query client sends
   # KQL queries to /v1/workspaces/:id/query with NO api-version query param
   # (live wire capture) — the `v1` path segment IS the version discriminator.
@@ -2757,6 +2830,7 @@ defmodule Smalt.EgressRouter do
          }}
     end
   end
+
   def header_map(conn) do
     # V2611-2276: x-smalt-tenant is an INTERNAL stamp. Strip any client-sent
     # value and stamp the tenant resolved from the verified bearer, so every
@@ -3240,6 +3314,7 @@ defmodule Smalt.EgressRouter do
     |> put_resp_content_type("application/json")
     |> send_resp(status, Jason.encode!(body))
   end
+
   # EXPL-9 F2b (KD-COVERS: KD-175): crash-path fence handler, re-landed from
   # the pre-undock source (95d4243d). Renders the Storage <Error> envelope +
   # x-ms-request-id on any unhandled crash — never a naked adapter 500.
@@ -3416,9 +3491,11 @@ defmodule Smalt.EgressRouter do
   defp blob_error_code(%{"error" => %{"code" => code}}) when is_binary(code), do: code
   defp blob_error_code(%{"code" => code}) when is_binary(code), do: code
   defp blob_error_code(_), do: nil
+
   def not_found_error(code) do
     %{"error" => %{"code" => code}}
   end
+
   # Key Vault action tuple helper: {:ok, status, body} / {:error, status, body}.
   def kv_respond(conn, {:ok, status, body}), do: send_json(conn, status, body)
   def kv_respond(conn, {:error, status, body}), do: send_json(conn, status, body)
