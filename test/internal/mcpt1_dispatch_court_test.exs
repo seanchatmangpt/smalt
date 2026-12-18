@@ -52,7 +52,7 @@ defmodule Internal.MCPT1DispatchCourtTest do
       |> then(&Regex.scan(~r/ema:capabilityId\s+"[^"]+"/, &1))
       |> length()
 
-    assert ttl_count == 37
+    assert ttl_count == 40
     assert map_size(Descriptor.capabilities()) == ttl_count
   end
 
@@ -67,13 +67,14 @@ defmodule Internal.MCPT1DispatchCourtTest do
       assert t in names, "expected #{t} in tools/list"
     end
 
-    assert length(resp["result"]["tools"]) == 37
+    assert length(resp["result"]["tools"]) == 40
   end
 
   # -- per-tool dispatch (real collaborators, seeded state) --------------------
 
   test "cosmos.ttl.effective dispatches over the wire (the EXPL-8 probe tool)" do
     {:ok, 201, _, _} = Smalt.DataPlane.Cosmos.create_db("mcpt1-db")
+
     {:ok, 201, _, _} =
       Smalt.DataPlane.Cosmos.create_collection("mcpt1-db", "mcpt1-coll", %{
         "analyticalStorageTtl" => 3600

@@ -82,7 +82,14 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
       |> Enum.count(fn {k, _} -> is_binary(k) and String.starts_with?(k, "#{db}/#{coll}/") end)
 
     # (a) truncated JSON with an application/json content-type
-    conn = raw_request(:post, port, "/dbs/#{db}/colls/#{coll}/docs", [{"content-type", "application/json"}], ~s({"id":"#{victim_id}","v":))
+    conn =
+      raw_request(
+        :post,
+        port,
+        "/dbs/#{db}/colls/#{coll}/docs",
+        [{"content-type", "application/json"}],
+        ~s({"id":"#{victim_id}","v":)
+      )
 
     assert conn.status == 400,
            "expected typed 400 for truncated JSON, got #{conn.status}: #{resp_body(conn)}"
@@ -91,19 +98,37 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
 
     # (b) syntactically valid JSON of the wrong shape (top-level scalar)
     conn2 =
-      raw_request(:post, port, "/dbs/#{db}/colls/#{coll}/docs", [{"content-type", "application/json"}], "5")
+      raw_request(
+        :post,
+        port,
+        "/dbs/#{db}/colls/#{coll}/docs",
+        [{"content-type", "application/json"}],
+        "5"
+      )
 
     assert conn2.status == 400, "expected 400 for scalar JSON body, got #{conn2.status}"
 
     # (c) structurally-valid JSON whose id violates the Cosmos doc-id grammar
     conn3 =
-      raw_request(:post, port, "/dbs/#{db}/colls/#{coll}/docs", [{"content-type", "application/json"}], ~s({"id":"a/b"}))
+      raw_request(
+        :post,
+        port,
+        "/dbs/#{db}/colls/#{coll}/docs",
+        [{"content-type", "application/json"}],
+        ~s({"id":"a/b"})
+      )
 
     assert conn3.status == 400, "expected 400 for invalid doc id grammar, got #{conn3.status}"
 
     # (d) malformed JSON on a second surface (Event Grid ingestion)
     conn4 =
-      raw_request(:post, port, "/topics/ja5topic/events", [{"content-type", "application/json"}], ~s({"specversion":))
+      raw_request(
+        :post,
+        port,
+        "/topics/ja5topic/events",
+        [{"content-type", "application/json"}],
+        ~s({"specversion":)
+      )
 
     assert conn4.status in [400, 415] and is_binary(error_code(resp_body(conn4))),
            "expected a typed refusal (400/415 envelope) for truncated CloudEvent JSON, got #{conn4.status}: #{resp_body(conn4)}"
@@ -130,8 +155,13 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
     container = "ja5c2"
 
     conn =
-      raw_request(:put, port, "/#{account}/#{container}?restype=container",
-        [{"x-ms-version", "2023-11-03"}, {"content-length", "0"}], "")
+      raw_request(
+        :put,
+        port,
+        "/#{account}/#{container}?restype=container",
+        [{"x-ms-version", "2023-11-03"}, {"content-length", "0"}],
+        ""
+      )
 
     assert conn.status in [201, 409],
            "container create refused: #{conn.status}: #{resp_body(conn)}"
@@ -168,7 +198,10 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
     # (b) CAS guard: create a real blob, then PUT with a wrong If-Match ->
     # typed 412 PreconditionFailed, body untouched.
     conn3 =
-      raw_request(:put, port, "/#{account}/#{container}/cas.bin",
+      raw_request(
+        :put,
+        port,
+        "/#{account}/#{container}/cas.bin",
         [{"x-ms-blob-type", "BlockBlob"}, {"x-ms-version", "2023-11-03"}],
         "v1"
       )
@@ -176,8 +209,15 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
     assert conn3.status == 201, "baseline blob create refused: #{conn3.status}"
 
     conn4 =
-      raw_request(:put, port, "/#{account}/#{container}/cas.bin",
-        [{"x-ms-blob-type", "BlockBlob"}, {"x-ms-version", "2023-11-03"}, {"if-match", "\"wrong\""}],
+      raw_request(
+        :put,
+        port,
+        "/#{account}/#{container}/cas.bin",
+        [
+          {"x-ms-blob-type", "BlockBlob"},
+          {"x-ms-version", "2023-11-03"},
+          {"if-match", "\"wrong\""}
+        ],
         "v2"
       )
 
@@ -188,7 +228,13 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
            "expected typed code PreconditionFailed, got #{inspect(error_code(resp_body(conn4)))}"
 
     conn5 =
-      raw_request(:get, port, "/#{account}/#{container}/cas.bin", [{"x-ms-version", "2023-11-03"}], nil)
+      raw_request(
+        :get,
+        port,
+        "/#{account}/#{container}/cas.bin",
+        [{"x-ms-version", "2023-11-03"}],
+        nil
+      )
 
     assert resp_body(conn5) == "v1", "CAS-refused PUT must leave the blob body untouched"
   end
@@ -207,7 +253,11 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
       {:get, "/dbs/:atom_smuggle/colls/:fun/docs", []},
       {:get, "/topics/ja5topic/events", [{"content-type", "application/json"}]},
       {:put, "/ja5acct3/ja5c3/sbg.bin?comp=blocklist",
-       [{"content-type", "application/xml"}, {"x-ms-version", "2023-11-03"}]}
+       [{"content-type", "application/xml"}, {"x-ms-version", "2023-11-03"}]},
+      # traversal-path class representative: percent-encoded traversal GET
+      # with a query string (its one-time catch-all/auth first-touch init
+      # must land before the baseline, like every other probe class).
+      {:get, "/ja5%2e%2e%2f%2e%2e/trailing?x=", []}
     ]
 
     for {m, path, hs} <- warmups, i <- 1..5 do
@@ -236,21 +286,42 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
       ~s(<?xml version="1.0"?><BlockList><Latest>ja5-attempt-#{:erlang.unique_integer()}</Latest></BlockList>)
     ]
 
-    classes = ["json-body", "json-weird-bytes", "path", "cosmos-path", "traversal-path", "query", "xml"]
+    classes = [
+      "json-body",
+      "json-weird-bytes",
+      "path",
+      "cosmos-path",
+      "traversal-path",
+      "query",
+      "xml"
+    ]
 
     reqs =
       payloads
       |> Enum.zip(classes)
       |> Enum.flat_map(fn {payload, class} ->
         [
-          {class <> "/get", fn -> raw_http(:get, port, payload, [{"x-ja5-probe", "ja5"}], nil) end},
-          {class <> "/events", fn ->
-             raw_http(:post, port, "/topics/ja5topic/events",
-               [{"content-type", "application/json"}], payload)
+          {class <> "/get",
+           fn -> raw_http(:get, port, payload, [{"x-ja5-probe", "ja5"}], nil) end},
+          {class <> "/events",
+           fn ->
+             raw_http(
+               :post,
+               port,
+               "/topics/ja5topic/events",
+               [{"content-type", "application/json"}],
+               payload
+             )
            end},
-          {class <> "/blocklist", fn ->
-             raw_http(:put, port, "/ja5acct3/ja5c3/sbg.bin?comp=blocklist",
-               [{"x-ms-version", "2023-11-03"}, {"content-type", "application/xml"}], payload)
+          {class <> "/blocklist",
+           fn ->
+             raw_http(
+               :put,
+               port,
+               "/ja5acct3/ja5c3/sbg.bin?comp=blocklist",
+               [{"x-ms-version", "2023-11-03"}, {"content-type", "application/xml"}],
+               payload
+             )
            end}
         ]
       end)
@@ -305,8 +376,13 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
 
     # 3) The very next request, on a fresh connection, succeeds and is typed.
     conn =
-      raw_request(:get, crash_port, "/ja5-after-crash/no/such/route",
-        [{"x-ms-version", "2023-11-03"}], nil)
+      raw_request(
+        :get,
+        crash_port,
+        "/ja5-after-crash/no/such/route",
+        [{"x-ms-version", "2023-11-03"}],
+        nil
+      )
 
     assert conn.status == 404, "expected typed 404 after crash, got #{conn.status}"
 
@@ -315,8 +391,13 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
 
     # 4) The system still enforces the fail-fast boundary post-crash.
     conn2 =
-      raw_request(:post, crash_port, "/dbs/ja5db4/colls/ja5c4/docs",
-        [{"content-type", "application/json"}], ~s({"id":"x",))
+      raw_request(
+        :post,
+        crash_port,
+        "/dbs/ja5db4/colls/ja5c4/docs",
+        [{"content-type", "application/json"}],
+        ~s({"id":"x",)
+      )
 
     assert conn2.status == 400, "expected typed 400 after crash, got #{conn2.status}"
 
@@ -334,13 +415,27 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
   defp raw_http(method, port, path, headers, body) do
     url = :erlang.binary_to_list("http://127.0.0.1:#{port}#{path}")
 
-    hdrs = Enum.map(headers, fn {k, v} -> {:erlang.binary_to_list(k), :erlang.binary_to_list(v)} end)
+    hdrs =
+      Enum.map(headers, fn {k, v} -> {:erlang.binary_to_list(k), :erlang.binary_to_list(v)} end)
+
+    # httpc's 4-tuple content-type field rides the wire as a real content-type
+    # header and clobbered the one the legs declared in `headers` — the
+    # content_type_gate reads the first content-type header
+    # (lib/smalt/egress_router.ex:68-96), so probes answered 415
+    # UnsupportedMediaType where the typed 400/413 was expected. Derive the
+    # field from the declared hdrs; fall back to octet-stream ONLY when the
+    # leg declares none (those legs keep a byte-identical wire shape).
+    ct =
+      case List.keyfind(headers, "content-type", 0) do
+        {"content-type", v} -> :erlang.binary_to_list(v)
+        nil -> ~c"application/octet-stream"
+      end
 
     request =
       if body in [nil, ""] do
         {url, hdrs}
       else
-        {url, hdrs, ~c"application/octet-stream", body}
+        {url, hdrs, ct, body}
       end
 
     :httpc.request(method, request, [timeout: 30_000, connect_timeout: 10_000],
@@ -363,7 +458,9 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
 
   defp error_code(body) when is_binary(body) do
     cond do
-      xml = xml_code(body) -> xml
+      xml = xml_code(body) ->
+        xml
+
       true ->
         case Smalt.JsonCompat.decode(body) do
           {:ok, %{"error" => %{"code" => code}}} -> code
@@ -393,7 +490,15 @@ defmodule Smalt.Integration.Ja5FailFastCourt do
   end
 
   defp blob_not_stored?(account, container, blob, port) do
-    conn = raw_request(:get, port, "/#{account}/#{container}/#{blob}", [{"x-ms-version", "2023-11-03"}], nil)
+    conn =
+      raw_request(
+        :get,
+        port,
+        "/#{account}/#{container}/#{blob}",
+        [{"x-ms-version", "2023-11-03"}],
+        nil
+      )
+
     conn.status == 404
   end
 end

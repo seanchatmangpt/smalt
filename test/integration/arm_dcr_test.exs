@@ -71,7 +71,8 @@ defmodule Smalt.Internal.ArmDcrTest do
     # Ingest rides the real data-plane surface (EgressRouter, 8443 twin
     # prefix) — the ARM router does not mount the stream ingest route.
     ingest_conn =
-      egress_req(:post,
+      egress_req(
+        :post,
         "/dataCollectionRules/#{name}/streams/Custom-Logs?api-version=2023-01-01",
         [%{"msg" => "dcr-witness"}]
       )
@@ -90,17 +91,19 @@ defmodule Smalt.Internal.ArmDcrTest do
     assert Jason.decode!(missing.resp_body)["error"]["code"] == "ResourceNotFound"
 
     refused =
-      egress_req(:post,
+      egress_req(
+        :post,
         "/dataCollectionRules/#{name}/streams/Custom-Logs?api-version=2023-01-01",
         [%{"msg" => "post-delete"}]
       )
 
     assert refused.status == @not_found
-    # v26.10.28 wf8 receipt (docs/jira/v26.10.28/receipts/r3-integration-lane.md):
-    # the storage-plane error renderer emits the Azure XML <Error><Code/>
-    # envelope (the official python storage pipeline cannot parse the old
-    # JSON body). The DCR ingest refusal rides that renderer.
-    assert refused.resp_body =~ "<Code>DCRNotFound</Code>"
+    # The strict-mode refusal is the typed JSON envelope returned by
+    # Sentinel.ingest/4 (lib/smalt/data_plane/sentinel.ex:51-58). The DCR
+    # ingest route is NOT stamped :smalt_blob_face, so EgressRouter.blob_error/3
+    # takes its JSON branch (lib/smalt/egress_router.ex:3315-3364) — the Azure
+    # XML <Error><Code/> envelope renders on the stamped blob face only.
+    assert Jason.decode!(refused.resp_body)["error"]["code"] == "DCRNotFound"
   end
 
   test "PUT is idempotent (re-PUT 200) and LIST surfaces the rule" do

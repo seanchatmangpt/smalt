@@ -27,7 +27,11 @@ defmodule Smalt.HTTP.W141BodyCapTest do
 
   describe "ARM providers" do
     test "ContainerGroupsRouter oversize PUT body -> 413 RequestEntityTooLarge" do
-      [version | _] = Smalt.ArmGateway.Providers.ContainerGroups.api_versions()
+      # The api_versions/0 surface is the data-plane engine
+      # (lib/smalt/data_plane/container_groups.ex:86); the ARM router reaches
+      # it via alias (lib/smalt/arm_gateway/providers/container_groups_router.ex:46)
+      # — no Smalt.ArmGateway.Providers.ContainerGroups module exists.
+      [version | _] = Smalt.DataPlane.ContainerGroups.api_versions()
 
       path =
         "/subscriptions/s141/resourceGroups/rg141/providers/Microsoft.ContainerInstance/containerGroups/g141?api-version=#{version}"

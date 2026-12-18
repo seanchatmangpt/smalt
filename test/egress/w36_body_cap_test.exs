@@ -68,7 +68,7 @@ defmodule Smalt.Egress.W36BodyCapTest do
       assert {:ok, [%{"a" => 1}]} = EgressRouter.normalize_list_body(post("/x", ~s({"a":1})))
     end
 
-    test "cloud tasks create-queue with oversize body is treated as empty payload (400, no queue)" do
+    test "cloud tasks create-queue with oversize body answers the typed 413 (no queue)" do
       tok =
         Identity.mint(
           "tester@smalt-local.iam.gserviceaccount.com",
@@ -77,8 +77,10 @@ defmodule Smalt.Egress.W36BodyCapTest do
 
       proj = uniq()
 
-      # The oversize body carries a valid-looking name only after the cap; the
-      # refused read must yield no queue name, hence 400 INVALID_ARGUMENT.
+      # The oversize body never reaches the queue handler: gcp_json_body
+      # fails closed with the typed 413 PAYLOAD_TOO_LARGE envelope
+      # (with_gcp_json_body/gcp_json_body, lib/smalt/egress_router.ex:655-694),
+      # so no queue name is ever read and no queue is created.
       conn =
         conn(:post, "/v2/projects/#{proj}/locations/us-central1/queues", oversize())
         |> Map.put(:host, "cloudtasks.googleapis.com")
@@ -87,7 +89,7 @@ defmodule Smalt.Egress.W36BodyCapTest do
 
       conn = EgressRouter.call(conn, EgressRouter.init([]))
 
-      assert conn.status == 400
+      assert conn.status == 413
     end
   end
 

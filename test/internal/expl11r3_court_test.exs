@@ -35,7 +35,10 @@ defmodule Internal.Expl11r3.PlanesMetaCourt do
     # (Smalt.ConfidentialLedger.Supervisor under the data plane); lawfully
     # terminate the mount subtree for the test's duration, restart on exit.
     mount_restart =
-      case Supervisor.terminate_child(Smalt.Plane.DataSupervisor, Smalt.ConfidentialLedger.Supervisor) do
+      case Supervisor.terminate_child(
+             Smalt.Plane.DataSupervisor,
+             Smalt.ConfidentialLedger.Supervisor
+           ) do
         :ok -> :restart
         {:error, _} -> :noop
       end
@@ -51,10 +54,17 @@ defmodule Internal.Expl11r3.PlanesMetaCourt do
     root = Path.join(System.tmp_dir!(), "journal-expl11r3-#{:erlang.unique_integer([:positive])}")
     File.mkdir_p!(root)
     dir = Path.join(root, "journal")
-    sink_name = Module.concat([Expl11r3, Sink, Integer.to_string(:erlang.unique_integer([:positive]))])
+
+    sink_name =
+      Module.concat([Expl11r3, Sink, Integer.to_string(:erlang.unique_integer([:positive]))])
 
     {:ok, _sink} =
-      JournalSink.start_link(dir: dir, name: sink_name, segment_ceiling: 4_000, sync_interval_ms: 3_600_000)
+      JournalSink.start_link(
+        dir: dir,
+        name: sink_name,
+        segment_ceiling: 4_000,
+        sync_interval_ms: 3_600_000
+      )
 
     on_exit(fn ->
       stop_service()
@@ -169,9 +179,12 @@ defmodule Internal.Expl11r3.PlanesMetaCourt do
 
     restart_service(dir, sink_name)
 
-    # the certify pass over the tampered segment must refuse typed and keep
-    # the service alive — no crash, no commit minted over bad meta
-    :ok = Service.certify()
+    # certify reports known-segment refusals via the typed return
+    # ({:error, {:segments_refused, n}} — handle_call(:certify),
+    # lib/smalt/confidential_ledger/service.ex:238-245); the tampered segment
+    # stays refused in seg state and the service stays alive — no crash, no
+    # commit minted over bad meta
+    assert {:error, {:segments_refused, 1}} = Service.certify()
 
     assert %{status: :refused, reason: :corrupt_meta} = seg_record(seg)
     assert Process.alive?(Process.whereis(Service))
@@ -179,10 +192,11 @@ defmodule Internal.Expl11r3.PlanesMetaCourt do
 
   @tag :expl11r3
   @tag :ledger
-  test "F5b: frame-bearing segment with bounds-less meta -> :corrupt_meta, no nil-compare crash", %{
-    dir: dir,
-    sink: sink_name
-  } do
+  test "F5b: frame-bearing segment with bounds-less meta -> :corrupt_meta, no nil-compare crash",
+       %{
+         dir: dir,
+         sink: sink_name
+       } do
     start_service(dir, sink_name)
     {:ok, tx_id} = Service.append(%{"n" => 1})
     assert {:ok, %{"state" => "Committed"}} = poll_committed(tx_id)
@@ -198,8 +212,10 @@ defmodule Internal.Expl11r3.PlanesMetaCourt do
     restart_service(dir, sink_name)
 
     # pre-fix this shape put nil into committing_seg (`seq >= nil` crash);
-    # the certify pass must refuse typed and the tick must survive
-    :ok = Service.certify()
+    # certify reports the known-segment refusal via the typed return
+    # ({:error, {:segments_refused, n}} — handle_call(:certify),
+    # lib/smalt/confidential_ledger/service.ex:238-245) and the tick survives
+    assert {:error, {:segments_refused, 1}} = Service.certify()
 
     assert %{status: :refused, reason: :corrupt_meta} = seg_record(seg)
     assert Process.alive?(Process.whereis(Service))
@@ -207,7 +223,10 @@ defmodule Internal.Expl11r3.PlanesMetaCourt do
 
   @tag :expl11r3
   @tag :ledger
-  test "F5c: missing meta file -> refused :missing_meta, fail-closed", %{dir: dir, sink: sink_name} do
+  test "F5c: missing meta file -> refused :missing_meta, fail-closed", %{
+    dir: dir,
+    sink: sink_name
+  } do
     start_service(dir, sink_name)
     {:ok, tx_id} = Service.append(%{"n" => 1})
     assert {:ok, %{"state" => "Committed"}} = poll_committed(tx_id)

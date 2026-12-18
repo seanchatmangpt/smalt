@@ -7,9 +7,13 @@
 #     all under strategy :one_for_one (names are the modules themselves).
 #   - lib/smalt/plane/data_supervisor.ex — children: Smalt.Store,
 #     then a Bandit egress listener (child id `Bandit`).
-#   - lib/smalt/plane/control_supervisor.ex — children: two Bandit
-#     listeners (ARM http + TLS twin), LRO Notifier, LRO Sweeper,
-#     Smalt.Affidavit.WasmEngine.Supervisor.
+#   - lib/smalt/plane/control_supervisor.ex — children (init/1):
+#     store_child() ++ [Smalt.Posh.Supervisor (plane-namespaced child
+#     spec), Smalt.ArmGateway.LRO.Notifier, Smalt.ArmGateway.LRO.Sweeper,
+#     Smalt.Affidavit.WasmEngine.Supervisor] ++ wasm_pool_child(). The
+#     WO-32 cordon moved the ARM wire face (9443/9444) to application-level
+#     Bandit listeners (Smalt.ArmGateway.Router http / Smalt.Application.
+#     TlsTwinDispatch https) — no Bandit child remains under the supervisor.
 #   - lib/smalt/plane/integration_supervisor.ex — under full boot the
 #     child list is [the broker facade] ONLY (the lazy store guard,
 #     AZB-17); on an integration-only boot it would prepend the store.
@@ -29,8 +33,12 @@ defmodule InternalTier.PlaneBlastRadiusTest do
   setup do
     # Bounded poll on real observables: every plane supervisor named.
     Enum.each(
-      [Smalt.Plane.DataSupervisor, Smalt.Plane.ControlSupervisor,
-       Smalt.Plane.IntegrationSupervisor, Smalt.Plane.IdentitySupervisor],
+      [
+        Smalt.Plane.DataSupervisor,
+        Smalt.Plane.ControlSupervisor,
+        Smalt.Plane.IntegrationSupervisor,
+        Smalt.Plane.IdentitySupervisor
+      ],
       fn sup ->
         assert {:ok, _pid} =
                  eventually(fn ->
@@ -54,7 +62,11 @@ defmodule InternalTier.PlaneBlastRadiusTest do
     control_ids =
       Smalt.Plane.ControlSupervisor |> Supervisor.which_children() |> Enum.map(&elem(&1, 0))
 
-    assert bandit_child_id(Smalt.Plane.ControlSupervisor) != nil
+    # WO-32 cordon: the two Bandit listeners left ControlSupervisor (init/1,
+    # lib/smalt/plane/control_supervisor.ex) — the ARM wire face (9443/9444)
+    # is application-level (Smalt.ArmGateway.Router / TlsTwinDispatch), so no
+    # Bandit child id remains under the Control plane.
+    refute bandit_child_id(Smalt.Plane.ControlSupervisor)
     assert Smalt.Affidavit.WasmEngine.Supervisor in control_ids
 
     # v26.10.31 inversion (WO-06): the LRO Notifier/Sweeper pair is DIALECT
@@ -148,22 +160,24 @@ defmodule InternalTier.PlaneBlastRadiusTest do
     # not an assumption).
     assert match?({:error, _}, :gen_tcp.connect(~c"127.0.0.1", amqp_port(), [:binary], 300))
 
-    assert {:ok, _pid} = Supervisor.restart_child(Smalt.Plane.IntegrationSupervisor, Smalt.AmqpBroker)
+    assert {:ok, _pid} =
+             Supervisor.restart_child(Smalt.Plane.IntegrationSupervisor, Smalt.AmqpBroker)
 
     # After restart the listener rebinds; bounded poll on the observable.
     assert {:ok, _} =
-             eventually(fn ->
-               case :gen_tcp.connect(~c"127.0.0.1", amqp_port(), [:binary], 300) do
-                 {:ok, s} ->
-                   :gen_tcp.close(s)
-                   {:ok, :bound}
+             eventually(
+               fn ->
+                 case :gen_tcp.connect(~c"127.0.0.1", amqp_port(), [:binary], 300) do
+                   {:ok, s} ->
+                     :gen_tcp.close(s)
+                     {:ok, :bound}
 
-                 {:error, _} ->
-                   {:waiting_listener, amqp_port()}
-               end
-             end,
-             timeout_ms: 10_000
-           )
+                   {:error, _} ->
+                     {:waiting_listener, amqp_port()}
+                 end
+               end,
+               timeout_ms: 10_000
+             )
   end
 
   @tag :smalt_internal
@@ -235,7 +249,11 @@ defmodule InternalTier.PlaneBlastRadiusTest do
         )
       )
 
-    {seeded_c, seeded_s, _mx} = Map.fetch!(rows, {String.downcase(Smalt.Monitor.Metrics.platform_resource()), "EgressRefused", key})
+    {seeded_c, seeded_s, _mx} =
+      Map.fetch!(
+        rows,
+        {String.downcase(Smalt.Monitor.Metrics.platform_resource()), "EgressRefused", key}
+      )
 
     assert is_integer(seeded_c) and seeded_c >= 1
     assert is_number(seeded_s) and seeded_s >= 1.0
@@ -251,7 +269,9 @@ defmodule InternalTier.PlaneBlastRadiusTest do
 
     assert {:ok, _} =
              eventually(fn ->
-               if metrics_row_present?("EgressRefused"), do: {:ok, true}, else: {:row_missing, :pending}
+               if metrics_row_present?("EgressRefused"),
+                 do: {:ok, true},
+                 else: {:row_missing, :pending}
              end)
 
     rc_before = Process.whereis(Smalt.Telemetry.RollingCounters)
@@ -277,24 +297,26 @@ defmodule InternalTier.PlaneBlastRadiusTest do
 
     # Supervisor re-adoption: fresh pids under the same one_for_one parent.
     assert {:ok, rc_new} =
-             eventually(fn ->
-               case Process.whereis(Smalt.Telemetry.RollingCounters) do
-                 pid when is_pid(pid) and pid != rc_before -> {:ok, pid}
-                 _ -> {:waiting_restart, :pending}
-               end
-             end,
-             timeout_ms: 10_000
-           )
+             eventually(
+               fn ->
+                 case Process.whereis(Smalt.Telemetry.RollingCounters) do
+                   pid when is_pid(pid) and pid != rc_before -> {:ok, pid}
+                   _ -> {:waiting_restart, :pending}
+                 end
+               end,
+               timeout_ms: 10_000
+             )
 
     assert {:ok, mm_new} =
-             eventually(fn ->
-               case Process.whereis(Smalt.Monitor.Metrics) do
-                 pid when is_pid(pid) and pid != mm_before -> {:ok, pid}
-                 _ -> {:waiting_restart, :pending}
-               end
-             end,
-             timeout_ms: 10_000
-           )
+             eventually(
+               fn ->
+                 case Process.whereis(Smalt.Monitor.Metrics) do
+                   pid when is_pid(pid) and pid != mm_before -> {:ok, pid}
+                   _ -> {:waiting_restart, :pending}
+                 end
+               end,
+               timeout_ms: 10_000
+             )
 
     assert rc_new != rc_before
     assert mm_new != mm_before
@@ -305,19 +327,24 @@ defmodule InternalTier.PlaneBlastRadiusTest do
     :telemetry.execute([:smalt, :egress, :refused], %{count: 1}, %{})
 
     assert {:ok, true} =
-             eventually(fn ->
-               rc_ok = Map.has_key?(Smalt.Telemetry.RollingCounters.dump(), {:kill_court, :post_restart})
+             eventually(
+               fn ->
+                 rc_ok =
+                   Map.has_key?(
+                     Smalt.Telemetry.RollingCounters.dump(),
+                     {:kill_court, :post_restart}
+                   )
 
-               mm_ok = metrics_row_present?("EgressRefused")
+                 mm_ok = metrics_row_present?("EgressRefused")
 
-               if rc_ok and mm_ok do
-                 {:ok, true}
-               else
-                 {:not_adopted, :pending}
-               end
-             end,
-             timeout_ms: 10_000
-           )
+                 if rc_ok and mm_ok do
+                   {:ok, true}
+                 else
+                   {:not_adopted, :pending}
+                 end
+               end,
+               timeout_ms: 10_000
+             )
   end
 
   # Read the real :smalt_monitor_metrics rows (shape {{resource, metric,
