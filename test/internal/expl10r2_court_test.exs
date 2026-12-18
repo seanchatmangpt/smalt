@@ -48,7 +48,20 @@ defmodule Smalt.Test.Internal.Expl10r2CourtTest do
         Application.put_env(:smalt, :eventgrid_push, prev_push)
       end
 
-      PushRouter.reset()
+      # Census-face guard (census10.log:35185-35192): at on_exit time the shared
+      # router can be dead or mid-death; reset-if-alive (Arm-1 mirror). Skip on
+      # nil: NEVER lazy-start from an on_exit handler (the runner is not a lawful
+      # parent). Catch :noproc: absorbs the dying-instant race
+      # (already_started(dying pid) -> call -> no-process face).
+      case Process.whereis(PushRouter) do
+        nil -> :ok
+        pid ->
+          try do
+            PushRouter.reset()
+          catch
+            _kind, {:noproc, _} -> :ok
+          end
+      end
     end)
     :ok
   end
