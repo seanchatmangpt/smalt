@@ -51,8 +51,11 @@ defmodule Amqp10.SkepticCourt do
       @header,
       enc(0, {:open, %{container_id: "skeptic-client"}}),
       enc(0, {:begin, %{next_outgoing_id: 0, incoming_window: 1000, outgoing_window: 1000}}),
-      enc(0, {:attach, %{name: "skeptic-link", handle: 0, role: false,
-                         target: %{address: "amqp10-skeptic"}}})
+      enc(
+        0,
+        {:attach,
+         %{name: "skeptic-link", handle: 0, role: false, target: %{address: "amqp10-skeptic"}}}
+      )
     ]
   end
 
@@ -161,7 +164,11 @@ defmodule Amqp10.SkepticCourt do
           receive do: (:never -> :ok)
         end)
 
-      kids = receive do {:kids, k} -> k end
+      kids =
+        receive do
+          {:kids, k} -> k
+        end
+
       refs = MapSet.new(for pid <- [root | kids], do: Process.monitor(pid))
       t0 = System.monotonic_time(:microsecond)
       Process.exit(root, :kill)
@@ -172,8 +179,13 @@ defmodule Amqp10.SkepticCourt do
   end
 
   defp transfer_frame(did, payload),
-    do: enc(0, {:transfer, %{handle: 0, delivery_id: did,
-                             delivery_tag: <<0::128>>, settled: true, more: false}, payload})
+    do:
+      enc(
+        0,
+        {:transfer,
+         %{handle: 0, delivery_id: did, delivery_tag: <<0::128>>, settled: true, more: false},
+         payload}
+      )
 
   # -- claim 1: crash cascade --------------------------------------------------
 
@@ -300,7 +312,9 @@ defmodule Amqp10.SkepticCourt do
 
     {dispositions, flows} =
       Enum.reduce(replies, {0, 0}, fn
-        {:undecodable, _}, {d, f} -> {d, f}
+        {:undecodable, _}, {d, f} ->
+          {d, f}
+
         f, {d, fl} ->
           case elem(f.performative, 0) do
             :disposition -> {d + 1, fl}
@@ -311,7 +325,9 @@ defmodule Amqp10.SkepticCourt do
 
     ets_rows = Enum.count(1..100, fn i -> :ets.member(:amqp10_settled, {0, base + i}) end)
 
-    IO.puts("[SK3] dispositions=#{dispositions}/105 replenishing_flows=#{flows} ets_rows=#{ets_rows}")
+    IO.puts(
+      "[SK3] dispositions=#{dispositions}/105 replenishing_flows=#{flows} ets_rows=#{ets_rows}"
+    )
 
     # Enforced-100 credit law (canonical, measured post-fix): exactly 100
     # settled transfers answered, no replenishing flow, exactly 100 ETS rows.
