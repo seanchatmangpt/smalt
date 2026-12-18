@@ -2766,8 +2766,14 @@ defmodule Smalt.Egress.StorageCatchAll do
         })
 
       {:error, reason} ->
+        require Logger
+
+        Logger.warning(
+          "batch request body read failed: reason_class=#{inspect(safe_reason_class(reason))}"
+        )
+
         send_json(conn, 400, %{
-          "error" => %{"code" => "InvalidRequestBody", "message" => inspect(reason)}
+          "error" => %{"code" => "InvalidRequestBody", "message" => "Invalid request body."}
         })
     end
   end
@@ -3226,6 +3232,11 @@ defmodule Smalt.Egress.StorageCatchAll do
   end
 
   defp put_message(body, msg), do: put_in(body, ["error", "message"], msg)
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 
   # T07 split: front typed-404 fallback catch-all. Matches everything the splat
   # routes did not claim and passes through UNSENT (un-halted, state :unset) so

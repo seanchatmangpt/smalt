@@ -421,11 +421,11 @@ defmodule Smalt.GCP.Storage do
     end
   rescue
     e in [ArgumentError, FunctionClauseError] ->
-      Logger.debug("gcs signed url: bad stamp: " <> Exception.message(e))
+      Logger.debug("gcs signed url: bad stamp: #{e.__struct__}")
       :error
 
     e ->
-      Logger.warning("gcs signed url: unexpected stamp error: " <> Exception.message(e))
+      Logger.warning("gcs signed url: unexpected stamp error: #{e.__struct__}")
       :error
   end
   defp parse_stamp(_), do: :error

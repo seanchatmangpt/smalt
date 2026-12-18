@@ -69,6 +69,8 @@ defmodule Smalt.Planes.Router do
     end
   end
 
+  # Intentionally unlinked: called from the Plug request path (Twilio.call/2),
+  # so the shared store must outlive the first HTTP request process.
   defp start_twilio_store do
     case Agent.start(
            fn -> %{numbers: [], messages: [], calls: [], events: []} end,

@@ -180,7 +180,7 @@ defmodule Smalt.PPlan.Task do
 
         :exit, reason ->
           Logger.warning(
-            "Smalt.PPlan.Task.wait_table/1 unexpected exit waiting for :ready: #{inspect(reason)}"
+            "Smalt.PPlan.Task.wait_table/1 unexpected exit waiting for :ready: #{inspect(safe_reason_class(reason))}"
           )
 
           nil
@@ -444,29 +444,7 @@ defmodule Smalt.PPlan.Task do
 
   @impl true
   def init(:ok) do
-    if :ets.info(@table) == :undefined do
-      heir_opt =
-        case Process.whereis(:init) do
-          init when is_pid(init) -> [{:heir, init, []}]
-          _ -> []
-        end
-
-      try do
-        :ets.new(
-          @table,
-          [
-            :ordered_set,
-            :public,
-            :named_table,
-            read_concurrency: true,
-            write_concurrency: true
-          ] ++ heir_opt
-        )
-      rescue
-        e in ArgumentError ->
-          if :ets.info(@table) == :undefined, do: reraise(e, __STACKTRACE__)
-      end
-    end
+    ensure_table()
 
     # Table creation is synchronous inside init; the continue marks the
     # owner ready so `handle_call(:ready)` (the client handshake) is only
@@ -496,6 +474,37 @@ defmodule Smalt.PPlan.Task do
   # count (lens7 cycle-1 WITNESSED: the 2000-replacement court caught a
   # recycle where recover() lawfully missed the lease — the row now pins
   # "recovered OR claimant alive at sweep time").
+  defp ensure_table do
+    if :ets.info(@table) == :undefined do
+      heir_opt =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(
+          @table,
+          [
+            :ordered_set,
+            :public,
+            :named_table,
+            read_concurrency: true,
+            write_concurrency: true
+          ] ++ heir_opt
+        )
+      rescue
+        e in ArgumentError ->
+          if :ets.info(@table) == :undefined, do: reraise(e, __STACKTRACE__)
+      end
+    end
+  end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
+
   defp dead?(pid) when is_pid(pid), do: not Process.alive?(pid)
   defp dead?(_), do: true
 end

@@ -190,8 +190,8 @@ defmodule Smalt.Amqp.Connection do
         # raise here used to kill the connection with no diagnosis on the wire
         # or in the log. Emit the typed close and halt.
         e ->
-          Logger.error("[amqp-conn] pump raise: #{Exception.message(e)}")
-          {:error, {:raised, Exception.message(e)}, %{state | halted: true}}
+          Logger.error("[amqp-conn] pump raise: #{inspect(e.__struct__)}")
+          {:error, {:raised, e.__struct__}, %{state | halted: true}}
       end
 
     case event do
@@ -388,12 +388,12 @@ defmodule Smalt.Amqp.Connection do
         rescue
           e ->
             Logger.warning(
-              "[amqp-conn] session_release failed during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{Exception.message(e)}"
+              "[amqp-conn] session_release failed during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{inspect(e.__struct__)}"
             )
         catch
           :exit, reason ->
             Logger.warning(
-              "[amqp-conn] session_release exited during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{inspect(reason)}"
+              "[amqp-conn] session_release exited during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{inspect(safe_reason_class(reason))}"
             )
         end
       end
@@ -404,12 +404,12 @@ defmodule Smalt.Amqp.Connection do
         rescue
           e ->
             Logger.warning(
-              "[amqp-conn] eh_epoch_release failed during terminate for #{inspect(link[:address])}: #{Exception.message(e)}"
+              "[amqp-conn] eh_epoch_release failed during terminate for #{inspect(link[:address])}: #{inspect(e.__struct__)}"
             )
         catch
           :exit, reason ->
             Logger.warning(
-              "[amqp-conn] eh_epoch_release exited during terminate for #{inspect(link[:address])}: #{inspect(reason)}"
+              "[amqp-conn] eh_epoch_release exited during terminate for #{inspect(link[:address])}: #{inspect(safe_reason_class(reason))}"
             )
         end
       end
@@ -699,7 +699,7 @@ defmodule Smalt.Amqp.Connection do
         # GenServer with no diagnosis and no AMQP close on the wire. Route
         # to the typed refusal instead: close frame + halted state.
         e in ArgumentError ->
-          Logger.error("[amqp-conn] outbound encode failed: " <> Exception.message(e))
+          Logger.error("[amqp-conn] outbound encode failed: #{inspect(e.__struct__)}")
 
           FrameCodec.encode_frame(
             :amqp,
@@ -729,6 +729,11 @@ defmodule Smalt.Amqp.Connection do
     close_with_error(state, condition, description)
     %{state | halted: true}
   end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 
   def plain({:symbol, s}) when is_binary(s), do: s
   def plain(s) when is_binary(s), do: s

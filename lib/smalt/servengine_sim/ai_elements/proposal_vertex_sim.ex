@@ -247,8 +247,14 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
 
     case validate_adapter_binding(adapter) do
       {:error, reason} ->
+        require Logger
+
+        Logger.warning(
+          "proposal refine adapter misconfigured: reason_class=#{inspect(safe_reason_class(reason))}"
+        )
+
         send_json(conn, 503, %{
-          error: "Proposal generator adapter misconfigured: #{inspect(reason)}",
+          error: "Proposal generator adapter misconfigured.",
           code: "stub_adapter_forbidden"
         })
 
@@ -336,15 +342,15 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
         {:error, :vertex_ai_not_configured} ->
           respond_vertex(conn, {:error, :vertex_ai_not_configured}, nil)
 
-        {:error, {:invalid_vertex_model, bad_model}} ->
+        {:error, {:invalid_vertex_model, _bad_model}} ->
           send_json(conn, 400, %{
-            error: "Unsupported Vertex AI model: #{inspect(bad_model)}",
+            error: "Unsupported Vertex AI model.",
             code: "invalid_vertex_model"
           })
 
-        {:error, {:invalid_vertex_location, bad_loc}} ->
+        {:error, {:invalid_vertex_location, _bad_loc}} ->
           send_json(conn, 503, %{
-            error: "Unsupported Vertex AI location: #{inspect(bad_loc)}",
+            error: "Unsupported Vertex AI location.",
             code: "invalid_vertex_location"
           })
 
@@ -531,4 +537,9 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
 
   defp collect_check(errors, true, _reason), do: errors
   defp collect_check(errors, false, reason), do: [reason | errors]
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 end

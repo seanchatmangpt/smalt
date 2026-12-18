@@ -309,7 +309,7 @@ defmodule Smalt.Store do
               :ok
             rescue
               e ->
-                Logger.warning("Smalt.Store: journal append dropped: #{Exception.message(e)}")
+                Logger.warning("Smalt.Store: journal append dropped: #{inspect(e.__struct__)}")
                 :ok
             catch
               :exit, _ ->

@@ -72,7 +72,10 @@ defmodule Smalt.Telemetry.AffidavitOcel do
       end
     rescue
       e ->
-        Logger.warning("Smalt.Telemetry.AffidavitOcel: emission failed: #{Exception.message(e)}")
+        Logger.warning(
+          "Smalt.Telemetry.AffidavitOcel: emission failed: #{inspect(e.__struct__)}"
+        )
+
         {:error, {:emission_failed, Exception.message(e)}}
     end
   end

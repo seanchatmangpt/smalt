@@ -99,15 +99,15 @@ defmodule Smalt.Azure.KvCertificates do
     {:ok, to_unix(nb), to_unix(na)}
   rescue
     e in [ArgumentError, FunctionClauseError, MatchError, CaseClauseError] ->
-      Logger.debug("kv_certificates: undecodable certificate: " <> Exception.message(e))
+      Logger.debug("kv_certificates: undecodable certificate: #{e.__struct__}")
       :error
 
     e ->
-      Logger.warning("kv_certificates: unexpected validity error: " <> Exception.message(e))
+      Logger.warning("kv_certificates: unexpected validity error: #{e.__struct__}")
       :error
   catch
     kind, reason ->
-      Logger.warning("kv_certificates: validity #{kind}: #{inspect(reason)}")
+      Logger.warning("kv_certificates: validity #{kind}: #{safe_reason_class(reason)}")
       :error
   end
 
@@ -135,6 +135,11 @@ defmodule Smalt.Azure.KvCertificates do
        {String.to_integer(h), String.to_integer(mi), String.to_integer(se)}}
     ) - 62_167_219_200
   end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 
   defp err(code), do: %{"error" => %{"code" => code, "message" => code}}
 end

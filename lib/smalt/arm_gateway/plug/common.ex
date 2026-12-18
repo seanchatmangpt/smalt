@@ -456,12 +456,14 @@ defmodule Smalt.ArmGateway.Plug.Common do
         :ok
 
       {:error, reason} ->
-        Logger.warning("SHIM-COURT lane622: affidavit.seal OCEL dropped: #{inspect(reason)}")
+        Logger.warning(
+          "SHIM-COURT lane622: affidavit.seal OCEL dropped: #{inspect(reason_class(reason))}"
+        )
     end
   rescue
     e ->
       Logger.warning(
-        "SHIM-COURT lane622: affidavit.seal OCEL emission failed: #{Exception.message(e)}"
+        "SHIM-COURT lane622: affidavit.seal OCEL emission failed: #{inspect(e.__struct__)}"
       )
   end
 
@@ -552,7 +554,7 @@ defmodule Smalt.ArmGateway.Plug.Common do
     # silent — every engine-down refusal here is operator-visible.
     e ->
       Logger.error(
-        "arm_gateway affidavit seal: engine crash -> :engine_unavailable (#{Exception.message(e)})"
+        "arm_gateway affidavit seal: engine crash -> :engine_unavailable (#{inspect(e.__struct__)})"
       )
 
       {:error, :engine_unavailable}
@@ -561,11 +563,21 @@ defmodule Smalt.ArmGateway.Plug.Common do
     # mid-call); the sideband must stay fail-safe through exits too.
     :exit, reason ->
       Logger.error(
-        "arm_gateway affidavit seal: engine exit -> :engine_unavailable (#{inspect(reason)})"
+        "arm_gateway affidavit seal: engine exit -> :engine_unavailable (#{inspect(reason_class(reason))})"
       )
 
       {:error, :engine_unavailable}
   end
+
+  defp reason_class(reason) when is_atom(reason), do: reason
+  defp reason_class(reason) when is_struct(reason), do: reason.__struct__
+
+  defp reason_class(tuple) when is_tuple(tuple) and tuple_size(tuple) > 0 do
+    tag = elem(tuple, 0)
+    if is_atom(tag), do: tag, else: :tuple
+  end
+
+  defp reason_class(_), do: :other
 
   # {:ok, witness} — accept the D-lane structured map
   # %{ctrt_bytes: binary(), pqc_receipt: binary()}, a generic string-keyed

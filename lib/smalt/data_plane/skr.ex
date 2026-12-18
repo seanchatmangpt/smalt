@@ -384,7 +384,7 @@ defmodule Smalt.DataPlane.SKR do
             {:ok, b64url_encode(wrapped),
              %{"transport" => "RSA-OAEP-256", "mode" => "attested-recipient"}}
           rescue
-            _ -> {:error, 400, invalid_recipient_jwk()}
+            _e in [ErlangError, ArgumentError] -> {:error, 400, invalid_recipient_jwk()}
           end
         end
 

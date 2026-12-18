@@ -399,11 +399,20 @@ defmodule Smalt.Egress.AppConfigRoutes do
   catch
     kind, reason ->
       Logger.warning(
-        "AppConfigEvents.emit failed for #{record["key"]} (label #{record["label"]}, change #{change}): #{kind}: #{inspect(reason)}"
+        "AppConfigEvents.emit failed for #{record["key"]} (label #{record["label"]}, change #{change}): #{kind}: #{inspect(reason_class(reason))}"
       )
 
       :ok
   end
+
+  defp reason_class(%{__struct__: mod}), do: mod
+  defp reason_class(reason) when is_atom(reason), do: reason
+
+  defp reason_class(reason)
+       when is_tuple(reason) and tuple_size(reason) > 0 and is_atom(elem(reason, 0)),
+       do: elem(reason, 0)
+
+  defp reason_class(_), do: :unknown
 
   defp kv_write(conn, key, label, _existing) do
     value = conn.body_params["value"]

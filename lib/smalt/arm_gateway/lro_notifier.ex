@@ -88,7 +88,7 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
 
       :exit, reason ->
         Logger.warning(
-          "Smalt.ArmGateway.LRO.Notifier: unexpected exit during unregister: #{inspect(reason)}"
+          "Smalt.ArmGateway.LRO.Notifier: unexpected exit during unregister: #{inspect(reason_class(reason))}"
         )
 
         :ok
@@ -274,4 +274,14 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
       end
     end)
   end
+
+  defp reason_class(reason) when is_atom(reason), do: reason
+  defp reason_class(reason) when is_struct(reason), do: reason.__struct__
+
+  defp reason_class(tuple) when is_tuple(tuple) and tuple_size(tuple) > 0 do
+    tag = elem(tuple, 0)
+    if is_atom(tag), do: tag, else: :tuple
+  end
+
+  defp reason_class(_), do: :other
 end

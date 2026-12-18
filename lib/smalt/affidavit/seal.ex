@@ -118,17 +118,21 @@ defmodule Smalt.Affidavit.Seal do
     |> seal_result(opts)
   rescue
     e ->
-      Logger.error("affidavit seal: engine crash -> :engine_unavailable (#{Exception.message(e)})")
+      Logger.error("affidavit seal: engine crash -> :engine_unavailable (#{inspect(e.__struct__)})")
 
       {:error, :engine_unavailable}
   catch
     :exit, reason ->
-      Logger.error("affidavit seal: engine exit -> :engine_unavailable (#{inspect(reason)})")
+      Logger.error(
+        "affidavit seal: engine exit -> :engine_unavailable (#{inspect(safe_reason_class(reason))})"
+      )
 
       {:error, :engine_unavailable}
 
     :throw, reason ->
-      Logger.error("affidavit seal: engine throw -> :engine_unavailable (#{inspect(reason)})")
+      Logger.error(
+        "affidavit seal: engine throw -> :engine_unavailable (#{inspect(safe_reason_class(reason))})"
+      )
 
       {:error, :engine_unavailable}
   end
@@ -163,5 +167,10 @@ defmodule Smalt.Affidavit.Seal do
       field -> {:error, {:invalid_receipt, field}}
     end
   end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 
 end

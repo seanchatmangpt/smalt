@@ -96,15 +96,15 @@ defmodule Smalt.GCP.Identity do
     end
   rescue
     e in [ArgumentError, FunctionClauseError, MatchError, CaseClauseError] ->
-      Logger.debug("gcp identity: JWT verify rejected: " <> Exception.message(e))
+      Logger.debug("gcp identity: JWT verify rejected: #{e.__struct__}")
       :error
 
     e ->
-      Logger.warning("gcp identity: unexpected JWT verify error: " <> Exception.message(e))
+      Logger.warning("gcp identity: unexpected JWT verify error: #{e.__struct__}")
       :error
   catch
     kind, reason ->
-      Logger.warning("gcp identity: JWT verify #{kind}: #{inspect(reason)}")
+      Logger.warning("gcp identity: JWT verify #{kind}: #{safe_reason_class(reason)}")
       :error
   end
 
@@ -142,11 +142,11 @@ defmodule Smalt.GCP.Identity do
     if is_binary(iss) and iss != "", do: {:ok, iss}, else: :error
   rescue
     e in [ArgumentError, FunctionClauseError, MatchError, CaseClauseError] ->
-      Logger.debug("gcp identity: unreadable JWT payload: " <> Exception.message(e))
+      Logger.debug("gcp identity: unreadable JWT payload: #{e.__struct__}")
       :error
 
     e ->
-      Logger.warning("gcp identity: unexpected peek_iss error: " <> Exception.message(e))
+      Logger.warning("gcp identity: unexpected peek_iss error: #{e.__struct__}")
       :error
   end
 
@@ -219,6 +219,11 @@ defmodule Smalt.GCP.Identity do
     opts = Plug.Parsers.init(parsers: [:urlencoded, :json], json_decoder: Jason, pass: ["*/*"])
     {:ok, Plug.Parsers.call(fetch_query_params(conn), opts)}
   end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 
   defp ensure_body(conn), do: {:ok, fetch_query_params(conn)}
 end

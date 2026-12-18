@@ -144,7 +144,7 @@ defmodule Smalt.Mcp.Tool.Core do
 
             class, reason ->
               Logger.warning(
-                "Smalt.Mcp.Tool.Core.flatten_children/2 failed descending into #{inspect(id)}: #{class} #{inspect(reason)}"
+                "Smalt.Mcp.Tool.Core.flatten_children/2 failed descending into #{inspect(id)}: #{class} reason_class=#{inspect(safe_reason_class(reason))}"
               )
 
               []
@@ -176,4 +176,9 @@ defmodule Smalt.Mcp.Tool.Core do
   defp sanitize_child_id(id) do
     String.replace(inspect(id), ~r/#Reference<[^>]+>/, "#Reference")
   end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 end

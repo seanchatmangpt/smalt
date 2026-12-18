@@ -967,7 +967,17 @@ defmodule Smalt.Storage.JournalSink do
   defp sync_dir(dir) do
     case :file.open(String.to_charlist(dir), [:read, :raw]) do
       {:ok, fd} ->
-        _ = :file.sync(fd)
+        case :file.sync(fd) do
+          :ok ->
+            :ok
+
+          {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("sync_dir failed: #{inspect(reason)}")
+        end
+
         _ = :file.close(fd)
         :ok
 

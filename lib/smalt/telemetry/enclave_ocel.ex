@@ -66,7 +66,7 @@ defmodule Smalt.Telemetry.EnclaveOcel do
       end
     rescue
       e ->
-        Logger.warning("Smalt.Telemetry.EnclaveOcel: emission failed: #{Exception.message(e)}")
+        Logger.warning("Smalt.Telemetry.EnclaveOcel: emission failed: #{inspect(e.__struct__)}")
         {:error, {:emission_failed, Exception.message(e)}}
     end
   end

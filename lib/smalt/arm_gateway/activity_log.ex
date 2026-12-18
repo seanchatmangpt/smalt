@@ -71,7 +71,7 @@ defmodule Smalt.ArmGateway.ActivityLog do
   rescue
     e ->
       Logger.warning(
-        "Smalt.ArmGateway.ActivityLog: record dropped (fail-safe): #{Exception.message(e)}"
+        "Smalt.ArmGateway.ActivityLog: record dropped (fail-safe): #{inspect(e.__struct__)}"
       )
 
       %{}
@@ -112,7 +112,7 @@ defmodule Smalt.ArmGateway.ActivityLog do
   rescue
     e ->
       Logger.warning(
-        "Smalt.ArmGateway.ActivityLog: appid_from_jwt failed unexpectedly: #{Exception.message(e)}"
+        "Smalt.ArmGateway.ActivityLog: appid_from_jwt failed unexpectedly: #{inspect(e.__struct__)}"
       )
 
       nil

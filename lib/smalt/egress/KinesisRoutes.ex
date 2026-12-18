@@ -492,8 +492,8 @@ defmodule Smalt.Egress.KinesisRoutes do
       [%{shard_id: sid, sequence_number: seq}] ->
         send_json(conn, 200, %{"ShardId" => sid, "SequenceNumber" => seq})
 
-      [{:error, face}] ->
-        {:resp, 400, "LimitExceededException", "publish throttled: #{inspect(face)}"}
+      [{:error, _face}] ->
+        {:resp, 400, "LimitExceededException", "publish throttled"}
     end
   end
 

@@ -500,7 +500,7 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
               :exit, e ->
                 Logger.warning(
                   "AZB-10 ResourceWriteSuccess emission dropped (KD-124 fail-safe, exit): " <>
-                    inspect(e)
+                    inspect(safe_reason_class(e))
                 )
 
                 :ok
@@ -5905,7 +5905,7 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
         {:error, status, resp} -> send_json(conn, status, Jason.encode!(resp))
       end
     rescue
-      e ->
+      e in [Plug.Parsers.ParseError, Jason.DecodeError] ->
         send_arm_error(
           conn,
           400,
@@ -6119,6 +6119,11 @@ defmodule Smalt.ArmGateway.Plug.ResourceProviders do
 
     send_json(conn, 412, body)
   end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 
   # Pass-through tail (T06): a conn no route above claimed returns UNCHANGED
   # (not halted) so the next plug in the front pipeline composes unchanged.

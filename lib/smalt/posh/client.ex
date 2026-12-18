@@ -308,7 +308,10 @@ defmodule Smalt.Posh.Client do
       :error
 
     e ->
-      Logger.warning("Smalt.Posh.Client.safe_to_string/1 failed unexpectedly: #{Exception.message(e)}")
+      Logger.warning(
+        "Smalt.Posh.Client.safe_to_string/1 failed unexpectedly: #{inspect(e.__struct__)}"
+      )
+
       :error
   end
 end

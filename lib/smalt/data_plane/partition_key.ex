@@ -62,7 +62,7 @@ defmodule Smalt.DataPlane.PartitionKey do
       :error
 
     e ->
-      Logger.warning("partition_key parse_parts failed unexpectedly: #{Exception.message(e)}")
+      Logger.warning("partition_key parse_parts failed unexpectedly: #{inspect(e.__struct__)}")
       :error
   end
 

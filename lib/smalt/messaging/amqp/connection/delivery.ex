@@ -1212,7 +1212,7 @@ defmodule Smalt.Amqp.Connection.Delivery do
           QueueStore.release(msg.queue, msg.seq)
 
           Logger.error(
-            "[amqp-conn] delivery encode failed, lock released: " <> Exception.message(e)
+            "[amqp-conn] delivery encode failed, lock released: #{inspect(e.__struct__)}"
           )
 
           Smalt.Amqp.Connection.error_close(state, "amqp:internal-error", "DELIVERY_ENCODE_FAILED")

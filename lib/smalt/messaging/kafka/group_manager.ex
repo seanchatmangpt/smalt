@@ -207,20 +207,8 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
   def init(_opts) do
     Process.set_label(%{service: :kafka, role: :group_manager})
 
-    heir_opt =
-      case Process.whereis(:init) do
-        init when is_pid(init) -> [{:heir, init, []}]
-        _ -> []
-      end
-
     for t <- [@groups_table, @offsets_table] do
-      if :ets.whereis(t) == :undefined do
-        try do
-          :ets.new(t, [:set, :named_table, :public] ++ heir_opt)
-        rescue
-          ArgumentError -> :ok
-        end
-      end
+      ensure_table(t, [:set, :named_table, :public])
     end
 
     # Restore persisted offsets from OffsetJournal (crash recovery)
@@ -343,7 +331,9 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
           end
         catch
           kind, reason ->
-            Logger.warning("[kafka] offset journal commit failed for #{group}/#{topic}/#{p}: #{kind} #{inspect(reason)}")
+            Logger.warning(
+              "[kafka] offset journal commit failed for #{group}/#{topic}/#{p}: #{kind} #{inspect(safe_reason_class(reason))}"
+            )
         end
       end
     end
@@ -865,4 +855,26 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
     do: do_fetch_parts(rest, n - 1, [p | acc])
 
   defp do_fetch_parts(_, _, _), do: :error
+
+  defp ensure_table(table, base_opts) do
+    if :ets.whereis(table) == :undefined do
+      heir_opt =
+        case Process.whereis(:init) do
+          init when is_pid(init) -> [{:heir, init, []}]
+          _ -> []
+        end
+
+      try do
+        :ets.new(table, base_opts ++ heir_opt)
+      rescue
+        e in ArgumentError ->
+          if :ets.whereis(table) == :undefined, do: reraise(e, __STACKTRACE__)
+      end
+    end
+  end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 end

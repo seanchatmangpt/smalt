@@ -109,7 +109,7 @@ defmodule Smalt.EgressRouter.Peers do
       nil
 
     e ->
-      Logger.warning("egress peers safe_parse failed unexpectedly: #{Exception.message(e)}")
+      Logger.warning("egress peers safe_parse failed unexpectedly: #{inspect(e.__struct__)}")
       nil
   end
 
@@ -286,7 +286,10 @@ defmodule Smalt.EgressRouter.Peers do
           :ok
       catch
         kind, reason ->
-          Logger.warning("egress guard ETS table setup failed: #{kind} #{inspect(reason)}")
+          Logger.warning(
+            "egress guard ETS table setup failed: #{kind} #{inspect(reason_class(reason))}"
+          )
+
           :ok
       end
     end
@@ -312,7 +315,7 @@ defmodule Smalt.EgressRouter.Peers do
     catch
       kind, reason ->
         Logger.warning(
-          "egress resource-write EventGrid publish failed: #{kind} #{inspect(reason)}"
+          "egress resource-write EventGrid publish failed: #{kind} #{inspect(reason_class(reason))}"
         )
 
         :ok
@@ -325,7 +328,7 @@ defmodule Smalt.EgressRouter.Peers do
     catch
       kind, reason ->
         Logger.warning(
-          "egress resource-write QueueStore enqueue failed: #{kind} #{inspect(reason)}"
+          "egress resource-write QueueStore enqueue failed: #{kind} #{inspect(reason_class(reason))}"
         )
 
         :ok
@@ -366,4 +369,13 @@ defmodule Smalt.EgressRouter.Peers do
     |> :erlang.phash2()
     |> Integer.to_string()
   end
+
+  defp reason_class(%{__struct__: mod}), do: mod
+  defp reason_class(reason) when is_atom(reason), do: reason
+
+  defp reason_class(reason)
+       when is_tuple(reason) and tuple_size(reason) > 0 and is_atom(elem(reason, 0)),
+       do: elem(reason, 0)
+
+  defp reason_class(_), do: :unknown
 end

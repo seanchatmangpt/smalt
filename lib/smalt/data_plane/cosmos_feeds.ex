@@ -137,7 +137,7 @@ defmodule Smalt.DataPlane.CosmosFeeds do
 
       e ->
         Logger.warning(
-          "cosmos_feeds continuation decode failed unexpectedly: #{Exception.message(e)}"
+          "cosmos_feeds continuation decode failed unexpectedly: #{inspect(e.__struct__)}"
         )
 
         :error

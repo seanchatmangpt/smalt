@@ -235,7 +235,7 @@ defmodule Smalt.FFB.MsHttpServer do
 
         :exit, reason ->
           Logger.warning(
-            "Smalt.FFB.MsHttpServer.stop/1 unexpected exit for #{inspect(pid)}: #{inspect(reason)}"
+            "Smalt.FFB.MsHttpServer.stop/1 unexpected exit for #{inspect(pid)}: reason_class=#{inspect(safe_reason_class(reason))}"
           )
 
           :ok
@@ -2361,4 +2361,9 @@ defmodule Smalt.FFB.MsHttpServer do
   defp status_reason(431), do: "Request Header Fields Too Large"
   defp status_reason(500), do: "Internal Server Error"
   defp status_reason(_), do: "OK"
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 end

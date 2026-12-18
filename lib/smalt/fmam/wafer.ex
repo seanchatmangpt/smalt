@@ -88,7 +88,7 @@ defmodule Smalt.Fmam.Wafer do
 
         :exit, reason ->
           Logger.warning(
-            "Smalt.Fmam.Wafer.stop/1 unexpected exit for #{inspect(server)}: #{inspect(reason)}"
+            "Smalt.Fmam.Wafer.stop/1 unexpected exit for #{inspect(server)}: reason_class=#{inspect(safe_reason_class(reason))}"
           )
 
           :ok
@@ -187,7 +187,7 @@ defmodule Smalt.Fmam.Wafer do
 
     :exit, reason ->
       Logger.warning(
-        "Smalt.Fmam.Wafer.terminate/2 unexpected exit stopping instance #{inspect(instance)}: #{inspect(reason)}"
+        "Smalt.Fmam.Wafer.terminate/2 unexpected exit stopping instance #{inspect(instance)}: reason_class=#{inspect(safe_reason_class(reason))}"
       )
 
       :ok
@@ -514,4 +514,9 @@ defmodule Smalt.Fmam.Wafer do
   end
 
   defp decode_fmam_response(_), do: {:error, :invalid_fmam_response}
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 end

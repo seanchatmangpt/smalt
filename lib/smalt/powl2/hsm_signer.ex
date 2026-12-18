@@ -60,7 +60,10 @@ defmodule Smalt.Powl2.HsmSigner do
       false
 
     e ->
-      Logger.warning("Smalt.Powl2.HsmSigner.verify_digest/3 failed unexpectedly: #{Exception.message(e)}")
+      Logger.warning(
+        "Smalt.Powl2.HsmSigner.verify_digest/3 failed unexpectedly: #{inspect(e.__struct__)}"
+      )
+
       false
   end
 

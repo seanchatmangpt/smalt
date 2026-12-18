@@ -29,6 +29,8 @@ defmodule Smalt.Raid.L14FileBackend do
 
   @behaviour Smalt.Raid.L14StripeBackend
 
+  require Logger
+
   @stale_dir_seconds 60
   @lock_filename ".raid.lock"
 
@@ -358,7 +360,17 @@ defmodule Smalt.Raid.L14FileBackend do
   defp sync_dir(dir) do
     case :file.open(String.to_charlist(dir), [:read, :raw]) do
       {:ok, fd} ->
-        _ = :file.sync(fd)
+        case :file.sync(fd) do
+          :ok ->
+            :ok
+
+          {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("sync_dir failed: #{inspect(reason)}")
+        end
+
         _ = :file.close(fd)
         :ok
 

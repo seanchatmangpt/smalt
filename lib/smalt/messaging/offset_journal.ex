@@ -262,11 +262,11 @@ defmodule Smalt.Messaging.OffsetJournal do
       {:ok, dialect, group, topic, partition, offset, epoch, receipt}
     rescue
       e in ArgumentError ->
-        Logger.error("[offset_journal] decode_payload ArgumentError: #{Exception.message(e)}")
+        Logger.error("[offset_journal] decode_payload ArgumentError: #{inspect(e.__struct__)}")
         :error
 
       e ->
-        Logger.error("[offset_journal] decode_payload failed unexpectedly: #{Exception.message(e)}")
+        Logger.error("[offset_journal] decode_payload failed unexpectedly: #{inspect(e.__struct__)}")
         reraise e, __STACKTRACE__
     end
   end

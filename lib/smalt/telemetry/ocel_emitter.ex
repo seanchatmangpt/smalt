@@ -107,7 +107,9 @@ defmodule Smalt.Telemetry.OcelEmitter do
       append(event, objects)
     rescue
       e ->
-        Logger.error("Smalt.Telemetry.OcelEmitter: dropped bandit event: #{Exception.message(e)}")
+        Logger.error(
+          "Smalt.Telemetry.OcelEmitter: dropped bandit event: #{inspect(e.__struct__)}"
+        )
     end
 
     :ok
@@ -232,7 +234,7 @@ defmodule Smalt.Telemetry.OcelEmitter do
     end
   rescue
     e ->
-      Logger.error("Smalt.Telemetry.OcelEmitter: journal frame dropped: #{Exception.message(e)}")
+      Logger.error("Smalt.Telemetry.OcelEmitter: journal frame dropped: #{inspect(e.__struct__)}")
       :ok
   end
 

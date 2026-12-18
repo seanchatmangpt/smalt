@@ -268,7 +268,7 @@ defmodule Smalt.Aoq.TcpListener do
 
           e ->
             Logger.warning(
-              "AoQ TCP-443: unexpected error decoding DER key as #{inspect(type)}: #{Exception.message(e)}"
+              "AoQ TCP-443: unexpected error decoding DER key as #{inspect(type)}: #{inspect(e.__struct__)}"
             )
 
             nil

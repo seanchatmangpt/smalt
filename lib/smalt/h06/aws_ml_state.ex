@@ -12,6 +12,8 @@ defmodule Smalt.H06.AwsMl.State do
     %{seq: 0, jobs: %{}, vocabs: vocabs, sessions: %{}}
   end
 
+  # Intentionally unlinked: lazily initialized from caller/request paths without
+  # an application.ex child spec, so it must outlive the first caller process.
   defp ensure do
     case Agent.start(fn -> init_state() end, name: __MODULE__) do
       {:ok, _} -> :ok

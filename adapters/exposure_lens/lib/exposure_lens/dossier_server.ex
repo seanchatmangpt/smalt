@@ -9,6 +9,8 @@ defmodule ExposureLens.DossierServer do
 
   use GenServer
 
+  require Logger
+
   alias ExposureLens.{
     DisclosureSealer,
     ExitSafetyGate,
@@ -411,7 +413,16 @@ defmodule ExposureLens.DossierServer do
     case :file.open(dir, [:read, :raw]) do
       {:ok, fd} ->
         try do
-          _ = :file.sync(fd)
+          case :file.sync(fd) do
+            :ok ->
+              :ok
+
+            {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+              :ok
+
+            {:error, reason} ->
+              Logger.warning("sync_dir failed: #{inspect(reason)}")
+          end
         after
           _ = :file.close(fd)
         end

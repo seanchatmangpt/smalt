@@ -33,6 +33,7 @@ defmodule Smalt.Telemetry.SealedLog do
   @magic "SMALT-SEALED:"
   @header_bytes 8
   @max_queue_len 10_000
+  @flush_batch_size 64
   @shed_log_interval_ms 5_000
   @shed_log_key {__MODULE__, :last_shed_log_ms}
 
@@ -174,8 +175,11 @@ defmodule Smalt.Telemetry.SealedLog do
     :ok = File.mkdir_p(Path.dirname(path))
 
     case :file.open(path, [:append, :raw, :binary]) do
-      {:ok, fd} -> {:ok, %{fd: fd, path: path, count: 0, sealed?: false}}
-      {:error, reason} -> {:stop, {:file_open_failed, reason}}
+      {:ok, fd} ->
+        {:ok, %{fd: fd, path: path, count: 0, sealed?: false, buffer: [], buffer_len: 0}}
+
+      {:error, reason} ->
+        {:stop, {:file_open_failed, reason}}
     end
   end
 
@@ -185,14 +189,27 @@ defmodule Smalt.Telemetry.SealedLog do
   def handle_cast({:event, payload}, %{sealed?: false} = st) do
     line = Jason.encode!(payload)
     frame = <<byte_size(line)::unsigned-integer-size(32), :erlang.crc32(line)::unsigned-integer-size(32), line::binary>>
-    :ok = :file.write(st.fd, frame)
-    {:noreply, %{st | count: st.count + 1}}
+
+    st = %{
+      st
+      | count: st.count + 1,
+        buffer: [frame | st.buffer],
+        buffer_len: st.buffer_len + 1
+    }
+
+    st = if st.buffer_len >= @flush_batch_size, do: flush_buffer(st), else: st
+    {:noreply, st}
   end
+
+  @impl true
+  def handle_info(:flush, st), do: {:noreply, flush_buffer(st)}
 
   @impl true
   def handle_call(:seal, _from, %{sealed?: true} = st), do: {:reply, {:ok, st.count}, st}
 
-  def handle_call(:seal, _from, %{fd: fd, count: count, sealed?: false} = st) do
+  def handle_call(:seal, _from, %{fd: fd, sealed?: false} = st) do
+    st = flush_buffer(st)
+    count = st.count
     :ok = :file.sync(fd)
 
     case File.read(st.path) do
@@ -214,5 +231,15 @@ defmodule Smalt.Telemetry.SealedLog do
     end
   end
 
-  def handle_call(:persisted, _from, st), do: {:reply, st.count, st}
+  def handle_call(:persisted, _from, st) do
+    st = flush_buffer(st)
+    {:reply, st.count, st}
+  end
+
+  defp flush_buffer(%{buffer_len: 0} = st), do: st
+
+  defp flush_buffer(%{fd: fd, buffer: buffer} = st) do
+    :ok = :file.write(fd, Enum.reverse(buffer))
+    %{st | buffer: [], buffer_len: 0}
+  end
 end

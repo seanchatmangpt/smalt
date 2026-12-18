@@ -2299,7 +2299,7 @@ defmodule Smalt.EgressRouter do
       kind, reason ->
         Logger.error(
           "kv change event publish failed (kv write unaffected): " <>
-            "eventType=#{event_type} key=#{inspect(event[:data][:key])} #{kind}=#{inspect(reason)}"
+            "eventType=#{event_type} key=#{inspect(event[:data][:key])} #{kind}=#{inspect(safe_reason_class(reason))}"
         )
     end
 
@@ -3572,4 +3572,6 @@ defmodule Smalt.EgressRouter do
   defp refusal_class(l) when is_list(l), do: :list
   defp refusal_class(b) when is_binary(b), do: :binary
   defp refusal_class(_), do: :other
+
+  defp safe_reason_class(reason), do: refusal_class(reason)
 end

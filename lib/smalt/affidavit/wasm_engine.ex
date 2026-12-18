@@ -453,7 +453,7 @@ defmodule Smalt.Affidavit.WasmEngine do
 
         :exit, reason ->
           Logger.warning(
-            "Smalt.Affidavit.WasmEngine unexpected exit stopping instance #{inspect(instance)}: #{inspect(reason)}"
+            "Smalt.Affidavit.WasmEngine unexpected exit stopping instance #{inspect(instance)}: #{inspect(safe_reason_class(reason))}"
           )
 
           :ok
@@ -811,4 +811,9 @@ defmodule Smalt.Affidavit.WasmEngine do
       "unverified_blake3_host"
     end
   end
+
+  defp safe_reason_class(%{__struct__: mod}), do: mod
+  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
+  defp safe_reason_class(tag) when is_atom(tag), do: tag
+  defp safe_reason_class(_), do: :unknown
 end

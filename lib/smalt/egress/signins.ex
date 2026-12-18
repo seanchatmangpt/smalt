@@ -68,7 +68,7 @@ defmodule Smalt.Egress.SignIns do
   rescue
     e in ArgumentError ->
       Logger.warning(
-        "Smalt.Egress.SignIns.record_mint failed (ETS table unavailable): #{Exception.message(e)}"
+        "Smalt.Egress.SignIns.record_mint failed (ETS table unavailable): #{inspect(e.__struct__)}"
       )
 
       :ok
@@ -95,7 +95,7 @@ defmodule Smalt.Egress.SignIns do
     e in ArgumentError ->
       if :ets.whereis(@ring_key) != :undefined do
         Logger.warning(
-          "Smalt.Egress.SignIns.events failed (ETS table unavailable): #{Exception.message(e)}"
+          "Smalt.Egress.SignIns.events failed (ETS table unavailable): #{inspect(e.__struct__)}"
         )
       end
 
@@ -118,7 +118,7 @@ defmodule Smalt.Egress.SignIns do
   rescue
     e in ArgumentError ->
       Logger.warning(
-        "Smalt.Egress.SignIns.clear failed (ETS table unavailable): #{Exception.message(e)}"
+        "Smalt.Egress.SignIns.clear failed (ETS table unavailable): #{inspect(e.__struct__)}"
       )
 
       :ok
