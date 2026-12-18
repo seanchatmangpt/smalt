@@ -90,14 +90,19 @@ defmodule Smalt.Store.Partition do
                 []
             end
 
-          :ets.new(table, [
-            :ordered_set,
-            :public,
-            :named_table
-          ] ++ heir_opts ++ [
-            read_concurrency: true,
-            write_concurrency: true
-          ])
+          :ets.new(
+            table,
+            [
+              :ordered_set,
+              :public,
+              :named_table
+            ] ++
+              heir_opts ++
+              [
+                read_concurrency: true,
+                write_concurrency: true
+              ]
+          )
 
         _info ->
           :ok = Smalt.Store.Heir.reclaim_table(heir, table, self())
@@ -206,7 +211,14 @@ defmodule Smalt.Store.Partition do
       case look do
         [{^key, ^expect}] ->
           :ets.insert(table, {key, new})
-          Smalt.Store.journal_mutation(Smalt.Store.journal_evt_put(), table, key, :erlang.term_to_binary(new))
+
+          Smalt.Store.journal_mutation(
+            Smalt.Store.journal_evt_put(),
+            table,
+            key,
+            :erlang.term_to_binary(new)
+          )
+
           :ok
 
         _ ->
@@ -221,7 +233,14 @@ defmodule Smalt.Store.Partition do
       case :ets.lookup(table, key) do
         [] ->
           :ets.insert(table, {key, value})
-          Smalt.Store.journal_mutation(Smalt.Store.journal_evt_put(), table, key, :erlang.term_to_binary(value))
+
+          Smalt.Store.journal_mutation(
+            Smalt.Store.journal_evt_put(),
+            table,
+            key,
+            :erlang.term_to_binary(value)
+          )
+
           :ok
 
         _ ->
@@ -251,13 +270,27 @@ defmodule Smalt.Store.Partition do
       [{^key, n}] when is_integer(n) ->
         seq = n + 1
         :ets.insert(table, {key, seq})
-        Smalt.Store.journal_mutation(Smalt.Store.journal_evt_put(), table, key, :erlang.term_to_binary(seq))
+
+        Smalt.Store.journal_mutation(
+          Smalt.Store.journal_evt_put(),
+          table,
+          key,
+          :erlang.term_to_binary(seq)
+        )
+
         seq
 
       _ ->
         seq = seed_fun.() + 1
         :ets.insert(table, {key, seq})
-        Smalt.Store.journal_mutation(Smalt.Store.journal_evt_put(), table, key, :erlang.term_to_binary(seq))
+
+        Smalt.Store.journal_mutation(
+          Smalt.Store.journal_evt_put(),
+          table,
+          key,
+          :erlang.term_to_binary(seq)
+        )
+
         seq
     end
   end

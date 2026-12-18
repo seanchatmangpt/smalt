@@ -20,7 +20,7 @@ defmodule Smalt.Internal.Bk14Kd143SqlfilterPersistenceTest do
   use ExUnit.Case, async: false
 
   import Plug.Test
-  import SmaltTest.Internal.Poll, only: [eventually: 1]
+  import SmaltTest.Internal.Poll, only: [eventually: 1, eventually: 2]
 
   alias Smalt.Store
 
@@ -116,7 +116,11 @@ defmodule Smalt.Internal.Bk14Kd143SqlfilterPersistenceTest do
                tables: Smalt.StoreTables.persisted_tables(),
                interval: 60_000,
                repair: false,
-               name: Module.concat([Smalt.Store.DetsMirror, :"bk14_#{System.unique_integer([:positive])}"])
+               name:
+                 Module.concat([
+                   Smalt.Store.DetsMirror,
+                   :"bk14_#{System.unique_integer([:positive])}"
+                 ])
              )
 
     on_exit(fn ->
@@ -148,7 +152,11 @@ defmodule Smalt.Internal.Bk14Kd143SqlfilterPersistenceTest do
         tables: pre_fix_tables,
         interval: 60_000,
         repair: false,
-        name: Module.concat([Smalt.Store.DetsMirror, :"bk14neg_#{System.unique_integer([:positive])}"])
+        name:
+          Module.concat([
+            Smalt.Store.DetsMirror,
+            :"bk14neg_#{System.unique_integer([:positive])}"
+          ])
       )
 
     rules_prefix =

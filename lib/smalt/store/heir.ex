@@ -146,7 +146,10 @@ defmodule Smalt.Store.Heir do
   # heir exists — store.ex forbids it (give_away does not reset the heir
   # option).
   def handle_info({:EXIT, _sup, reason}, state) when reason != :normal do
-    Logger.warning("Smalt.Store.Heir: ensemble supervisor down (#{inspect(reason)}); terminating with it")
+    Logger.warning(
+      "Smalt.Store.Heir: ensemble supervisor down (#{inspect(reason)}); terminating with it"
+    )
+
     {:stop, :shutdown, state}
   end
 

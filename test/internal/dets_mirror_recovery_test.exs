@@ -20,7 +20,7 @@ Code.require_file("poll_helper.exs", __DIR__)
 defmodule InternalTier.DetsMirrorRecoveryTest do
   use ExUnit.Case, async: false
 
-  import SmaltTest.Internal.Poll, only: [eventually: 1]
+  import SmaltTest.Internal.Poll, only: [eventually: 1, eventually: 2]
 
   @table :smalt_appconfig
 
@@ -182,7 +182,11 @@ defmodule InternalTier.DetsMirrorRecoveryTest do
                tables: [@table],
                interval: 60_000,
                repair: Keyword.get(opts, :repair, false),
-               name: Module.concat([Smalt.Store.DetsMirror, :"lane_#{System.unique_integer([:positive])}"])
+               name:
+                 Module.concat([
+                   Smalt.Store.DetsMirror,
+                   :"lane_#{System.unique_integer([:positive])}"
+                 ])
              )
 
     pid
