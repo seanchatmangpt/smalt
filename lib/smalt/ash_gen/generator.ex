@@ -41,7 +41,7 @@ defmodule Smalt.AshGen.Generator do
 
       ign
       |> ensure_domain(domain, resource_modules)
-      |> create_resources(domain_models)
+      |> create_resources(domain, domain_models)
     end)
   end
 
@@ -114,14 +114,34 @@ defmodule Smalt.AshGen.Generator do
     end
   end
 
-  defp create_resources(igniter, models) do
-    Enum.reduce(models, igniter, fn model, ign ->
-      if module_exists(ign, model.resource_module) do
-        ign
-      else
-        Igniter.Project.Module.create_module(ign, model.resource_module, resource_body(model))
-      end
-    end)
+  defp create_resources(igniter, _domain, []), do: igniter
+
+  defp create_resources(igniter, domain, models) do
+    resources_path =
+      igniter
+      |> module_path(domain)
+      |> Path.rootname()
+      |> Path.join("resources.ex")
+
+    content =
+      models
+      |> Enum.sort_by(&inspect(&1.resource_module))
+      |> Enum.map_join("\n\n", fn model ->
+        body =
+          model
+          |> resource_body()
+          |> String.trim_trailing()
+          |> String.split("\n")
+          |> Enum.map_join("\n", fn
+            "" -> ""
+            line -> "  " <> line
+          end)
+
+        "defmodule #{inspect(model.resource_module)} do\n#{body}\nend"
+      end)
+      |> Kernel.<>("\n")
+
+    Igniter.create_new_file(igniter, resources_path, content, on_exists: :overwrite)
   end
 
   # ── registry projection ──────────────────────────────────────────────

@@ -116,8 +116,14 @@ defmodule Smalt.Storage.JournalReader do
 
     case File.mkdir_p(Path.join(dir, "quarantine")) do
       :ok ->
-        case File.rename(seg, Path.join([dir, "quarantine", Path.basename(seg)])) do
+        quarantine_dir = Path.join(dir, "quarantine")
+        dest = Path.join(quarantine_dir, Path.basename(seg))
+
+        case File.rename(seg, dest) do
           :ok ->
+            sync_dir(quarantine_dir)
+            sync_dir(Path.dirname(seg))
+
             Logger.warning(
               "Smalt.Storage.JournalReader: quarantined incomplete sealed segment " <>
                 "#{seg} (#{reason}) — crash-window tail; bytes preserved under #{dir}/quarantine/"
@@ -286,4 +292,26 @@ defmodule Smalt.Storage.JournalReader do
   end
 
   defp assert_monotonic(_seq, _prev, _offset), do: :ok
+
+  defp sync_dir(dir) do
+    case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
+      {:ok, fd} ->
+        case :file.sync(fd) do
+          :ok ->
+            :ok
+
+          {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("Smalt.Storage.JournalReader: sync_dir failed for #{dir}: #{inspect(reason)}")
+        end
+
+        _ = :file.close(fd)
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
 end

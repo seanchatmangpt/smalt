@@ -612,10 +612,16 @@ defmodule Smalt.TLS do
 
       try do
         with :ok <- File.write(tmp_cert, cert_pem),
+             :ok <- sync_file(tmp_cert),
              :ok <- File.write(tmp_key, key_pem),
              :ok <- File.chmod(tmp_key, 0o600),
+             :ok <- sync_file(tmp_key),
              :ok <- File.rename(tmp_cert, cert_path),
              :ok <- File.rename(tmp_key, key_path) do
+          cert_dir = Path.dirname(Path.expand(cert_path))
+          key_dir = Path.dirname(Path.expand(key_path))
+          sync_dir(cert_dir)
+          if key_dir != cert_dir, do: sync_dir(key_dir)
           :ok
         else
           {:error, reason} -> {:error, reason}
@@ -624,6 +630,49 @@ defmodule Smalt.TLS do
         File.rm(tmp_cert)
         File.rm(tmp_key)
       end
+    end
+  end
+
+  defp sync_file(path) do
+    case :file.open(String.to_charlist(path), [:read, :raw]) do
+      {:ok, fd} ->
+        res =
+          case :file.sync(fd) do
+            :ok -> :ok
+            {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] -> :ok
+            {:error, reason} -> {:error, reason}
+          end
+
+        _ = :file.close(fd)
+        res
+
+      {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+        :ok
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp sync_dir(dir) do
+    case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
+      {:ok, fd} ->
+        case :file.sync(fd) do
+          :ok ->
+            :ok
+
+          {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("tls sync_dir failed for #{dir}: #{inspect(reason)}")
+        end
+
+        _ = :file.close(fd)
+        :ok
+
+      _ ->
+        :ok
     end
   end
 

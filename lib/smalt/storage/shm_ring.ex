@@ -107,9 +107,15 @@ defmodule Smalt.Storage.ShmRing do
         raise "Failed to compile smalt_shm_port (#{status}): #{out}"
       end
 
+      sync_file(tmp)
+
       case File.rename(tmp, bin) do
-        :ok -> :ok
-        {:error, _} -> File.rm(tmp)
+        :ok ->
+          sync_dir(Path.dirname(bin))
+          :ok
+
+        {:error, _} ->
+          File.rm(tmp)
       end
     end
 
@@ -441,6 +447,50 @@ defmodule Smalt.Storage.ShmRing do
       |> Path.expand()
     else
       File.cwd!()
+    end
+  end
+
+  defp sync_file(path) do
+    case :file.open(String.to_charlist(path), [:read, :raw]) do
+      {:ok, fd} ->
+        case :file.sync(fd) do
+          :ok ->
+            :ok
+
+          {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("Smalt.Storage.ShmRing: sync_file failed for #{path}: #{inspect(reason)}")
+        end
+
+        _ = :file.close(fd)
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp sync_dir(dir) do
+    case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
+      {:ok, fd} ->
+        case :file.sync(fd) do
+          :ok ->
+            :ok
+
+          {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("Smalt.Storage.ShmRing: sync_dir failed for #{dir}: #{inspect(reason)}")
+        end
+
+        _ = :file.close(fd)
+        :ok
+
+      _ ->
+        :ok
     end
   end
 end

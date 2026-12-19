@@ -63,19 +63,28 @@ defmodule Smalt.AshGen.Model do
   """
   @spec from_sparql_rows(%{bindings: [binding_row()], parents: [parent_row()]}) :: [t()]
   def from_sparql_rows(%{bindings: bindings, parents: parents}) do
-    admitted = MapSet.new(bindings, & &1["resource_type"])
+    deduped =
+      bindings
+      |> Enum.group_by(&String.downcase(&1["resource_type"]))
+      |> Enum.map(fn {_lower, variants} -> Enum.max_by(variants, &camel_score/1) end)
+
+    canonical = Map.new(deduped, &{String.downcase(&1["resource_type"]), &1["resource_type"]})
+    admitted = canonical |> Map.keys() |> MapSet.new()
 
     parent_of =
       parents
       |> Enum.filter(fn row ->
-        MapSet.member?(admitted, row["child_type"]) and
-          MapSet.member?(admitted, row["parent_type"])
+        MapSet.member?(admitted, String.downcase(row["child_type"])) and
+          MapSet.member?(admitted, String.downcase(row["parent_type"]))
       end)
-      |> Map.new(&{&1["child_type"], &1["parent_type"]})
+      |> Map.new(fn row ->
+        {
+          Map.fetch!(canonical, String.downcase(row["child_type"])),
+          Map.fetch!(canonical, String.downcase(row["parent_type"]))
+        }
+      end)
 
-    bindings
-    |> Enum.group_by(&String.downcase(&1["resource_type"]))
-    |> Enum.map(fn {_lower, variants} -> Enum.max_by(variants, &camel_score/1) end)
+    deduped
     |> Enum.map(&from_binding_row(&1, Map.get(parent_of, &1["resource_type"])))
     |> Enum.sort_by(& &1.resource_type)
   end
