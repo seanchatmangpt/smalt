@@ -374,18 +374,18 @@ defmodule Smalt.Projection.Admission do
             exception ->
               Logger.warning(
                 "Smalt.Projection.Admission.timestamp/0 clock function failed: " <>
-                  Exception.format(:error, exception, __STACKTRACE__)
+                  "reason_class=#{inspect(Smalt.SafeLog.reason_class(exception))}"
               )
 
-              nil
+              {:error, :clock_unavailable}
           catch
             kind, reason ->
               Logger.warning(
                 "Smalt.Projection.Admission.timestamp/0 clock function #{kind}: " <>
-                  Exception.format(kind, reason, __STACKTRACE__)
+                  "reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
               )
 
-              nil
+              {:error, :clock_unavailable}
           end
 
         iso when is_binary(iso) ->
@@ -396,6 +396,11 @@ defmodule Smalt.Projection.Admission do
       end
 
     case raw do
+      {:error, :clock_unavailable} ->
+        # Preserve caller return-shape compatibility (`seed/3 :: t()`, `handle_event/4`)
+        # after logging the sanitized clock fault above.
+        DateTime.utc_now() |> DateTime.to_iso8601()
+
       iso when is_binary(iso) ->
         case DateTime.from_iso8601(iso) do
           {:ok, dt, _offset} -> DateTime.to_iso8601(dt)

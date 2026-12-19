@@ -393,8 +393,15 @@ defmodule Smalt.Identity.OidcIdp do
       challenge when is_binary(challenge) and challenge != "" ->
         verify_verifier(record, challenge, verifier)
 
+      nil ->
+        if prod_or_cluster?() or Application.get_env(:smalt, :oidc_require_pkce, false) == true do
+          {:error, {400, "invalid_grant", "PKCE code_challenge is required"}}
+        else
+          :ok
+        end
+
       _ ->
-        :ok
+        {:error, {400, "invalid_grant", "invalid PKCE code_challenge"}}
     end
   end
 
@@ -601,11 +608,21 @@ defmodule Smalt.Identity.OidcIdp do
             {:error, "invalid_client", "missing registration bearer token"}
         end
 
-      prod_or_cluster?() ->
-        {:error, "invalid_client", "dynamic client registration requires :oidc_registration_token in prod/cluster"}
+      not prod_or_cluster?() and
+          Application.get_env(:smalt, :oidc_allow_unauthenticated_registration, false) == true and
+          loopback_peer?(conn) ->
+        :ok
 
       true ->
-        :ok
+        {:error, "invalid_client", "dynamic client registration requires :oidc_registration_token"}
+    end
+  end
+
+  defp loopback_peer?(conn) do
+    case conn.remote_ip do
+      {127, _, _, _} -> true
+      {0, 0, 0, 0, 0, 0, 0, 1} -> true
+      _ -> false
     end
   end
 end
@@ -847,8 +864,8 @@ defmodule Smalt.Identity.OidcCodeStore do
     :ets.info(@table, :size)
   end
 
-  defp live?(%{"expires_at" => exp}, now), do: now < exp
-  defp live?(_record, _now), do: true
+  defp live?(%{"expires_at" => exp}, now) when is_integer(exp), do: now < exp
+  defp live?(_record, _now), do: false
 
   defp resolve_now(nil) do
     case Application.get_env(:smalt, :oidc_now_fun) do

@@ -5,6 +5,7 @@ defmodule ExposureLens.PolicyLoader do
 
   @default_toml Path.expand("../../generated/exposure_policy.toml", __DIR__)
   @default_ttl Path.expand("../../schema/exposure_policy.ttl", __DIR__)
+  @rapper_timeout_ms 30_000
 
   @spec load_and_verify(Path.t(), Path.t()) ::
           {:ok, map()} | {:error, {non_neg_integer(), atom()}}
@@ -50,10 +51,12 @@ defmodule ExposureLens.PolicyLoader do
   end
 
   defp run_rapper(rapper_bin, ttl_path) do
-    case System.cmd(rapper_bin, ["-i", "turtle", "-o", "ntriples", ttl_path],
-           stderr_to_stdout: false
+    case run_cmd_bounded(
+           rapper_bin,
+           ["-i", "turtle", "-o", "ntriples", ttl_path],
+           @rapper_timeout_ms
          ) do
-      {nt, 0} ->
+      {:ok, {nt, 0}} ->
         sorted =
           nt
           |> String.split("\n", trim: true)
@@ -74,11 +77,50 @@ defmodule ExposureLens.PolicyLoader do
           {:error, {0xE882, :invalid_ni_sha512_length}}
         end
 
+      {:error, :rapper_timeout} ->
+        {:error, {0xE811, :rapper_timeout}}
+
       _ ->
         {:error, {0xE811, :ttl_parse_failed}}
     end
-  rescue
-    ErlangError -> {:error, {0xE811, :ttl_parse_failed}}
+  end
+
+  defp run_cmd_bounded(bin, args, timeout_ms) do
+    caller = self()
+    ref = make_ref()
+
+    {pid, mon} =
+      spawn_monitor(fn ->
+        result =
+          try do
+            {:ok, System.cmd(bin, args, stderr_to_stdout: false)}
+          rescue
+            e -> {:error, e}
+          end
+
+        send(caller, {ref, result})
+      end)
+
+    receive do
+      {^ref, result} ->
+        Process.demonitor(mon, [:flush])
+        result
+
+      {:DOWN, ^mon, :process, ^pid, _reason} ->
+        {:error, :rapper_crashed}
+    after
+      timeout_ms ->
+        Process.exit(pid, :kill)
+        Process.demonitor(mon, [:flush])
+
+        receive do
+          {^ref, _} -> :ok
+        after
+          0 -> :ok
+        end
+
+        {:error, :rapper_timeout}
+    end
   end
 
   defp read_file(path) do

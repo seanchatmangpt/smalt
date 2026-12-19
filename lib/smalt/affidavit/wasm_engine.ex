@@ -342,7 +342,7 @@ defmodule Smalt.Affidavit.WasmEngine do
 
     actual = Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
 
-    if is_binary(expected) and expected == actual do
+    if is_binary(expected) and Plug.Crypto.secure_compare(expected, actual) do
       :ok
     else
       {:error, :artifact_digest_mismatch}
@@ -633,9 +633,25 @@ defmodule Smalt.Affidavit.WasmEngine do
           # allocated and left uninitialized — the guest hashed stale heap
           # contents, so the host blake3(delta) invariant leg never bound and
           # every seal refused :invariant_violation deterministically.
-          :ok = write_mem(store, memory, delta_ptr, delta)
+          # Handle write_mem/4 failure explicitly so unexpected errors propagate
+          # instead of being masked by a bare rescue.
+          case write_mem(store, memory, delta_ptr, delta) do
+            :ok ->
+              seal_with_delta(
+                instance,
+                store,
+                memory,
+                delta_ptr,
+                len,
+                delta,
+                tariff,
+                modality,
+                lease
+              )
 
-          seal_with_delta(instance, store, memory, delta_ptr, len, delta, tariff, modality, lease)
+            :error ->
+              @engine_unavailable
+          end
         after
           free_block(instance, delta_ptr, len)
         end
@@ -646,11 +662,6 @@ defmodule Smalt.Affidavit.WasmEngine do
       _ ->
         @engine_unavailable
     end
-  rescue
-    # write_mem failure (read-back verify refused) must not crash the
-    # singleton server — it is the engine-down class, not a caller fault.
-    _ ->
-      @engine_unavailable
   end
 
   defp seal_with_delta(instance, store, memory, delta_ptr, len, delta, tariff, modality, lease) do
@@ -707,7 +718,7 @@ defmodule Smalt.Affidavit.WasmEngine do
 
   # Chatman Invariant gate: the sealed receipt must bind the host inputs.
   # Structural legs are always checked; the blake3 leg re-derives
-  # blake3(delta) via b3sum when present (else reported unverified).
+  # blake3(delta) via b3sum and fails closed when b3sum is unavailable.
   defp invariant_gate(ctrt, delta, tariff, modality, _lease) do
     tariff_le = <<tariff::little-unsigned-integer-size(64)>>
 
@@ -725,14 +736,16 @@ defmodule Smalt.Affidavit.WasmEngine do
       blake3_available?() ->
         case blake3(delta) do
           raw when is_binary(raw) and byte_size(raw) == 32 ->
-            if raw == binary_part(ctrt, 70, 32), do: :ok, else: {:error, :invariant_violation}
+            if Plug.Crypto.secure_compare(raw, binary_part(ctrt, 70, 32)),
+              do: :ok,
+              else: {:error, :invariant_violation}
 
           _ ->
             {:error, :invariant_violation}
         end
 
       true ->
-        :ok
+        {:error, :invariant_violation}
     end
   end
 
@@ -761,7 +774,7 @@ defmodule Smalt.Affidavit.WasmEngine do
       rescue
         e ->
           Logger.warning(
-            "Smalt.Affidavit.WasmEngine blake3 failed: #{Exception.format(:error, e, __STACKTRACE__)}"
+            "Smalt.Affidavit.WasmEngine blake3 failed: #{inspect(Smalt.SafeLog.reason_class(e))}"
           )
 
           :error

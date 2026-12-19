@@ -98,7 +98,7 @@ defmodule ExposureLens.ExposureGate do
               {:error, {0xEA09, :eu_switching_fee_forbidden_post_cutoff}}
 
             penalty > 0 and
-                not Keyword.get(opts, :recital_89_proportionality_verified, false) ->
+                Keyword.get(opts, :recital_89_proportionality_verified, false) !== true ->
               {:error, {0xEA09, :missing_recital_89_proportionality_review}}
 
             true ->

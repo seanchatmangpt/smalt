@@ -754,7 +754,17 @@ defmodule Smalt.Storage.JournalSink do
                  ),
                :ok <-
                  File.rename(staged_seal, Path.join(sealed_dir, seg_name <> ".seal")) do
-            sync_dir(sealed_dir)
+            active_dir = Path.dirname(active_path)
+
+            case sync_dir(active_dir) do
+              :ok -> :ok
+              {:error, reason} -> throw({:sync_dir, active_dir, reason})
+            end
+
+            case sync_dir(sealed_dir) do
+              :ok -> :ok
+              {:error, reason} -> throw({:sync_dir, sealed_dir, reason})
+            end
             case File.open(candidate_active_path(state), [:raw, :append, :binary]) do
               {:ok, new_io} ->
                 Process.send_after(self(), :sync_tick, state.sync_ms)
@@ -925,7 +935,17 @@ defmodule Smalt.Storage.JournalSink do
                  File.rename(staged_meta, Path.join(sealed_dir, seg_name <> ".meta.json")),
                :ok <-
                  File.rename(staged_seal, Path.join(sealed_dir, seg_name <> ".seal")) do
-            sync_dir(sealed_dir)
+            active_dir = Path.dirname(active_path)
+
+            case sync_dir(active_dir) do
+              :ok -> :ok
+              {:error, reason} -> throw({:sync_dir, active_dir, reason})
+            end
+
+            case sync_dir(sealed_dir) do
+              :ok -> :ok
+              {:error, reason} -> throw({:sync_dir, sealed_dir, reason})
+            end
             case File.open(sc_candidate_path(state.dir, scope, sc), [:raw, :append, :binary]) do
               {:ok, new_io} ->
                 Process.send_after(self(), {:sync_tick_scope, scope}, state.sync_ms)
@@ -1009,22 +1029,34 @@ defmodule Smalt.Storage.JournalSink do
   defp sync_dir(dir) do
     case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
       {:ok, fd} ->
-        case :file.sync(fd) do
-          :ok ->
-            :ok
+        res =
+          case :file.sync(fd) do
+            :ok ->
+              :ok
 
-          {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
-            :ok
+            {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+              :ok
 
-          {:error, reason} ->
-            Logger.warning("sync_dir failed: #{inspect(reason)}")
-        end
+            {:error, reason} ->
+              Logger.warning(
+                "Smalt.Storage.JournalSink: sync_dir failed for #{dir}: #{inspect(reason)}"
+              )
+
+              {:error, reason}
+          end
 
         _ = :file.close(fd)
+        res
+
+      {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
         :ok
 
-      _ ->
-        :ok
+      {:error, reason} ->
+        Logger.warning(
+          "Smalt.Storage.JournalSink: sync_dir open failed for #{dir}: #{inspect(reason)}"
+        )
+
+        {:error, reason}
     end
   end
 end

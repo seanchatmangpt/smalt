@@ -273,6 +273,7 @@ defmodule Smalt.Aoq.CursorPersist do
   @table_id 0x0001
   @key "aoq_cursor"
   @checkpoint_every 1024
+  @max_mailbox_len 4_096
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -286,7 +287,13 @@ defmodule Smalt.Aoq.CursorPersist do
   """
   @spec note_release(GenServer.server(), pos_integer()) :: :ok
   def note_release(server \\ __MODULE__, n) do
-    GenServer.cast(server, {:note_release, n})
+    with pid when is_pid(pid) <- GenServer.whereis(server),
+         {:message_queue_len, len} when len < @max_mailbox_len <-
+           Process.info(pid, :message_queue_len) do
+      GenServer.cast(server, {:note_release, n})
+    else
+      _ -> :ok
+    end
   end
 
   @doc """

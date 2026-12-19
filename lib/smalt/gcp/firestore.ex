@@ -322,12 +322,17 @@ defmodule Smalt.GCP.Firestore do
 
       true ->
         result =
-          :global.trans({{:gcp_firestore_commit, project}, self()}, fn ->
-            with :ok <- validate_txn(project, txn),
-                 {:ok, plans} <- plan_all(project, writes) do
-              apply_all(project, plans)
-            end
-          end)
+          :global.trans(
+            {{:gcp_firestore_commit, project}, self()},
+            fn ->
+              with :ok <- validate_txn(project, txn),
+                   {:ok, plans} <- plan_all(project, writes) do
+                apply_all(project, plans)
+              end
+            end,
+            [node() | Node.list()],
+            5
+          )
 
         case result do
           {:ok, results} ->
@@ -337,6 +342,9 @@ defmodule Smalt.GCP.Firestore do
 
           {:error, e} ->
             e
+
+          :aborted ->
+            error(409, "ABORTED", "Transaction aborted: lock contended.")
         end
     end
   end

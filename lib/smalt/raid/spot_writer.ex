@@ -441,10 +441,10 @@ defmodule Smalt.Raid.SpotWriter do
         "Smalt.Raid.SpotWriter.preempted?/1 unexpected error probing #{url}: #{inspect(e.__struct__)}"
       )
 
-      false
+      reraise e, __STACKTRACE__
   catch
-    # An exit from the HTTP client (e.g. a dead pool) must read as "no notice", not
-    # crash the probe Task and, through its link, the writer.
+    # An exit from a dead HTTP client pool reads as "no notice"; unexpected exits
+    # propagate instead of silently reporting no preemption notice.
     :exit, reason when reason in [:noproc, :normal, :shutdown] ->
       false
 
@@ -456,7 +456,7 @@ defmodule Smalt.Raid.SpotWriter do
         "Smalt.Raid.SpotWriter.preempted?/1 unexpected exit probing #{url}: #{inspect(Smalt.SafeLog.reason_class(reason))}"
       )
 
-      false
+      exit(reason)
   end
 
   @max_backoff_ms 1_000

@@ -182,6 +182,16 @@ else
 fi
 
 # -----------------------------------------------------------------------------
+# (g2) AST honesty/security gates (P4-04) — fail-closed, offline, zero-dep.
+# -----------------------------------------------------------------------------
+run_stage "ast-parity" -- elixir scripts/verify_elixir_ast_parity.exs
+run_stage "ast-security" -- elixir scripts/ast_security_audit.exs --strict
+run_stage "impl-honesty" -- elixir scripts/verify_impl_honesty.exs --max-to-atom 4 --max-sleep 2 --max-broad-swallow 0 --max-ets-no-heir 0 --strict-durability
+run_stage "bench-honesty" -- elixir scripts/verify_bench_honesty.exs --static-only
+run_stage "chicago-invariants" -- elixir scripts/verify_chicago_invariants.exs
+run_stage "heir-guard" -- python3 scripts/heir_guard_check.py
+
+# -----------------------------------------------------------------------------
 # (h) HAVE stages (justfile.d/31-have.just, v26.10.18 component 9) —
 #     enforce-gated, sleep-gate precedent. Default: LOUD-SKIP with the live
 #     reason; HAVE_ENFORCE=1 runs the offline-safe pair for real (guard cycle

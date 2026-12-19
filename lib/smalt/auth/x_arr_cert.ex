@@ -169,8 +169,7 @@ defmodule Smalt.Auth.XArrCert do
             rescue
               e ->
                 Logger.error(
-                  "x_arr_cert: CA file #{inspect(f)} is neither PEM nor a decodable DER cert: " <>
-                    Exception.format(:error, e)
+                  "x_arr_cert: CA file #{inspect(f)} is neither PEM nor a decodable DER cert: #{inspect(Smalt.SafeLog.reason_class(e))}"
                 )
 
                 []
@@ -181,7 +180,7 @@ defmodule Smalt.Auth.XArrCert do
         end
 
       {:error, reason} ->
-        Logger.error("x_arr_cert: CA file read failed for #{inspect(f)}: #{inspect(reason)}")
+        Logger.error("x_arr_cert: CA file read failed for #{inspect(f)}: #{inspect(Smalt.SafeLog.reason_class(reason))}")
         []
     end
   end

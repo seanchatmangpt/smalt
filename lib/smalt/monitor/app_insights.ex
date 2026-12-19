@@ -103,7 +103,7 @@ defmodule Smalt.Monitor.AppInsights do
     e ->
       Logger.warning(
         "AppInsights->LA landing crashed (ack unaffected, batch_size=#{length(valid)}): " <>
-          Exception.format(:error, e, __STACKTRACE__)
+          "reason_class=#{inspect(Smalt.SafeLog.reason_class(e))}"
       )
 
       :ok

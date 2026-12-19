@@ -72,5 +72,6 @@ defmodule ExposureLens.RoleFence do
   def check_human_opinion(%{claims_certified_opinion: true}),
     do: {:error, {0xEA0A, :missing_counsel_principal}}
 
-  def check_human_opinion(_), do: :ok
+  def check_human_opinion(_),
+    do: {:error, {0xEA0A, :invalid_human_opinion_attestation}}
 end

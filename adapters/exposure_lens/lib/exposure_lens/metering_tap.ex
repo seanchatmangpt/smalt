@@ -7,7 +7,10 @@ defmodule ExposureLens.MeteringTap do
   or `:BATCH`); missing or unknown origin class fails closed with `0xEA0E`.
   """
 
+  require Logger
+
   @table :exposure_lens_metering_tap
+  @max_entries 100_000
   @valid_origins [:DIRECT, :PROXIED, :BATCH]
   @default_events [
     [:smalt, :arm, :resource, :write],
@@ -28,8 +31,12 @@ defmodule ExposureLens.MeteringTap do
         try do
           :ets.new(table, [:named_table, :public, :set, {:write_concurrency, true}] ++ heir)
         rescue
-          ArgumentError ->
-            table
+          e in ArgumentError ->
+            if :ets.whereis(table) != :undefined do
+              table
+            else
+              reraise e, __STACKTRACE__
+            end
         end
 
       _tid ->
@@ -45,9 +52,14 @@ defmodule ExposureLens.MeteringTap do
   def record_call(commitment_id, origin_class, count, table)
       when origin_class in @valid_origins and is_integer(count) and count >= 0 and is_atom(table) do
     start_table(table)
-    pos = origin_position(origin_class)
-    new_total = :ets.update_counter(table, commitment_id, {pos, count}, {commitment_id, 0, 0, 0})
-    {:ok, new_total}
+
+    if :ets.member(table, commitment_id) or table_below_cap?(table) do
+      pos = origin_position(origin_class)
+      new_total = :ets.update_counter(table, commitment_id, {pos, count}, {commitment_id, 0, 0, 0})
+      {:ok, new_total}
+    else
+      {:error, {0xE896, :metering_table_full}}
+    end
   end
 
   def record_call(_commitment_id, origin_class, _invalid_count, _table)
@@ -117,13 +129,26 @@ defmodule ExposureLens.MeteringTap do
     count = Map.get(measurements, :count, 1)
 
     if origin in @valid_origins and is_integer(count) and count > 0 and is_atom(table) do
-      _ = record_call(cid, origin, count, table)
+      case record_call(cid, origin, count, table) do
+        {:ok, _} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("ExposureLens.MeteringTap dropped telemetry event: #{inspect(reason)}")
+      end
     end
 
     :ok
   end
 
   def handle_telemetry_event(_event, _measurements, _metadata, _config), do: :ok
+
+  defp table_below_cap?(table) do
+    case :ets.info(table, :size) do
+      size when is_integer(size) -> size < @max_entries
+      _ -> false
+    end
+  end
 
   defp origin_position(:DIRECT), do: 2
   defp origin_position(:PROXIED), do: 3

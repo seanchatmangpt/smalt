@@ -85,6 +85,7 @@ defmodule Smalt.Aoq.TcpListener do
   @guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
   @bind_retry_ms 50
   @accept_step_ms 100
+  @default_max_sessions 256
   @ws_continuation 0x0
   @ws_text 0x1
   @ws_binary 0x2
@@ -210,7 +211,8 @@ defmodule Smalt.Aoq.TcpListener do
   defp bind(%{opts: opts} = state) do
     with {:ok, lsock} <-
            :ssl.listen(Keyword.fetch!(opts, :port), tls_opts(opts)) do
-      {:ok, tasks} = Task.Supervisor.start_link()
+      max_children = Keyword.get(opts, :max_children, @default_max_sessions)
+      {:ok, tasks} = Task.Supervisor.start_link(max_children: max_children)
       idle = Keyword.get(opts, :idle_timeout_ms, 30_000)
       sink = Keyword.get(opts, :sink, &Smalt.Aoq.WorkerPool.submit/1)
 
@@ -236,6 +238,7 @@ defmodule Smalt.Aoq.TcpListener do
       mode: :binary,
       packet: :raw,
       versions: [:"tlsv1.3"],
+      ip: Keyword.get(opts, :ip, Smalt.DataPlane.RedisWire.bind_ip()),
       cert: Keyword.fetch!(opts, :cert_der),
       key: typed_key(Keyword.fetch!(opts, :key_der)),
       # Accepted sockets inherit this. Without it the runtime hands the accepted socket
@@ -294,6 +297,10 @@ defmodule Smalt.Aoq.TcpListener do
             case Task.Supervisor.start_child(tasks, fn -> ws_session(tls_sock, sink, idle_ms) end) do
               {:ok, _pid} ->
                 :ok
+
+              {:error, :max_children} ->
+                :ssl.close(tls_sock)
+                :logger.warning("AoQ TCP-443 session refused: max_children reached")
 
               {:error, reason} ->
                 :ssl.close(tls_sock)

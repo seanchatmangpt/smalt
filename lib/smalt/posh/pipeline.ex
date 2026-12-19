@@ -81,30 +81,29 @@ defmodule Smalt.Posh.Pipeline do
 
   @doc false
   def do_admit(mod, op, frame, state) do
-    policy = Map.get(state, :policy)
+    case Map.get(state, :policy) do
+      nil ->
+        {:refused, :no_admission_policy}
 
-    unless policy do
-      raise ArgumentError,
-            "admit/2 requires state[:policy] (compiled Smalt.Posh.Ingress.Admission)"
-    end
+      policy ->
+        route = Map.get(state, :route, op)
+        state_root = Map.get(state, :state_root, "smalt")
+        log_name = Map.get(state, :log_name, Smalt.Posh.Egress.EventLog)
 
-    route = Map.get(state, :route, op)
-    state_root = Map.get(state, :state_root, "smalt")
-    log_name = Map.get(state, :log_name, Smalt.Posh.Egress.EventLog)
+        opts = [
+          op: op,
+          payload_body: frame_body(frame),
+          log_name: log_name
+        ]
 
-    opts = [
-      op: op,
-      payload_body: frame_body(frame),
-      log_name: log_name
-    ]
-
-    with :ok <- mod.validate(frame, mod.shape_iri()),
-         {:ok, %{receipt: _receipt} = settlement} <-
-           Smalt.Posh.Turnstile.admit(policy, route, frame, state_root, opts) do
-      {:ok, settlement}
-    else
-      {:refused, reason} -> {:refused, reason}
-      {:ok, other} -> {:refused, {:unexpected_turnstile_result, other}}
+        with :ok <- mod.validate(frame, mod.shape_iri()),
+             {:ok, %{receipt: _receipt} = settlement} <-
+               Smalt.Posh.Turnstile.admit(policy, route, frame, state_root, opts) do
+          {:ok, settlement}
+        else
+          {:refused, reason} -> {:refused, reason}
+          {:ok, other} -> {:refused, {:unexpected_turnstile_result, other}}
+        end
     end
   end
 

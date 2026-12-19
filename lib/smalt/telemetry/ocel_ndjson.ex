@@ -84,8 +84,10 @@ defmodule Smalt.Telemetry.OcelNdjson do
         |> Jason.encode!()
 
       with :ok <- File.mkdir_p(dir),
-           :ok <- File.write(path, line <> "\n", [:append]) do
+           :ok <- File.write(path, line <> "\n", [:append, :sync]) do
         {:ok, path}
+      else
+        {:error, reason} -> {:error, {:write_failed, reason}}
       end
     else
       Logger.warning("Smalt.Telemetry.OcelNdjson: dropping unknown event type #{inspect(type)}")

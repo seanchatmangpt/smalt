@@ -29,7 +29,7 @@ config :smalt, :auth_mode, :anonymous
 config :smalt, allow_default_aws_creds: true, sigv4_max_skew: :infinity
 
 # ---------------------------------------------------------------------------
-# Config-level ephemeral ports (test isolation, docs/TEST_ISOLATION.md §2)
+# Config-level ephemeral ports (test isolation, docs/reference/test-isolation-law.md §2)
 #
 # `mix test` boots Smalt.Application BEFORE test_helper.exs runs, so any
 # concurrent substrate/keeper holding the fixed default ports (9443/9444/8443/

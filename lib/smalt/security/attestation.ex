@@ -146,40 +146,51 @@ defmodule Smalt.Security.ReceiptSigner do
     # Persistent-term write is a global GC scan; serialize so only one writer pays it.
     global_key = {__MODULE__, :keygen_lock}
 
-    :global.trans({global_key, node()}, fn ->
-      case :persistent_term.get(@key_ref, :missing) do
-        :missing ->
-          pair =
-            case Application.get_env(:smalt, :receipt_signing_key) do
-              %{private: priv_pem, public: pub_pem}
-              when is_binary(priv_pem) and is_binary(pub_pem) ->
-                {pem_decode(priv_pem), pem_decode(pub_pem)}
+    case :global.trans(
+           {global_key, node()},
+           fn ->
+             case :persistent_term.get(@key_ref, :missing) do
+               :missing ->
+                 pair =
+                   case Application.get_env(:smalt, :receipt_signing_key) do
+                     %{private: priv_pem, public: pub_pem}
+                     when is_binary(priv_pem) and is_binary(pub_pem) ->
+                       {pem_decode(priv_pem), pem_decode(pub_pem)}
 
-              nil ->
-                if prod_or_cluster?() do
-                  raise """
-                  Smalt.Security.ReceiptSigner refused to generate an ephemeral RSA-2048 key
-                  in :prod/:cluster mode. Configure :smalt, :receipt_signing_key with
-                  %{private: priv_pem, public: pub_pem} before starting.
-                  """
-                end
+                     nil ->
+                       if prod_or_cluster?() do
+                         raise """
+                         Smalt.Security.ReceiptSigner refused to generate an ephemeral RSA-2048 key
+                         in :prod/:cluster mode. Configure :smalt, :receipt_signing_key with
+                         %{private: priv_pem, public: pub_pem} before starting.
+                         """
+                       end
 
-                priv = :public_key.generate_key({:rsa, 2048, 65_537})
-                {priv, derive_public(priv)}
+                       priv = :public_key.generate_key({:rsa, 2048, 65_537})
+                       {priv, derive_public(priv)}
 
-              other ->
-                raise ArgumentError,
-                      "Smalt.Security.ReceiptSigner received malformed :receipt_signing_key config: " <>
-                        "expected %{private: priv_pem, public: pub_pem} with binary PEMs, got: #{inspect(other)}"
-            end
+                     other ->
+                       raise ArgumentError,
+                             "Smalt.Security.ReceiptSigner received malformed :receipt_signing_key config: " <>
+                               "expected %{private: priv_pem, public: pub_pem} with binary PEMs, got: #{inspect(other)}"
+                   end
 
-          :persistent_term.put(@key_ref, pair)
-          pair
+                 :persistent_term.put(@key_ref, pair)
+                 pair
 
-        pair ->
-          pair
-      end
-    end)
+               pair ->
+                 pair
+             end
+           end,
+           [node() | Node.list()],
+           5
+         ) do
+      :aborted ->
+        raise "Smalt.Security.ReceiptSigner: lock contended while initializing receipt signing key"
+
+      pair ->
+        pair
+    end
   end
 
   defp prod_or_cluster? do

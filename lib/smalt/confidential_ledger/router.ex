@@ -275,14 +275,16 @@ defmodule Smalt.ConfidentialLedger.Router do
   # JSON error envelope first so a crash is never a naked adapter 500.
   # Typed plug_status < 500 exceptions are left to the adapter. A fault inside
   # the handler falls back to constant bytes.
-  defp handle_errors(conn, %{kind: kind, reason: reason, stack: stack}) do
+  defp handle_errors(conn, %{kind: kind, reason: reason, stack: _stack}) do
     require Logger
 
     if kind == :error and Plug.Exception.status(reason) < 500 do
       :ok
     else
       try do
-        Logger.error("confidential_ledger_router crash 500: #{Exception.format(kind, reason, stack)}")
+        Logger.error(
+          "confidential_ledger_router crash 500: kind=#{inspect(kind)} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
+        )
 
         if conn.state in [:unset, :set] do
           conn
@@ -299,7 +301,7 @@ defmodule Smalt.ConfidentialLedger.Router do
         secondary ->
           Logger.error(
             "confidential_ledger_router handle_errors FAULTED: " <>
-              Exception.format(:error, secondary, __STACKTRACE__)
+              "reason_class=#{inspect(Smalt.SafeLog.reason_class(secondary))}"
           )
 
           if conn.state in [:unset, :set] do

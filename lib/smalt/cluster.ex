@@ -271,9 +271,9 @@ defmodule Smalt.Cluster do
       {:ok, atom} ->
         atom
 
-      {:error, reason} = e when reason in [:atom_budget_exhausted, :lock_contended] ->
+      {:error, reason} when reason in [:atom_budget_exhausted, :lock_contended] ->
         require Logger
-        Logger.warning("cluster: refusing to mint node atom for #{prefix}@#{ip}: #{inspect(e)}")
+        Logger.warning("cluster: refusing to mint node atom for #{prefix}@#{ip}: #{Smalt.SafeLog.reason_class(reason)}")
         nil
     end
   end

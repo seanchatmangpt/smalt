@@ -138,8 +138,7 @@ defmodule Smalt.Egress.Sqs.SqsRoutes do
         # never become an untyped 500 or leak raw internal exception text.
         kind, reason ->
           Logger.error(
-            "sqs action #{inspect(action)} failed: " <>
-              Exception.format(kind, reason, __STACKTRACE__)
+            "sqs action #{inspect(action)} failed: #{kind} #{inspect(Smalt.SafeLog.reason_class(reason))}"
           )
 
           {:error, "InternalFailure", "Internal error."}

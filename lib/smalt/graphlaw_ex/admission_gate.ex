@@ -246,7 +246,7 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
     exception ->
       Logger.warning(
         "Smalt.GraphlawEx.AdmissionGate.persistent_digest/1 unexpected error for key=#{inspect(key)}: " <>
-          Exception.format(:error, exception, __STACKTRACE__)
+          "reason_class=#{inspect(Smalt.SafeLog.reason_class(exception))}"
       )
 
       nil

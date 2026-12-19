@@ -297,24 +297,31 @@ defmodule Smalt.Store do
 
           {:ok, table_id} ->
             try do
-              {:ok, _seq} =
-                Smalt.Storage.JournalSink.append(
-                  Smalt.Storage.JournalSink,
-                  event_type,
-                  table_id,
-                  key,
-                  payload
-                )
+              case Smalt.Storage.JournalSink.append(
+                     Smalt.Storage.JournalSink,
+                     event_type,
+                     table_id,
+                     key,
+                     payload
+                   ) do
+                {:ok, _seq} ->
+                  :ok
 
-              :ok
+                {:error, reason} ->
+                  class = Smalt.SafeLog.reason_class(reason)
+                  Logger.warning("Smalt.Store: journal append failed (reason_class=#{inspect(class)})")
+                  {:error, {:journal_append_failed, class}}
+              end
             rescue
               e ->
-                Logger.warning("Smalt.Store: journal append dropped: #{inspect(e.__struct__)}")
-                :ok
+                class = Smalt.SafeLog.reason_class(e)
+                Logger.warning("Smalt.Store: journal append failed (reason_class=#{inspect(class)})")
+                {:error, {:journal_append_failed, class}}
             catch
-              :exit, _ ->
-                Logger.warning("Smalt.Store: journal append dropped (sink down)")
-                :ok
+              :exit, reason ->
+                class = Smalt.SafeLog.reason_class(reason)
+                Logger.warning("Smalt.Store: journal append failed (sink down, reason_class=#{inspect(class)})")
+                {:error, {:journal_append_failed, class}}
             end
         end
     end
@@ -559,9 +566,9 @@ defmodule Smalt.Store do
 end
 defmodule Smalt.Store.Boot do
   @moduledoc """
-  TTV-5 ensemble child #2: runs the TTV-4 sealed-journal replay during init,
-  BEFORE the 16 partitions start (Supervisor starts children in order, so
-  replay-then-partition-adopt is structural, not best-effort). A typed
+  TTV-5 ensemble child #18 (started LAST): runs the TTV-4 sealed-journal
+  replay during init, AFTER the 16 partitions create/adopt the tables
+  (adopt-then-replay, before the ensemble finishes starting). A typed
   reader refusal is a boot refusal for the whole ensemble — never a silent
   skip (TTV-4 law, unchanged). With `:journal_sink_dir` unset this is a
   no-op — byte-identical default boot.

@@ -9,8 +9,8 @@
 > (`just leak-court` / `just isolation-court`), and the `verification/{ts,py}` suites.
 
 The normative contract every suite in `test/` is held to, plus the courts
-and registries that enforce it. Absorbs `docs/TEST_ISOLATION.md` (which
-remains as the historical audit ledger); adds the async topology, the
+and registries that enforce it. Absorbs the removed `docs/TEST_ISOLATION.md`
+(historical audit ledger); adds the async topology, the
 isolation court, and the runtime exemption registry.
 
 ## 1. Per-test unique keys
@@ -203,8 +203,6 @@ The helpers this contract is written against are one `use` away:
 
 ## See Also
 
-- `docs/TEST_ISOLATION.md` (historical audit ledger; section 5 carries the
-  v26.10.16 ETS-contamination class receipts)
 - `docs/how-to/how-to-write-tests.md` (canonical foundations)
 - `docs/reference/courts.md` (gate + shim-court surfaces)
 - `scripts/isolation_court.py`, `gates/test_isolation_leak_gate.py`

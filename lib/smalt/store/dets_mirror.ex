@@ -304,7 +304,7 @@ defmodule Smalt.Store.DetsMirror do
   @impl true
   def terminate(_reason, state) do
     Enum.each(state.dets, fn {_table, dets} ->
-      :dets.sync(dets)
+      :ok = :dets.sync(dets)
       :dets.close(dets)
     end)
 
@@ -343,9 +343,9 @@ defmodule Smalt.Store.DetsMirror do
           |> Enum.map(fn {key, _val} -> key end)
           |> Enum.reject(&MapSet.member?(live_keys, &1))
 
-        Enum.each(stale, &:dets.delete(dets_file, &1))
-        :dets.insert(dets_file, rows)
-        :dets.sync(dets_file)
+        Enum.each(stale, fn key -> :ok = :dets.delete(dets_file, key) end)
+        :ok = :dets.insert(dets_file, rows)
+        :ok = :dets.sync(dets_file)
     end
 
     :ok

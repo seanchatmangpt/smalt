@@ -212,7 +212,7 @@ defmodule Smalt.ArmGateway.Router do
   # well-formed ARM 500 InternalServerError with x-ms-request-id (stashed id,
   # else fresh). (No @impl: handle_errors is defp — Plug.ErrorHandler calls it
   # dynamically, and @impl on a private function is a compile warning.)
-  defp handle_errors(conn, %{kind: kind, reason: reason, stack: stack}) do
+  defp handle_errors(conn, %{kind: kind, reason: reason, stack: _stack}) do
     # BK-EGS1 (F-EGS1 repair, EXPL9-R2): a fault INSIDE handle_errors/2 itself
     # (generate_uuid/0, send_arm_error/5 -> Jason.encode!, ...) used to escape
     # Plug.ErrorHandler.__catch__ to Bandit as the NAKED adapter 500 (audit
@@ -227,13 +227,15 @@ defmodule Smalt.ArmGateway.Router do
     if kind == :error and Plug.Exception.status(reason) < 500 do
       Logger.error(
         "arm_gateway typed plug-status crash (fence skipped, adapter renders typed status): " <>
-          Exception.format(kind, reason, stack)
+          "kind=#{inspect(kind)} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
       )
 
       :ok
     else
       try do
-        Logger.error("arm_gateway crash 500: #{Exception.format(kind, reason, stack)}")
+        Logger.error(
+          "arm_gateway crash 500: kind=#{inspect(kind)} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
+        )
 
         # :unsent is not a real Plug conn.state — "nothing sent yet" is
         # state in [:unset, :set].
@@ -254,7 +256,7 @@ defmodule Smalt.ArmGateway.Router do
         secondary ->
           Logger.error(
             "arm_gateway handle_errors itself FAULTED (F-EGS1 fallback engaged): " <>
-              Exception.format(:error, secondary, __STACKTRACE__)
+              "reason_class=#{inspect(Smalt.SafeLog.reason_class(secondary))}"
           )
 
           fegs1_fallback_send(conn, secondary)
@@ -412,7 +414,9 @@ defmodule Smalt.ArmGateway.Router do
           "InvalidRequestBody",
           # Hardening2: never leak inspect/exception text on the wire.
           (
-            Logger.warning("arm_gateway sb_atom_alias body read failed: #{inspect(reason)}")
+            Logger.warning(
+              "arm_gateway sb_atom_alias body read failed: reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
+            )
             "The request body could not be read."
           ),
           path

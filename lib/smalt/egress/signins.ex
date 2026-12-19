@@ -75,7 +75,7 @@ defmodule Smalt.Egress.SignIns do
 
     e ->
       Logger.warning(
-        "Smalt.Egress.SignIns.record_mint unexpected error: #{Exception.format(:error, e, __STACKTRACE__)}"
+        "Smalt.Egress.SignIns.record_mint unexpected error: #{inspect(Smalt.SafeLog.reason_class(e))}"
       )
 
       :ok
@@ -103,7 +103,7 @@ defmodule Smalt.Egress.SignIns do
 
     e ->
       Logger.warning(
-        "Smalt.Egress.SignIns.events unexpected error: #{Exception.format(:error, e, __STACKTRACE__)}"
+        "Smalt.Egress.SignIns.events unexpected error: #{inspect(Smalt.SafeLog.reason_class(e))}"
       )
 
       []
@@ -125,7 +125,7 @@ defmodule Smalt.Egress.SignIns do
 
     e ->
       Logger.warning(
-        "Smalt.Egress.SignIns.clear unexpected error: #{Exception.format(:error, e, __STACKTRACE__)}"
+        "Smalt.Egress.SignIns.clear unexpected error: #{inspect(Smalt.SafeLog.reason_class(e))}"
       )
 
       :ok

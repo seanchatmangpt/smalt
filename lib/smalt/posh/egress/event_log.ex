@@ -73,11 +73,32 @@ defmodule Smalt.Posh.Egress.EventLog do
       |> Map.put(:hash, hash)
       |> Map.put(:emitted_at, DateTime.utc_now() |> DateTime.to_iso8601())
 
-    File.open!(Path.join(state.dir, "events.ndjson"), [:append, :utf8], fn io ->
-      IO.binwrite(io, Jason.encode!(record_to_jsonable(record)) <> "\n")
-    end)
+    path = Path.join(state.dir, "events.ndjson")
+    line = Jason.encode!(record_to_jsonable(record)) <> "\n"
 
-    {:reply, {:ok, record}, %{state | prev_hash: hash}}
+    result =
+      case File.open(path, [:append, :utf8]) do
+        {:ok, io} ->
+          try do
+            with :ok <- IO.binwrite(io, line),
+                 :ok <- :file.sync(io) do
+              :ok
+            end
+          after
+            File.close(io)
+          end
+
+        {:error, _} = err ->
+          err
+      end
+
+    case result do
+      :ok ->
+        {:reply, {:ok, record}, %{state | prev_hash: hash}}
+
+      {:error, reason} ->
+        {:reply, {:error, {:write_failed, reason}}, state}
+    end
   end
 
   defp entry_serialization(entry), do: :erlang.term_to_binary(entry)

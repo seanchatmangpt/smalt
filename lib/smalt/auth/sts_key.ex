@@ -166,18 +166,29 @@ defmodule Smalt.Auth.StsKey do
   end
 
   defp init_state do
-    :global.trans({@lock, node()}, fn ->
-      case :persistent_term.get(@cache, :missing) do
-        :missing ->
-          mode = config_mode()
-          st = build_state(mode)
-          :persistent_term.put(@cache, st)
-          st
+    case :global.trans(
+           {@lock, node()},
+           fn ->
+             case :persistent_term.get(@cache, :missing) do
+               :missing ->
+                 mode = config_mode()
+                 st = build_state(mode)
+                 :persistent_term.put(@cache, st)
+                 st
 
-        st ->
-          st
-      end
-    end)
+               st ->
+                 st
+             end
+           end,
+           [node() | Node.list()],
+           5
+         ) do
+      :aborted ->
+        raise "Smalt.Auth.StsKey: lock contended while initializing STS key state"
+
+      st ->
+        st
+    end
   end
 
   defp config_mode do
@@ -253,34 +264,45 @@ defmodule Smalt.Auth.StsKey do
     global_key = {Smalt.ArmGateway.Router, :secret_lock}
 
     secret =
-      :global.trans({global_key, node()}, fn ->
-        case :persistent_term.get({Smalt.ArmGateway.Router, :sts_signing_secret}, :missing) do
-          :missing ->
-            secret =
-              case Application.get_env(:smalt, :sts_signing_secret) do
-                secret when is_binary(secret) and byte_size(secret) >= 32 ->
-                  secret
+      case :global.trans(
+             {global_key, node()},
+             fn ->
+               case :persistent_term.get({Smalt.ArmGateway.Router, :sts_signing_secret}, :missing) do
+                 :missing ->
+                   secret =
+                     case Application.get_env(:smalt, :sts_signing_secret) do
+                       secret when is_binary(secret) and byte_size(secret) >= 32 ->
+                         secret
 
-                other when is_binary(other) ->
-                  raise ArgumentError,
-                        "smalt :sts_signing_secret must be >= 32 bytes when set (got #{byte_size(other)})"
+                       other when is_binary(other) ->
+                         raise ArgumentError,
+                               "smalt :sts_signing_secret must be >= 32 bytes when set (got #{byte_size(other)})"
 
-                nil ->
-                  if Application.get_env(:smalt, :prod, false) do
-                    raise ArgumentError,
-                          "smalt :sts_signing_secret must be configured in prod (Application.get_env(:smalt, :sts_signing_secret))"
-                  else
-                    :crypto.strong_rand_bytes(32)
-                  end
-              end
+                       nil ->
+                         if Application.get_env(:smalt, :prod, false) do
+                           raise ArgumentError,
+                                 "smalt :sts_signing_secret must be configured in prod (Application.get_env(:smalt, :sts_signing_secret))"
+                         else
+                           :crypto.strong_rand_bytes(32)
+                         end
+                     end
 
-            :persistent_term.put({Smalt.ArmGateway.Router, :sts_signing_secret}, secret)
-            secret
+                   :persistent_term.put({Smalt.ArmGateway.Router, :sts_signing_secret}, secret)
+                   secret
 
-          secret ->
-            secret
-        end
-      end)
+                 secret ->
+                   secret
+               end
+             end,
+             [node() | Node.list()],
+             5
+           ) do
+        :aborted ->
+          raise "Smalt.Auth.StsKey: lock contended while initializing HS256 dev secret"
+
+        secret ->
+          secret
+      end
 
     Joken.Signer.create("HS256", secret)
   end

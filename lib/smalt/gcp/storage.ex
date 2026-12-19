@@ -790,7 +790,7 @@ defmodule Smalt.GCP.Storage.Server do
       end
     rescue
       e ->
-        Logger.error("GCS storage handler crashed: " <> Exception.format(:error, e, __STACKTRACE__))
+        Logger.error("GCS storage handler crashed: #{inspect(Smalt.SafeLog.reason_class(e))}")
         {:reply, {:error, %{status: 500, reason: "backendError", message: "Internal error"}}, st}
     end
   end

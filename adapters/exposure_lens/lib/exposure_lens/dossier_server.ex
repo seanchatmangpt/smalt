@@ -26,6 +26,7 @@ defmodule ExposureLens.DossierServer do
   @aod2_pad_bytes 4_720
   @aod2_footer_bytes 4_800
   @zero_pad :binary.copy(<<0>>, @aod2_pad_bytes)
+  @zero_digest :binary.copy(<<0>>, 64)
 
   defstruct dossier_id: nil,
             phase: :OPEN,
@@ -219,7 +220,8 @@ defmodule ExposureLens.DossierServer do
          :ok <-
            ExposureGate.check_eu_switching_fee(
              Map.get(attrs, :now_utc),
-             Map.get(attrs, :eu_switching_fee_minor)
+             Map.get(attrs, :eu_switching_fee_minor),
+             eu_switching_opts(attrs)
            ),
          :ok <- ExposureGate.check_bundle_exit_completeness(attrs),
          :ok <- ExposureGate.check_tax_and_credits(attrs) do
@@ -441,8 +443,8 @@ defmodule ExposureLens.DossierServer do
             {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
               :ok
 
-            {:error, reason} ->
-              Logger.warning("sync_dir failed: #{inspect(reason)}")
+            {:error, _reason} ->
+              Logger.warning("sync_dir failed")
           end
         after
           _ = :file.close(fd)
@@ -543,7 +545,13 @@ defmodule ExposureLens.DossierServer do
           # renaming the WAL envelope (wal_epoch): recover the committed envelope
           # and let init/1 re-sync the mirror file.
           mirror_epoch == wal_epoch + 1 ->
-            :ok
+            computed = :crypto.hash(:sha512, payload)
+
+            if mirror_digest != @zero_digest and not :crypto.hash_equals(computed, mirror_digest) do
+              :ok
+            else
+              {:error, {0xE503, :wal_aod2_digest_mismatch}}
+            end
 
           true ->
             {:error, {0xE503, :wal_aod2_epoch_mismatch}}
@@ -575,4 +583,18 @@ defmodule ExposureLens.DossierServer do
 
   defp verify_aod2_epoch(_aod2_epoch, _lease_epoch),
     do: {:error, {0xE503, :wal_aod2_epoch_mismatch}}
+
+  defp eu_switching_opts(attrs) do
+    []
+    |> maybe_put_opt(attrs, :early_termination_penalty_minor)
+    |> maybe_put_opt(attrs, :recital_89_proportionality_verified)
+  end
+
+  defp maybe_put_opt(opts, attrs, key) do
+    if Map.has_key?(attrs, key) do
+      Keyword.put(opts, key, Map.get(attrs, key))
+    else
+      opts
+    end
+  end
 end

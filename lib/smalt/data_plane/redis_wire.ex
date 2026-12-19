@@ -472,8 +472,8 @@ defmodule Smalt.DataPlane.RedisWire.Conn do
   # refusal shape (never a silent accept).
   defp aad_auth(%{socket: socket} = state, token) do
     case Smalt.Identity.EntraToken.verify_redis_auth(token) do
-      {:ok, claims} ->
-        Logger.debug("[redis] AAD token AUTH ok oid=#{inspect(claims["oid"])}")
+      {:ok, _claims} ->
+        Logger.debug("[redis] AAD token AUTH ok oid=[REDACTED]")
         write(socket, "+OK\r\n")
         {:cont, state}
 

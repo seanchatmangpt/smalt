@@ -592,4 +592,75 @@ defmodule ExposureLensTest do
                MeteringTap.snapshot(:cid_atomic, table)
     end
   end
+
+  describe "T6 — Recital 89 Proportionality, Strict Opinion Fence & Review Opt Forwarding" do
+    test "check_eu_switching_fee/3 enforces Recital 89 review with strict boolean check" do
+      now = "2027-01-12T00:00:00Z"
+
+      assert {:error, {0xEA09, :missing_recital_89_proportionality_review}} ==
+               ExposureGate.check_eu_switching_fee(now, 0, early_termination_penalty_minor: 100)
+
+      for bad_flag <- [false, nil, "true", 1, :yes] do
+        assert {:error, {0xEA09, :missing_recital_89_proportionality_review}} ==
+                 ExposureGate.check_eu_switching_fee(now, 0,
+                   early_termination_penalty_minor: 100,
+                   recital_89_proportionality_verified: bad_flag
+                 )
+      end
+
+      assert :ok ==
+               ExposureGate.check_eu_switching_fee(now, 0,
+                 early_termination_penalty_minor: 100,
+                 recital_89_proportionality_verified: true
+               )
+    end
+
+    test "RoleFence.check_human_opinion/1 fails closed on string-keyed and malformed maps" do
+      for invalid <- [
+            %{
+              "claims_certified_opinion" => true,
+              "human_counsel_approved" => true,
+              "counsel_principal_id" => "counsel-ext-004"
+            },
+            %{},
+            %{claims_certified_opinion: "true", human_counsel_approved: true},
+            nil
+          ] do
+        assert {:error, {0xEA0A, :invalid_human_opinion_attestation}} ==
+                 RoleFence.check_human_opinion(invalid)
+      end
+    end
+
+    test "DossierServer :review forwards Recital 89 opts and refuses missing or non-boolean flag" do
+      {:ok, srv} =
+        DossierServer.start_link(
+          dossier_id: "d-recital-89",
+          original_signatory: "sig-001"
+        )
+
+      base =
+        clean_review_attrs()
+        |> Map.put(:early_termination_penalty_minor, 50_000)
+
+      assert {:error, {0xEA09, :missing_recital_89_proportionality_review}} ==
+               DossierServer.complete_review(srv, base)
+
+      assert {:error, {0xEA09, :missing_recital_89_proportionality_review}} ==
+               DossierServer.complete_review(
+                 srv,
+                 Map.put(base, :recital_89_proportionality_verified, "true")
+               )
+
+      assert DossierServer.get_state(srv).phase == :OPEN
+      assert DossierServer.get_state(srv).lease_epoch == 0
+
+      assert {:ok, 1} ==
+               DossierServer.complete_review(
+                 srv,
+                 Map.put(base, :recital_89_proportionality_verified, true)
+               )
+
+      assert DossierServer.get_state(srv).phase == :REVIEWED
+    end
+  end
 end

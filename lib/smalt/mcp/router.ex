@@ -174,7 +174,7 @@ defmodule Smalt.Mcp.Router do
   # and ARM routers: a fault INSIDE this handler hits the rescue path, which
   # renders a fault-free constant fallback (module-attribute bytes + static
   # request id) and logs the secondary fault loudly.
-  defp handle_errors(conn, %{kind: kind, reason: reason, stack: stack}) do
+  defp handle_errors(conn, %{kind: kind, reason: reason, stack: _stack}) do
     require Logger
 
     # BK-XPRIF: exceptions carrying a typed plug_status < 500 are NOT
@@ -188,7 +188,7 @@ defmodule Smalt.Mcp.Router do
     if typed_status < 500 do
       Logger.error(
         "mcp_router typed plug-status crash #{typed_status} (fixed typed body sent): " <>
-          Exception.format(kind, reason, stack)
+          "kind=#{inspect(kind)} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
       )
 
       try do
@@ -214,14 +214,16 @@ defmodule Smalt.Mcp.Router do
         secondary ->
           Logger.error(
             "mcp_router typed handle_errors FAULTED: " <>
-              Exception.format(:error, secondary, __STACKTRACE__)
+              "reason_class=#{inspect(Smalt.SafeLog.reason_class(secondary))}"
           )
 
           :ok
       end
     else
       try do
-        Logger.error("mcp_router crash 500: #{Exception.format(kind, reason, stack)}")
+        Logger.error(
+          "mcp_router crash 500: kind=#{inspect(kind)} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
+        )
 
         # :unsent is not a real Plug conn.state — "nothing sent yet" is
         # state in [:unset, :set].
@@ -244,7 +246,7 @@ defmodule Smalt.Mcp.Router do
         secondary ->
           Logger.error(
             "mcp_router handle_errors itself FAULTED (F-EGS1 fallback engaged): " <>
-              Exception.format(:error, secondary, __STACKTRACE__)
+              "reason_class=#{inspect(Smalt.SafeLog.reason_class(secondary))}"
           )
 
           fegs1_fallback_send(conn, secondary)

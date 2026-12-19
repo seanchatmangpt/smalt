@@ -64,7 +64,8 @@ defmodule Smalt.Amqp.SasVerifier do
          # string-to-sign uses the URL-ENCODED sr, per the SAS spec (wire-lane
          # fix: signing the decoded sr broke every real-SDK token)
          :ok <- check_signature(URI.decode(fields.sig), fields.sr, se, fields.skn) do
-      {:ok, %{sr: sr, sig: fields.sig, se: se, skn: fields.skn, audience: sr, rights: rights_for_skn(fields.skn)}}
+      {:ok,
+       %{sr: sr, sig: fields.sig, se: se, skn: fields.skn, audience: sr, rights: rights_for_skn(fields.skn, sr)}}
     end
   end
 
@@ -118,14 +119,14 @@ defmodule Smalt.Amqp.SasVerifier do
       else: {:error, {401, "INVALID_LOCAL_SAS"}}
   end
 
-  # w6am: rule-derived keys verify with the rule's rights (nil rights on the
-  # namespace path keeps the legacy full-access semantics).
-  defp rights_for_skn(@required_skn), do: nil
+  # w6am: namespace key carries explicit full rights; rule-derived keys verify
+  # with the rule's queue-scoped rights (fail-closed [] on missing rule).
+  defp rights_for_skn(@required_skn, _sr), do: [:manage, :send, :listen]
 
-  defp rights_for_skn(skn) do
-    case Smalt.Amqp.SbAuthRules.rights_for_skn(skn) do
+  defp rights_for_skn(skn, sr) do
+    case Smalt.Amqp.SbAuthRules.rights_for_skn(skn, sr) do
       {:ok, rights} -> rights
-      :error -> nil
+      :error -> []
     end
   end
 
@@ -264,12 +265,12 @@ defmodule Smalt.Amqp.SasVerifier do
   # -- key + signature ---------------------------------------------------------
 
   defp check_key_size do
-    key = shared_key()
+    case shared_key() do
+      key when is_binary(key) and byte_size(key) >= @min_key_bytes ->
+        :ok
 
-    if is_binary(key) and byte_size(key) >= @min_key_bytes do
-      :ok
-    else
-      {:error, {500, "INVALID_LOCAL_SAS"}}
+      _ ->
+        {:error, {500, "INVALID_LOCAL_SAS"}}
     end
   end
 
@@ -284,23 +285,20 @@ defmodule Smalt.Amqp.SasVerifier do
 
   @doc """
   The shared key used for HMAC verification: `Application.get_env(:smalt, :sb_shared_key)`
-  when set to a binary of at least 32 bytes; otherwise the deterministic dev
-  key `base64(sha256(short_hostname <> "smalt-dev-sb"))` (44 bytes, identical to
-  `scripts/dev_env.sh` / `scripts/substrate.sh`), cached in `:persistent_term`.
-  A configured key below the #{@min_key_bytes}-byte floor is refused at boot by
-  `validate_boot_key!/0` — it is never silently replaced here.
+  when set to a binary of at least #{@min_key_bytes} bytes; otherwise returns
+  `{:error, :missing_sb_shared_key}` (fail-closed — never falls back to a
+  predictable host-derived dev key).
+  A configured key below the #{@min_key_bytes}-byte floor is also refused at boot
+  by `validate_boot_key!/0`.
   """
-  @spec shared_key() :: String.t()
+  @spec shared_key() :: String.t() | {:error, :missing_sb_shared_key}
   def shared_key do
     case Application.get_env(:smalt, :sb_shared_key) do
       key when is_binary(key) and byte_size(key) >= @min_key_bytes ->
         key
 
       _ ->
-        case :persistent_term.get({__MODULE__, :dev_key}, nil) do
-          nil -> generate_dev_key()
-          key -> key
-        end
+        {:error, :missing_sb_shared_key}
     end
   end
 
@@ -317,21 +315,6 @@ defmodule Smalt.Amqp.SasVerifier do
       nil -> :ok
       other -> raise ArgumentError, message: "invalid :sb_shared_key (#{inspect(other)}): must be nil or at least #{@min_key_bytes} bytes"
     end
-  end
-
-  # Deterministic dev key: same derivation shape as scripts/dev_env.sh —
-  # base64(sha256(short_hostname <> "smalt-dev-sb")), 44 chars >= @min_key_bytes.
-  # Determinism is the fix for M4: a boot without an explicit :sb_shared_key
-  # now yields the same key dev clients derive, so CBS SAS signing works
-  # against a plain dev boot instead of 401 INVALID_LOCAL_SAS.
-  # KD-S5/KD-W01: the host is normalized to its short form (domain stripped
-  # at the first ".") on BOTH sides — this module and the shell scripts — so
-  # `hostname` vs `hostname -s` variance (e.g. "Mac.lan" vs "Mac") can no
-  # longer split producer and verifier onto different keys.
-  defp generate_dev_key do
-    key = dev_shared_key()
-    :persistent_term.put({__MODULE__, :dev_key}, key)
-    key
   end
 
   @doc """
@@ -361,9 +344,9 @@ defmodule Smalt.Amqp.SasVerifier do
   # w6am: non-namespace skn verifies against the rule's primary then secondary
   # key (SbAuthRules.lookup_by_name), each compared constant-time.
   defp check_signature(sig, sr, se, @required_skn) do
-    case Base.decode64(sig, ignore: :whitespace) do
-      {:ok, provided} ->
-        expected = :crypto.mac(:hmac, :sha256, shared_key(), "#{sr}\n#{se}")
+    case {Base.decode64(sig, ignore: :whitespace), shared_key()} do
+      {{:ok, provided}, key} when is_binary(key) and byte_size(key) >= @min_key_bytes ->
+        expected = :crypto.mac(:hmac, :sha256, key, "#{sr}\n#{se}")
 
         if Plug.Crypto.secure_compare(provided, expected) do
           :ok
@@ -371,7 +354,10 @@ defmodule Smalt.Amqp.SasVerifier do
           {:error, {401, "INVALID_LOCAL_SAS"}}
         end
 
-      :error ->
+      {_, {:error, :missing_sb_shared_key}} ->
+        {:error, {500, "INVALID_LOCAL_SAS"}}
+
+      _ ->
         {:error, {401, "INVALID_LOCAL_SAS"}}
     end
   end
@@ -389,13 +375,13 @@ defmodule Smalt.Amqp.SasVerifier do
   defp verify_rule_signature(provided, sr, se, skn) do
     rules =
       try do
-        Smalt.Amqp.SbAuthRules.rules_for_skn(skn)
+        Smalt.Amqp.SbAuthRules.rules_for_skn(skn, sr)
       rescue
         e in ArgumentError ->
           if :ets.whereis(:smalt_sb_auth_rules) == :undefined do
             Logger.warning(
               "sas_verifier verify_rule_signature: SbAuthRules table uninitialized " <>
-                "(skn=#{inspect(skn)}, sr=#{inspect(sr)}, exception=#{inspect(e.__struct__)})"
+                "(skn=[REDACTED], sr=[REDACTED], exception=#{inspect(e.__struct__)})"
             )
 
             []
@@ -423,13 +409,13 @@ defmodule Smalt.Amqp.SasVerifier do
 
   defp rule_skn?(skn, sr) do
     try do
-      Smalt.Amqp.SbAuthRules.skn_exists?(skn)
+      Smalt.Amqp.SbAuthRules.skn_exists?(skn, sr)
     rescue
       e in ArgumentError ->
         if :ets.whereis(:smalt_sb_auth_rules) == :undefined do
           Logger.warning(
             "sas_verifier rule_skn?: SbAuthRules table uninitialized " <>
-              "(skn=#{inspect(skn)}, sr=#{inspect(sr)}, exception=#{inspect(e.__struct__)})"
+              "(skn=[REDACTED], sr=[REDACTED], exception=#{inspect(e.__struct__)})"
           )
 
           false
@@ -584,11 +570,11 @@ defmodule Smalt.Amqp.SbAuthRules do
   def lookup_by_name(_skn, _key_material), do: {:error, :unknown_skn}
 
   @doc """
-  Rights check. nil rights = namespace key = full access (legacy path).
+  Rights check. nil rights fails closed (returns false).
   Manage implies Send and Listen.
   """
   @spec right_authorizes?([right()] | nil, :send | :listen | :manage) :: boolean()
-  def right_authorizes?(nil, _action), do: true
+  def right_authorizes?(nil, _action), do: false
 
   def right_authorizes?(rights, :manage) when is_list(rights) do
     :manage in rights
@@ -691,43 +677,65 @@ defmodule Smalt.Amqp.SbAuthRules do
   # -- SasVerifier hooks (w6am) ------------------------------------------------
 
   @doc false
-  def rights_for_skn(skn) when is_binary(skn) do
-    ensure_table()
-
-    rights =
-      @table
-      |> :ets.tab2list()
-      |> Enum.filter(fn {{_q, n}, _r} -> n == skn end)
-      |> Enum.flat_map(fn {_k, r} -> r.rights end)
-      |> Enum.uniq()
-
-    case rights do
-      [] -> :error
-      rights -> {:ok, rights}
+  def rights_for_skn(skn, sr) when is_binary(skn) and is_binary(sr) do
+    case rules_for_skn(skn, sr) do
+      [rule] -> {:ok, rule.rights}
+      _ -> :error
     end
   end
 
-  def rights_for_skn(_), do: :error
+  def rights_for_skn(_, _), do: :error
 
   @doc false
-  def rules_for_skn(skn) when is_binary(skn) do
-    ensure_table()
-
-    @table
-    |> :ets.tab2list()
-    |> Enum.filter(fn {{_q, n}, _r} -> n == skn end)
-    |> Enum.map(fn {_k, r} -> r end)
-  end
-
-  def rules_for_skn(_), do: []
+  def rights_for_skn(_skn), do: :error
 
   @doc false
-  def skn_exists?(skn) when is_binary(skn) do
+  def rules_for_skn(skn, sr) when is_binary(skn) and is_binary(sr) do
     ensure_table()
-    rules_for_skn(skn) != []
+
+    case queue_from_sr(sr) do
+      {:ok, queue} ->
+        case :ets.lookup(@table, {queue, skn}) do
+          [{_key, rule}] -> [rule]
+          [] -> []
+        end
+
+      :error ->
+        []
+    end
   end
 
-  def skn_exists?(_), do: false
+  def rules_for_skn(_, _), do: []
+
+  @doc false
+  def rules_for_skn(_skn), do: []
+
+  @doc false
+  def skn_exists?(skn, sr) when is_binary(skn) and is_binary(sr) do
+    rules_for_skn(skn, sr) != []
+  end
+
+  def skn_exists?(_, _), do: false
+
+  @doc false
+  def skn_exists?(_skn), do: false
+
+  defp queue_from_sr(sr) when is_binary(sr) do
+    decoded = URI.decode(sr)
+
+    case URI.new(decoded) do
+      {:ok, %URI{path: path}} when is_binary(path) ->
+        case String.split(path, "/", trim: true) do
+          [queue | _] when queue != "" -> {:ok, queue}
+          _ -> :error
+        end
+
+      _ ->
+        :error
+    end
+  end
+
+  defp queue_from_sr(_), do: :error
 end
 
 defmodule Smalt.Amqp.CbsRouter do

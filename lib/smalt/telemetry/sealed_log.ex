@@ -272,6 +272,7 @@ defmodule Smalt.Telemetry.SealedLog do
 
   defp flush_buffer(%{fd: fd, buffer: buffer} = st) do
     :ok = :file.write(fd, Enum.reverse(buffer))
+    :ok = :file.sync(fd)
     %{st | buffer: [], buffer_len: 0}
   end
 end

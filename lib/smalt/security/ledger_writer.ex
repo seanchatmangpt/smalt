@@ -330,7 +330,7 @@ defmodule Smalt.Security.LedgerWriter do
       rescue
         e in [Jason.EncodeError, Protocol.UndefinedError] ->
           Logger.error(
-            "ledger_writer: sign failed on caller input for #{inspect(ledger)}, refusing {:ledger_sign_refused, #{inspect(ledger)}}: #{inspect(e.__struct__)}: #{Exception.message(e)}"
+            "ledger_writer: sign failed on caller input for #{inspect(ledger)}, refusing {:ledger_sign_refused, #{inspect(ledger)}}: #{inspect(Smalt.SafeLog.reason_class(e))}"
           )
 
           # Compensate: the append never committed, so the seq counter

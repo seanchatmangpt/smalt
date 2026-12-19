@@ -100,7 +100,7 @@ defmodule Smalt.GraphlawEx.ShaclAdmission do
     exception ->
       Logger.warning(
         "Smalt.GraphlawEx.ShaclAdmission.pinned_digest/0 unexpected error: " <>
-          Exception.format(:error, exception, __STACKTRACE__)
+          "reason_class=#{inspect(Smalt.SafeLog.reason_class(exception))}"
       )
 
       nil

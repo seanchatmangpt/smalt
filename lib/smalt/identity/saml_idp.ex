@@ -298,8 +298,9 @@ defmodule Smalt.Identity.SamlIdp do
 
   # Signature law: a PRESENT signature must verify (enveloped XML on the
   # POST binding, query-string signature on REDIRECT) — else typed refusal.
-  # An ABSENT signature is lawful: metadata advertises
-  # WantAuthnRequestsSigned="false".
+  # An ABSENT signature fails closed with {:error, :missing_signature} unless
+  # explicitly opted in via `config :smalt, :saml_idp, allow_unsigned_slo: true`
+  # outside prod/cluster.
   defp verify_slo_signature(request_xml, conn, _relay_state) do
     cond do
       SamlSlo.signed?(request_xml) ->
@@ -314,9 +315,18 @@ defmodule Smalt.Identity.SamlIdp do
           {:error, _} -> {:error, "INVALID_SIGNATURE"}
         end
 
-      true ->
+      allow_unsigned_slo?() ->
         :ok
+
+      true ->
+        {:error, :missing_signature}
     end
+  end
+
+  defp allow_unsigned_slo? do
+    Application.get_env(:smalt, :env) != :prod and
+      Application.get_env(:smalt, :cluster) != true and
+      Keyword.get(saml_config(), :allow_unsigned_slo, false) == true
   end
 
   defp binding_has_query?(conn), do: conn.method == "GET" and conn.query_string != ""

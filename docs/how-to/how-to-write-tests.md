@@ -182,5 +182,4 @@ table is shared; a nuclear wipe would destroy other suites' state.
 
 - `docs/reference/test-isolation-law.md` (isolation contract + court)
 - `docs/explanation/no-sleep.md` (why bounded polls, not sleeps)
-- `docs/TEST_ISOLATION.md` (historical audit ledger)
 - `test/support/case.ex` and the modules under `test/support/`

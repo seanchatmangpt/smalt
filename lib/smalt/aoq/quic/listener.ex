@@ -144,7 +144,7 @@ defmodule Smalt.Aoq.Quic.Listener do
              Keyword.fetch!(opts, :cert_der),
              Keyword.fetch!(opts, :key_der)
            ) do
-      {:ok, tasks} = Task.Supervisor.start_link()
+      {:ok, tasks} = Task.Supervisor.start_link(max_children: 256)
       idle = Keyword.get(opts, :stream_idle_ms, 500)
 
       handler =
@@ -185,7 +185,14 @@ defmodule Smalt.Aoq.Quic.Listener do
           {:ok, _pid} ->
             :ok
 
+          {:error, :max_children} ->
+            # Smalt.Aoq.Quic exposes stream_close/1 only; conn is a NIF
+            # resource reference dropped when unreferenced here.
+            :logger.warning("AoQ QUIC session start refused: max_children reached")
+
           {:error, reason} ->
+            # Smalt.Aoq.Quic exposes stream_close/1 only; conn is a NIF
+            # resource reference dropped when unreferenced here.
             :logger.warning("AoQ QUIC session start refused: ~p", [reason])
         end
 

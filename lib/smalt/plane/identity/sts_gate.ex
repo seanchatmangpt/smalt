@@ -27,19 +27,19 @@ defmodule Smalt.Plane.Identity.StsGate do
   end
 
   @doc """
-  False only when the identity subtree is a configured child of the live app
-  supervisor and its process is not currently serving (DR kill window).
-  Open otherwise.
+  True only when `Smalt.Supervisor` is running, responds to `which_children`,
+  and `Smalt.Plane.IdentitySupervisor` is a present, alive child.
+  Fails closed (`false`) otherwise.
   """
   def mint_allowed? do
     sup = Process.whereis(Smalt.Supervisor)
 
     if is_nil(sup) do
-      true
+      false
     else
       case safe_which_children(sup) do
-        # Supervisor exited/timed out mid-call: app is stopping, not a DR kill.
-        :down -> true
+        # Supervisor exited/timed out mid-call: fail closed.
+        :down -> false
         children -> classify(children)
       end
     end
@@ -48,11 +48,10 @@ defmodule Smalt.Plane.Identity.StsGate do
   defp classify(children) do
     case List.keyfind(children, Smalt.Plane.IdentitySupervisor, 0) do
       {_id, pid, _type, _mods} when is_pid(pid) -> Process.alive?(pid)
-      # Child entry present but no live pid: terminated/restarting — this
-      # IS the DR kill window.
+      # Child entry present but no live pid: terminated/restarting — fail closed.
       {_, :undefined, _, _} -> false
-      # Not a configured child: split boot or app stopped - never a kill.
-      nil -> true
+      # IdentitySupervisor absent: fail closed.
+      nil -> false
     end
   end
 

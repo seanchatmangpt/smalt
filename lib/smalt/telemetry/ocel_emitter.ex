@@ -224,13 +224,39 @@ defmodule Smalt.Telemetry.OcelEmitter do
             payload =
               Jason.encode!(%{"ocel_event_id" => emitter_event_id(event), "time" => event["time"]})
 
-            {:ok, _seq} = JournalSink.append(JournalSink, code, 0, key, payload)
+            case JournalSink.append(JournalSink, code, 0, key, payload) do
+              {:ok, _seq} ->
+                :ok
+
+              {:error, reason} ->
+                class = Smalt.SafeLog.reason_class(reason)
+
+                Logger.error(
+                  "Smalt.Telemetry.OcelEmitter: journal frame failed (reason_class=#{inspect(class)})"
+                )
+
+                {:error, {:journal_append_failed, class}}
+            end
         end
     end
   rescue
     e ->
-      Logger.error("Smalt.Telemetry.OcelEmitter: journal frame dropped: #{inspect(e.__struct__)}")
-      :ok
+      class = Smalt.SafeLog.reason_class(e)
+
+      Logger.error(
+        "Smalt.Telemetry.OcelEmitter: journal frame failed (reason_class=#{inspect(class)})"
+      )
+
+      {:error, {:journal_append_failed, class}}
+  catch
+    :exit, reason ->
+      class = Smalt.SafeLog.reason_class(reason)
+
+      Logger.error(
+        "Smalt.Telemetry.OcelEmitter: journal frame failed (sink down, reason_class=#{inspect(class)})"
+      )
+
+      {:error, {:journal_append_failed, class}}
   end
 
   defp emitter_event_id(event), do: Map.get(event, "id")

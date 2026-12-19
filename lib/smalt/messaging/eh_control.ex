@@ -895,11 +895,11 @@ defmodule Smalt.Messaging.EhThrottle do
     rescue
       e ->
         # JA16-D3: a corrupted/unavailable resources store must not degrade
-        # throttling silently — log and emit a typed telemetry fault while
-        # still falling back to the default quota window.
+        # throttling silently — log a sanitized class and emit a typed telemetry
+        # fault while letting unexpected exits propagate unmasked.
         Logger.warning(
           "eh_throttle: hub_record_quota store lookup failed for #{inspect(hub)}: " <>
-            Exception.format(:error, e)
+            "reason_class=#{inspect(Smalt.SafeLog.reason_class(e))}"
         )
 
         :telemetry.execute(@telemetry, %{store_fault: 1}, %{hub: hub, cause: :store_lookup_failed})

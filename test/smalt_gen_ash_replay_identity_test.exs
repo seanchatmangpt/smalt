@@ -13,7 +13,7 @@ defmodule Smalt.GenAshReplayIdentityTest do
   use ExUnit.Case, async: false
 
   @ttl "test/fixtures/ash_gen_sample.ttl"
-  @watched ~w(lib/smalt/ash_gen/registry.ex lib/smalt/network.ex lib/smalt/network/virtual_network.ex lib/smalt/network/subnet.ex)
+  @watched ~w(lib/smalt/ash_gen/registry.ex lib/smalt/network.ex lib/smalt/network/resources.ex)
 
   test "task re-run over the landed slice is a disk no-op (replay identity)" do
     before = snapshot()

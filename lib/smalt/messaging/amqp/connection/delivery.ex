@@ -423,16 +423,16 @@ defmodule Smalt.Amqp.Connection.Delivery do
         "put-token" ->
           case safe_put_token(request) do
             {code, desc} = _res when code in [200, 401, 400, 429] and is_integer(code) ->
-              Logger.debug("[amqp-cbs] put-token status=#{code} desc=#{desc}")
+              Logger.debug("[amqp-cbs] put-token status=#{code} desc=[REDACTED]")
               res2 = {code, desc}
               res2
 
             {:ok, {code, desc}} ->
-              Logger.debug("[amqp-cbs] put-token status=#{code} desc=#{desc}")
+              Logger.debug("[amqp-cbs] put-token status=#{code} desc=[REDACTED]")
               {code, desc}
 
             {:error, {code, desc}} ->
-              Logger.debug("[amqp-cbs] put-token status=#{code} desc=#{desc}")
+              Logger.debug("[amqp-cbs] put-token status=#{code} desc=[REDACTED]")
               {code, desc}
 
             other ->
@@ -500,7 +500,7 @@ defmodule Smalt.Amqp.Connection.Delivery do
       case GenServer.start(CbsRouter, [], name: CbsRouter) do
         {:ok, _} -> :ok
         {:error, {:already_started, _}} -> :ok
-        other -> Logger.warning("[amqp-conn] CbsRouter start failed: #{inspect(other)}")
+        other -> Logger.warning("[amqp-conn] CbsRouter start failed: #{Smalt.SafeLog.reason_class(other)}")
       end
     end
   end

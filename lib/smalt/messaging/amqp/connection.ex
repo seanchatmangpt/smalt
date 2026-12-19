@@ -388,12 +388,12 @@ defmodule Smalt.Amqp.Connection do
         rescue
           e ->
             Logger.warning(
-              "[amqp-conn] session_release failed during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{inspect(e.__struct__)}"
+              "[amqp-conn] session_release failed during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{Smalt.SafeLog.reason_class(e)}"
             )
         catch
           :exit, reason ->
             Logger.warning(
-              "[amqp-conn] session_release exited during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{inspect(Smalt.SafeLog.reason_class(reason))}"
+              "[amqp-conn] session_release exited during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{Smalt.SafeLog.reason_class(reason)}"
             )
         end
       end
@@ -404,12 +404,12 @@ defmodule Smalt.Amqp.Connection do
         rescue
           e ->
             Logger.warning(
-              "[amqp-conn] eh_epoch_release failed during terminate for #{inspect(link[:address])}: #{inspect(e.__struct__)}"
+              "[amqp-conn] eh_epoch_release failed during terminate for #{inspect(link[:address])}: #{Smalt.SafeLog.reason_class(e)}"
             )
         catch
           :exit, reason ->
             Logger.warning(
-              "[amqp-conn] eh_epoch_release exited during terminate for #{inspect(link[:address])}: #{inspect(Smalt.SafeLog.reason_class(reason))}"
+              "[amqp-conn] eh_epoch_release exited during terminate for #{inspect(link[:address])}: #{Smalt.SafeLog.reason_class(reason)}"
             )
         end
       end

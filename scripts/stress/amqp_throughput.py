@@ -54,7 +54,7 @@ def boot_substrate(ports, shared_key, log_path):
     env = dict(os.environ)
     env["MIX_ENV"] = "test"
     # MIX_ENV=test resolves listener ports at config time from SMALT_TEST_*_PORT
-    # (docs/TEST_ISOLATION.md §2); put_env at `mix run -e` time is too late.
+    # (docs/reference/test-isolation-law.md §2); put_env at `mix run -e` time is too late.
     env.update({
         "SMALT_TEST_AMQP_PORT": str(ports["amqp"]),
         "SMALT_TEST_ARM_PORT": str(ports["arm"]),

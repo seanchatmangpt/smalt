@@ -121,13 +121,13 @@ posh-generate: _check_posh_tools
     # now renders real rows from examples/posh_instance.ttl, so the renders
     # integrate into the repo: pipeline modules to lib/, the Go adapter to
     # posh/internal/adapter/.
-    mkdir -p lib/smalt/posh/pipeline posh/internal/adapter
-    cp "{{SMALT_POSH_PACK}}/projections/lib/smalt/posh/pipeline/"*.ex lib/smalt/posh/pipeline/ \
-      || { echo "[POSH-GENERATE-FAIL] copy-out of pipeline modules failed" >&2; exit 1; }
+    mkdir -p lib/smalt/posh posh/internal/adapter
+    cp "{{SMALT_POSH_PACK}}/projections/lib/smalt/posh/pipeline.ex" lib/smalt/posh/pipeline.ex \
+      || { echo "[POSH-GENERATE-FAIL] copy-out of pipeline module failed" >&2; exit 1; }
     rm -f posh/internal/adapter/generated_adapters.go
     cp "{{SMALT_POSH_PACK}}/projections/posh/internal/adapter/"*.go posh/internal/adapter/ \
       || { echo "[POSH-GENERATE-FAIL] copy-out of generated Go adapters failed" >&2; exit 1; }
-    echo "[POSH-GENERATE] copy-out complete: lib/smalt/posh/pipeline/*.ex + posh/internal/adapter/*.go"
+    echo "[POSH-GENERATE] copy-out complete: lib/smalt/posh/pipeline.ex + posh/internal/adapter/*.go"
     # Compile gate: the rendered modules must compile (fix the TEMPLATE,
     # never the output, on failure). Isolated build root per lane law.
     # Pinned toolchain per .tool-versions (elixir 1.20.4-otp-29, erlang 29.1.2);
@@ -839,11 +839,8 @@ posh-regen-check: _check_posh_tools
       diff -q "$f" "posh/internal/adapter/$b" >/dev/null 2>&1 \
         || { echo "[REGEN-CHECK-FAIL] adapter drift: generated/$b != posh/internal/adapter/$b" >&2; drift=1; }
     done
-    for f in "$PACK"/generated/lib/smalt/posh/pipeline/*.ex; do
-      b=$(basename "$f")
-      diff -q "$f" "lib/smalt/posh/pipeline/$b" >/dev/null 2>&1 \
-        || { echo "[REGEN-CHECK-FAIL] pipeline drift: generated/$b != lib/smalt/posh/pipeline/$b" >&2; drift=1; }
-    done
+    diff -q "$PACK/generated/lib/smalt/posh/pipeline.ex" "lib/smalt/posh/pipeline.ex" >/dev/null 2>&1 \
+      || { echo "[REGEN-CHECK-FAIL] pipeline drift: generated/pipeline.ex != lib/smalt/posh/pipeline.ex" >&2; drift=1; }
     FRAG_GEN="$PACK/generated/posh/config/egress_allowlist.generated.yaml"
     FRAG_REF=posh/config/egress_allowlist.generated.yaml
     [ -f "$FRAG_GEN" ] || fail "fragment missing after regen: $FRAG_GEN"

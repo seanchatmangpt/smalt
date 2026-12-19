@@ -17,6 +17,7 @@ defmodule Smalt.ArmGateway.Plug.Common do
   # -- module attributes (verbatim from the monolith) --
   @page_size 100
   @affidavit_witness_table :smalt_affidavit_witnesses
+  @max_witness_entries 10_000
   @affidavit_high_tariff_cents 5_000_000_000
 
 
@@ -410,6 +411,15 @@ defmodule Smalt.ArmGateway.Plug.Common do
       end
 
     ensure_witness_table()
+
+    if :ets.info(@affidavit_witness_table, :size) >= @max_witness_entries and
+         not :ets.member(@affidavit_witness_table, subject) do
+      case :ets.first(@affidavit_witness_table) do
+        :"$end_of_table" -> :ok
+        evict_key -> :ets.delete(@affidavit_witness_table, evict_key)
+      end
+    end
+
     :ets.insert(@affidavit_witness_table, {subject, Map.put(witness, "subject", subject)})
 
     unless witness["sealed"] do

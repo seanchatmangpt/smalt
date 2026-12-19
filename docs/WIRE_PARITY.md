@@ -7,7 +7,7 @@ RETIRED@64f6099 and preserved as evidence-of-record, with live pinning on the
 post-reset tree carried by `test/internal/` + `verification/{ts,py}`); **PARTIAL** = implemented but with a named gap (gap named
 inline); **PLANNED** = documented intent only, no code. Rows carrying open gaps
 use the `GAP(name)` token convention (machine-greppable, same convention as
-`docs/compliance/C1_ARM_REST.md` §Typed-gap-register and `docs/TEST_ISOLATION.md`;
+`docs/compliance/C1_ARM_REST.md` §Typed-gap-register and `docs/reference/test-isolation-law.md`;
 a GAP token names an OPEN gap and disappears when it closes). Every row names the test
 file that pins it. Claims re-derived from the code as of 2026-10-15 (post-gap-fix-wave
 refresh); the collapsible sections carry the exact replay commands.

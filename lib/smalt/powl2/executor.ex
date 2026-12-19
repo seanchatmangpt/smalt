@@ -223,7 +223,8 @@ defmodule Smalt.POWL2.Executor do
   defp record_andon(nil, _id, _shape, _rule, _diag, _law), do: :ok
 
   defp record_andon(dets, id, shape, rule_id, diag, law) do
-    :dets.insert(dets, {{:powl2_andon, id}, andon_receipt(shape, rule_id, diag, law)})
+    :ok = :dets.insert(dets, {{:powl2_andon, id}, andon_receipt(shape, rule_id, diag, law)})
+    :ok = :dets.sync(dets)
   end
 
   defp eval_transition(node, ctx, dl, law) do
@@ -587,12 +588,17 @@ defmodule Smalt.POWL2.Executor do
   end
 
   defp persist(nil, _key, _receipt), do: :ok
-  defp persist(dets, key, receipt), do: :dets.insert(dets, {key, receipt})
+
+  defp persist(dets, key, receipt) do
+    :ok = :dets.insert(dets, {key, receipt})
+    :ok = :dets.sync(dets)
+  end
 
   defp record_refusal(nil, _id, _reason), do: :ok
 
   defp record_refusal(dets, id, reason) do
-    :dets.insert(dets, {{:powl2_refusal, id}, %{reason: reason, at_ms: System.system_time(:millisecond)}})
+    :ok = :dets.insert(dets, {{:powl2_refusal, id}, %{reason: reason, at_ms: System.system_time(:millisecond)}})
+    :ok = :dets.sync(dets)
   end
 
   defp step(node, outcome, t0) do

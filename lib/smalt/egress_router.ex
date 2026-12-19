@@ -3323,7 +3323,7 @@ defmodule Smalt.EgressRouter do
   # x-ms-request-id on any unhandled crash — never a naked adapter 500.
   # (No @impl: handle_errors is defp called dynamically by Plug.ErrorHandler;
   # @impl on a defp is a compile warning.)
-  defp handle_errors(conn, %{kind: kind, reason: reason, stack: stack}) do
+  defp handle_errors(conn, %{kind: kind, reason: reason, stack: _stack}) do
     # BK-EGS1 (F-EGS1 repair, EXPL9-R2): a fault INSIDE handle_errors/2 itself
     # (error_xml/2, generate_request_id/0, put_resp_content_type/2 ...) used to
     # propagate out of Plug.ErrorHandler.__catch__ to Bandit and render the
@@ -3353,14 +3353,16 @@ defmodule Smalt.EgressRouter do
         Logger.error(
           "egress_router typed plug-status crash " <>
             "(fence skipped, adapter renders typed status): " <>
-            Exception.format(kind, reason, stack)
+            "kind=#{inspect(kind)} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
         )
 
         :ok
       end
     else
       try do
-        Logger.error("egress_router crash 500: #{Exception.format(kind, reason, stack)}")
+        Logger.error(
+          "egress_router crash 500: kind=#{inspect(kind)} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
+        )
 
         # :unsent is not a real Plug conn.state — "nothing sent yet" is
         # state in [:unset, :set].
@@ -3376,7 +3378,7 @@ defmodule Smalt.EgressRouter do
         secondary ->
           Logger.error(
             "egress_router handle_errors itself FAULTED (F-EGS1 fallback engaged): " <>
-              Exception.format(:error, secondary, __STACKTRACE__)
+              "reason_class=#{inspect(Smalt.SafeLog.reason_class(secondary))}"
           )
 
           fegs1_fallback_send(conn, secondary)

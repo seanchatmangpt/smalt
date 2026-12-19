@@ -128,16 +128,17 @@ defmodule Smalt.Messaging.OffsetJournal do
     key = {dialect, group, topic, partition}
     val = {dialect, group, topic, partition, offset, epoch, tag}
 
-    # 1. Update ETS
-    :ets.insert(@ets_table, {key, val})
-
-    # 2. Update DETS
-    :dets.insert(@dets_table, {key, val})
-
-    # 3. Append to disk journal with fsync
+    # 1. Append to durable WAL journal with fsync before mutating DETS/ETS
     frame = encode_frame(dialect, group, topic, partition, offset, epoch, tag)
     :ok = :file.write(state.journal_fd, frame)
     :ok = :file.datasync(state.journal_fd)
+
+    # 2. Update DETS and sync
+    :ok = :dets.insert(@dets_table, {key, val})
+    :ok = :dets.sync(@dets_table)
+
+    # 3. Update ETS cache
+    :ets.insert(@ets_table, {key, val})
 
     {:reply, :ok, state}
   end
@@ -201,6 +202,7 @@ defmodule Smalt.Messaging.OffsetJournal do
     case File.read(path) do
       {:ok, binary} ->
         {count, consumed} = parse_and_load_frames(binary, 0, 0)
+        if count > 0, do: :ok = :dets.sync(@dets_table)
 
         if consumed < byte_size(binary) do
           truncate_and_sync_journal!(path, consumed, byte_size(binary) - consumed)
@@ -245,8 +247,8 @@ defmodule Smalt.Messaging.OffsetJournal do
         {:ok, dialect, group, topic, partition, offset, epoch, receipt} ->
           key = {dialect, group, topic, partition}
           val = {dialect, group, topic, partition, offset, epoch, receipt}
+          :ok = :dets.insert(@dets_table, {key, val})
           :ets.insert(@ets_table, {key, val})
-          :dets.insert(@dets_table, {key, val})
           frame_bytes = byte_size(bin) - byte_size(rest)
           parse_and_load_frames(rest, count + 1, consumed + frame_bytes)
 

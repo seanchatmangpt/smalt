@@ -57,12 +57,13 @@ defmodule Smalt.PubSubGrpc do
   end
 
   defp listener_opts do
-    base = [plug: Smalt.PubSubGrpc.Plug, port: port()]
+    ip = Smalt.DataPlane.RedisWire.bind_ip()
 
     if Application.get_env(:smalt, :pubsub_grpc_tls, false) do
       Smalt.TLS.bandit_opts(Smalt.PubSubGrpc.Plug, port())
+      |> Keyword.put(:ip, ip)
     else
-      base
+      [plug: Smalt.PubSubGrpc.Plug, port: port(), ip: ip]
     end
   end
 end
@@ -202,9 +203,13 @@ defmodule Smalt.PubSubGrpc.Engine do
         {:reply, {:grpc_error, 6, "topic already exists"}, st}
 
       _ ->
-        :dets.insert(st.dets, {:topic, name})
-        :dets.sync(st.dets)
-        {:reply, {:ok, %{name: name}}, %{st | topics: Map.put(st.topics, name, %{name: name})}}
+        with :ok <- :dets.insert(st.dets, {:topic, name}),
+             :ok <- :dets.sync(st.dets) do
+          {:reply, {:ok, %{name: name}}, %{st | topics: Map.put(st.topics, name, %{name: name})}}
+        else
+          error ->
+            {:reply, {:grpc_error, 13, "registry persist failed: #{inspect(error)}"}, st}
+        end
     end
   end
 
@@ -235,9 +240,16 @@ defmodule Smalt.PubSubGrpc.Engine do
 
       true ->
         sub = new_sub(name, topic)
-        :dets.insert(st.dets, {:sub, name, topic})
-        :dets.sync(st.dets)
-        {:reply, {:ok, %{name: name, topic: topic}}, %{st | subs: Map.put(st.subs, name, sub)}}
+
+        with :ok <- :dets.insert(st.dets, {:sub, name, topic}),
+             :ok <- :dets.sync(st.dets) do
+          {:reply, {:ok, %{name: name, topic: topic}}, %{st | subs: Map.put(st.subs, name, sub)}}
+        else
+          error ->
+            GenServer.stop(sub.persist, :normal)
+            GenServer.stop(sub.sink, :normal)
+            {:reply, {:grpc_error, 13, "registry persist failed: #{inspect(error)}"}, st}
+        end
     end
   end
 

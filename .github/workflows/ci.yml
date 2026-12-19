@@ -71,6 +71,24 @@ jobs:
       - name: AoQ bin_opt_info gate
         run: bash scripts/bin_opt_gate.sh
 
+      - name: Elixir AST parity gate
+        run: elixir scripts/verify_elixir_ast_parity.exs
+
+      - name: AST security audit gate
+        run: elixir scripts/ast_security_audit.exs --strict
+
+      - name: Implementation honesty gate
+        run: elixir scripts/verify_impl_honesty.exs --max-to-atom 4 --max-sleep 2 --max-broad-swallow 0 --max-ets-no-heir 0 --strict-durability
+
+      - name: Benchmark honesty gate (static)
+        run: elixir scripts/verify_bench_honesty.exs --static-only
+
+      - name: Chicago invariants gate
+        run: elixir scripts/verify_chicago_invariants.exs
+
+      - name: ETS heir-guard gate
+        run: python3 scripts/heir_guard_check.py
+
       - name: Unit tests (residual tier)
         run: mix test
 

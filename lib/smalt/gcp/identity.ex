@@ -17,17 +17,28 @@ defmodule Smalt.GCP.Identity do
   def key do
     case :persistent_term.get({__MODULE__, :key}, nil) do
       nil ->
-        :global.trans({{__MODULE__, :key}, self()}, fn ->
-          case :persistent_term.get({__MODULE__, :key}, nil) do
-            nil ->
-              k = JOSE.JWK.generate_key({:rsa, 2048})
-              :persistent_term.put({__MODULE__, :key}, k)
-              k
+        case :global.trans(
+               {{__MODULE__, :key}, self()},
+               fn ->
+                 case :persistent_term.get({__MODULE__, :key}, nil) do
+                   nil ->
+                     k = JOSE.JWK.generate_key({:rsa, 2048})
+                     :persistent_term.put({__MODULE__, :key}, k)
+                     k
 
-            k ->
-              k
-          end
-        end)
+                   k ->
+                     k
+                 end
+               end,
+               [node() | Node.list()],
+               5
+             ) do
+          :aborted ->
+            raise "Smalt.GCP.Identity: lock contended while initializing signing key"
+
+          k ->
+            k
+        end
 
       k ->
         k

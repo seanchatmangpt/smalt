@@ -531,6 +531,8 @@ defmodule Smalt.EventGrid.BlobNotifier do
   alias Smalt.Store
 
   @eg_table :smalt_eg_topics
+  @delivery_counter_table :smalt_eg_delivery_inflight
+  @max_concurrent_deliveries 64
   @event_type "Microsoft.Storage.BlobCreated"
   @loopback_hosts MapSet.new(["127.0.0.1", "localhost", "::1", "[::1]"])
   @reserved_prefixes MapSet.new([
@@ -577,14 +579,23 @@ defmodule Smalt.EventGrid.BlobNotifier do
         if resp_conn.status == 201 do
           etag = List.first(get_resp_header(resp_conn, "etag")) || ""
 
-          Task.start(fn ->
-            deliver_blob_created(account, container, blob_name, %{
-              content_type: content_type,
-              content_length: content_length,
-              etag: etag,
-              url: blob_url
-            })
-          end)
+          if acquire_delivery_slot() do
+            case Task.start(fn ->
+                   try do
+                     deliver_blob_created(account, container, blob_name, %{
+                       content_type: content_type,
+                       content_length: content_length,
+                       etag: etag,
+                       url: blob_url
+                     })
+                   after
+                     release_delivery_slot()
+                   end
+                 end) do
+              {:ok, _pid} -> :ok
+              _ -> release_delivery_slot()
+            end
+          end
         end
 
         resp_conn
@@ -603,6 +614,48 @@ defmodule Smalt.EventGrid.BlobNotifier do
         event = build_event(source, container, blob_name, meta)
         post_loopback_webhook(endpoint_url, [event])
       end)
+    end
+
+    :ok
+  end
+
+  defp acquire_delivery_slot do
+    ensure_delivery_counter_table()
+    count = :ets.update_counter(@delivery_counter_table, :in_flight, {2, 1}, {:in_flight, 0})
+
+    if count <= @max_concurrent_deliveries do
+      true
+    else
+      release_delivery_slot()
+      false
+    end
+  end
+
+  defp release_delivery_slot do
+    case :ets.whereis(@delivery_counter_table) do
+      :undefined ->
+        :ok
+
+      _tid ->
+        :ets.update_counter(@delivery_counter_table, :in_flight, {2, -1, 0, 0}, {:in_flight, 0})
+    end
+
+    :ok
+  end
+
+  defp ensure_delivery_counter_table do
+    if :ets.whereis(@delivery_counter_table) == :undefined do
+      try do
+        :ets.new(@delivery_counter_table, [
+          :named_table,
+          :public,
+          :set,
+          {:write_concurrency, true},
+          {:heir, Process.whereis(:init), []}
+        ])
+      rescue
+        ArgumentError -> :ok
+      end
     end
 
     :ok

@@ -356,7 +356,7 @@ defmodule Smalt.Ocel.DeviationAdmission do
       path = Keyword.get(opts, :path, @default_path)
 
       with :ok <- File.mkdir_p(Path.dirname(path)),
-           :ok <- File.write(path, Jason.encode!(record) <> "\n", [:append]) do
+           :ok <- File.write(path, Jason.encode!(record) <> "\n", [:append, :sync]) do
         {:ok, record_id}
       else
         {:error, reason} -> {:error, {:write_failed, reason}}

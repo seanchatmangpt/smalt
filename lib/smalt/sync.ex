@@ -487,26 +487,27 @@ defmodule Smalt.Sync.Store do
 
       _dir ->
         try do
-          {:ok, _seq} =
-            Smalt.Storage.JournalSink.append(
-              Smalt.Storage.JournalSink,
-              @journal_evt_sync,
-              0,
-              key,
-              frame_wire
-            )
-
-          :ok
+          case Smalt.Storage.JournalSink.append(
+                 Smalt.Storage.JournalSink,
+                 @journal_evt_sync,
+                 0,
+                 key,
+                 frame_wire
+               ) do
+            {:ok, _seq} -> :ok
+            {:error, reason} -> log_append_failure("journal append failed", reason)
+          end
         rescue
-          e -> log_drop("journal append dropped: " <> Exception.message(e))
+          e -> log_append_failure("journal append failed", e)
         catch
-          :exit, _ -> log_drop("journal append dropped (sink down)")
+          :exit, reason -> log_append_failure("journal append failed (sink down)", reason)
         end
     end
   end
 
-  defp log_drop(msg) do
-    Logger.warning("Smalt.Sync.Store: " <> msg)
-    :ok
+  defp log_append_failure(msg, reason) do
+    class = Smalt.SafeLog.reason_class(reason)
+    Logger.warning("Smalt.Sync.Store: #{msg} (reason_class=#{inspect(class)})")
+    {:error, {:journal_append_failed, class}}
   end
 end

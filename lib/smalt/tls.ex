@@ -147,6 +147,8 @@ defmodule Smalt.TLS do
   def scheme(lane_key \\ nil) do
     case ensure_dev_cert(lane_key) do
       {:ok, _cert, _key} -> :https
+      {:error, :tls_disabled} -> :http
+      {:error, :lock_contended} -> raise "Smalt.TLS.scheme/1: lock contended during TLS setup"
       _ -> :http
     end
   end
@@ -344,19 +346,27 @@ defmodule Smalt.TLS do
   defp generate_if_stale(lane_key) do
     {cert, key} = dev_cert_paths(lane_key)
 
-    :global.trans({__MODULE__, cert}, fn ->
-      if File.regular?(cert) and File.regular?(key) do
-        case parse_pair(cert, key) do
-          :ok ->
-            {:ok, cert, key}
+    case :global.trans(
+           {__MODULE__, cert},
+           fn ->
+             if File.regular?(cert) and File.regular?(key) do
+               case parse_pair(cert, key) do
+                 :ok ->
+                   {:ok, cert, key}
 
-          {:error, reason} ->
-            regenerate(cert, key, reason)
-        end
-      else
-        regenerate(cert, key, :missing)
-      end
-    end)
+                 {:error, reason} ->
+                   regenerate(cert, key, reason)
+               end
+             else
+               regenerate(cert, key, :missing)
+             end
+           end,
+           [node() | Node.list()],
+           5
+         ) do
+      :aborted -> {:error, :lock_contended}
+      result -> result
+    end
   end
 
   defp parse_pair(cert, key) do

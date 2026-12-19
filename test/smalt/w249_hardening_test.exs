@@ -23,8 +23,8 @@ defmodule Smalt.W249HardeningTest do
     assert s =~ "refusal_class(reason)"
   end
 
-  test "fe_bundle_probe.ex: env var name is Regex.escape'd before interpolation" do
-    s = src("lib/smalt/servengine_sim/fe_bundle_probe.ex")
+  test "boot_preflight.ex: env var name is Regex.escape'd before interpolation" do
+    s = src("lib/smalt/servengine_sim/boot_preflight.ex")
     assert s =~ "Regex.escape(var_name)"
   end
 
