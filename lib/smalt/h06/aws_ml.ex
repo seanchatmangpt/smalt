@@ -415,3 +415,100 @@ defmodule Smalt.H06.AwsMl do
 
   defp drop_nil(m), do: m |> Enum.reject(fn {_, v} -> is_nil(v) end) |> Map.new()
 end
+
+defmodule Smalt.H06.AwsMl.State do
+  @moduledoc """
+  Supervised Agent holding AWS ML plane state: Transcribe jobs and
+  vocabularies, Rekognition liveness sessions, and the logical clock `seq`.
+  `reset/0` restores the pristine state (vocabularies re-seeded from
+  `Smalt.H06.Vocab`).
+  """
+  use Agent
+
+  alias Smalt.H06.Vocab
+
+  def start_link(_opts \\ []), do: Agent.start_link(&init_state/0, name: __MODULE__)
+
+  def init_state do
+    vocabs = Map.new(Vocab.default_vocabularies(), fn n -> {n, %{"VocabularyName" => n, "LanguageCode" => "en-US", "VocabularyState" => "READY", "LastModifiedTime" => Vocab.logical_clock_base() + 0.0}} end)
+    %{seq: 0, jobs: %{}, vocabs: vocabs, sessions: %{}}
+  end
+
+  defp ensure do
+    case Process.whereis(__MODULE__) do
+      pid when is_pid(pid) ->
+        :ok
+
+      nil ->
+        case Process.whereis(Smalt.Supervisor) do
+          pid when is_pid(pid) ->
+            case Supervisor.start_child(Smalt.Supervisor, __MODULE__) do
+              {:ok, _} ->
+                :ok
+
+              {:error, {:already_started, _}} ->
+                :ok
+
+              {:error, reason} ->
+                raise "#{inspect(__MODULE__)} failed to start under Smalt.Supervisor: #{inspect(reason)}"
+            end
+
+          nil ->
+            raise "#{inspect(__MODULE__)} is not running and Smalt.Supervisor is unavailable"
+        end
+    end
+  end
+
+  @doc "fun :: state -> {reply, new_state}; atomic."
+  def update(fun) do
+    ensure()
+    Agent.get_and_update(__MODULE__, fun)
+  end
+
+  def reset do
+    ensure()
+    Agent.update(__MODULE__, fn _ -> init_state() end)
+  end
+end
+
+defmodule Smalt.H06.Vocab do
+  @moduledoc """
+  H06 named-constant vocabulary for the AWS ML plane (Textract, Transcribe,
+  Bedrock Runtime, Rekognition): SigV4 scope services, target prefixes, route
+  shapes, limits, error codes. Emitters read from here, never inline strings.
+  """
+
+  @services ["textract", "transcribe", "bedrock", "rekognition"]
+  @target_prefix %{
+    "textract" => "Textract.",
+    "transcribe" => "Transcribe.",
+    "rekognition" => "RekognitionService."
+  }
+  @json11 "application/x-amz-json-1.1"
+  @json "application/json"
+  @textract_features ["TABLES", "FORMS", "QUERIES", "SIGNATURES", "LAYOUT"]
+  @model_prefixes ["anthropic.", "meta.", "amazon.", "us.", "eu.", "mistral.", "cohere.", "ai21."]
+  @roles ["user", "assistant"]
+  @default_labels ["yes", "no"]
+  @max_words 1_000
+  @logical_clock_base 1_700_000_000
+  @transcript_bucket_host "https://s3.us-east-1.amazonaws.com/smalt-transcribe"
+  @job_name_re ~r/^[0-9a-zA-Z._-]{1,200}$/
+  @default_vocabularies ["hvac-nh3-vocab"]
+
+  def services, do: @services
+  def target_prefix(service), do: Map.fetch!(@target_prefix, service)
+  def json11, do: @json11
+  def json, do: @json
+  def textract_features, do: @textract_features
+  def model_prefixes, do: @model_prefixes
+  def roles, do: @roles
+  def default_labels, do: @default_labels
+  def max_words, do: @max_words
+  def logical_clock_base, do: @logical_clock_base
+  def transcript_bucket_host, do: @transcript_bucket_host
+  def job_name_re, do: @job_name_re
+
+  @doc "Vocabularies pre-provisioned at plane start (config `:smalt, :h06_vocabularies`)."
+  def default_vocabularies, do: Application.get_env(:smalt, :h06_vocabularies, @default_vocabularies)
+end

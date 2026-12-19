@@ -10,8 +10,8 @@ defmodule Smalt.VerifyChicagoInvariants do
   @repo_root Path.expand("..", __DIR__)
 
   @agent_start_targets [
-    "lib/smalt/erp/ledger.ex",
-    "lib/smalt/h06/aws_ml_state.ex",
+    "lib/smalt/erp/core.ex",
+    "lib/smalt/h06/aws_ml.ex",
     "lib/smalt/planes/router.ex"
   ]
 

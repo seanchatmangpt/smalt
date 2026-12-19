@@ -177,3 +177,170 @@ defmodule Smalt.Mcp.Tool.Core do
     String.replace(inspect(id), ~r/#Reference<[^>]+>/, "#Reference")
   end
 end
+
+defmodule Smalt.Mcp.Tool.Operations do
+  @moduledoc """
+  MCP operations read family: `cluster.status`, `health.readiness`,
+  `lro.operations.list`, `monitor.alerts.list`.
+
+  References the generated TTL surface (`Smalt.Mcp.Descriptor`); never
+  redefines tool metadata. Returns the standard tool envelope:
+  `{:ok, result}` | `{:refusal, code, message}` — `nil` when the tool id is
+  not in this family (the router falls through to the next family).
+  """
+
+  @invalid_params_code "INVALID_PARAMS"
+  @internal_code "MCP_INTERNAL"
+
+  def input_schema("cluster.status"), do: %{"type" => "object", "properties" => %{}}
+
+  def input_schema("health.readiness"), do: %{"type" => "object", "properties" => %{}}
+
+  def input_schema("lro.operations.list") do
+    %{
+      "type" => "object",
+      "properties" => %{
+        "subscription" => %{
+          "type" => "string",
+          "description" =>
+            "optional subscription id filter (Scopes to /subscriptions/<id>/operations)"
+        }
+      }
+    }
+  end
+
+  def input_schema("monitor.alerts.list") do
+    %{
+      "type" => "object",
+      "required" => ["sub", "rg"],
+      "properties" => %{
+        "sub" => %{"type" => "string"},
+        "rg" => %{"type" => "string"}
+      }
+    }
+  end
+
+  def input_schema(_other), do: nil
+
+  def invoke("cluster.status", _args), do: {:ok, Smalt.Cluster.cluster_status()}
+
+  def invoke("health.readiness", _args),
+    do: {:ok, Smalt.Health.to_json_map(Smalt.Health.readiness())}
+
+  def invoke("lro.operations.list", args) do
+    sub = args["subscription"]
+
+    if sub != nil and not is_binary(sub) do
+      {:refusal, @invalid_params_code,
+       "refused: lro.operations.list subscription must be a string"}
+    else
+      ops =
+        :smalt_operations
+        |> Smalt.Store.list()
+        |> Enum.filter(fn
+          %{"id" => "/subscriptions/" <> rest} ->
+            case sub do
+              nil -> true
+              ^sub -> true
+              _ -> String.starts_with?(rest, "#{sub}/")
+            end
+
+          _ ->
+            false
+        end)
+        |> Enum.sort_by(& &1["id"])
+
+      {:ok, %{"operations" => ops, "count" => length(ops)}}
+    end
+  end
+
+  def invoke("monitor.alerts.list", args) do
+    case args do
+      %{"sub" => sub, "rg" => rg} when is_binary(sub) and is_binary(rg) ->
+        case Smalt.Monitor.MetricAlerts.list_alerts(sub, rg) do
+          alerts when is_list(alerts) ->
+            {:ok, %{"sub" => sub, "rg" => rg, "alerts" => alerts, "count" => length(alerts)}}
+
+          other ->
+            {:refusal, @internal_code, "monitor.alerts.list unexpected: #{inspect(other)}"}
+        end
+
+      _ ->
+        {:refusal, @invalid_params_code, "refused: monitor.alerts.list requires sub and rg"}
+    end
+  end
+
+  def invoke(_other, _args), do: nil
+end
+
+defmodule Smalt.Mcp.Tool.Arm do
+  @moduledoc """
+  MCP ARM resource-read family: `arm.get`.
+
+  References the generated TTL surface (`Smalt.Mcp.Descriptor`); never
+  redefines tool metadata. Returns the standard tool envelope:
+  `{:ok, result}` | `{:refusal, code, message}` — `nil` when the tool id is
+  not in this family (the router falls through to the next family).
+  """
+
+  @invalid_params_code "INVALID_PARAMS"
+  @resource_not_found_code "RESOURCE_NOT_FOUND"
+
+  def input_schema("arm.get") do
+    %{
+      "type" => "object",
+      "required" => ["resource_group", "resource_type", "resource_name"],
+      "properties" => %{
+        "subscription_id" =>
+          %{"type" => "string", "default" => Smalt.Mcp.Tool.Shared.default_subscription()},
+        "resource_group" => %{"type" => "string"},
+        "resource_type" => %{
+          "type" => "string",
+          "description" => "full type, e.g. Microsoft.Storage/storageAccounts"
+        },
+        "resource_name" => %{"type" => "string"}
+      }
+    }
+  end
+
+  def input_schema(_other), do: nil
+
+  def invoke("arm.get", args) do
+    with %{"resource_group" => rg, "resource_type" => type, "resource_name" => name}
+         when is_binary(rg) and is_binary(type) and is_binary(name) <-
+           args,
+         sub when is_binary(sub) <-
+           Map.get(args, "subscription_id", Smalt.Mcp.Tool.Shared.default_subscription()),
+         res_id =
+           String.downcase("/subscriptions/#{sub}/resourceGroups/#{rg}/providers/#{type}/#{name}"),
+         {:ok, record} <- Smalt.Store.get(:smalt_resources, res_id) do
+      {:ok, record}
+    else
+      :error ->
+        {:refusal, @resource_not_found_code, "refused: resource not found in substrate store"}
+
+      _ ->
+        {:refusal, @invalid_params_code,
+         "refused: arm.get requires resource_group, resource_type, resource_name"}
+    end
+  end
+
+  def invoke(_other, _args), do: nil
+end
+
+defmodule Smalt.Mcp.Tool.Shared do
+  @moduledoc """
+  Cross-family helpers for the MCP tool families (`Smalt.Mcp.Tool.*`).
+
+  The tool surface itself is defined by the generated
+  `Smalt.Mcp.Descriptor` (projected from
+  `lib/smalt/mcp/gen/smalt_mcp_surface.ttl`); families reference that TTL
+  surface, they never redefine it — the drift fence
+  (test/internal/mcpt1_dispatch_court_test.exs) pins
+  length(Descriptor.capabilities()) to the TTL capabilityId count.
+  """
+
+  @doc "Default subscription id used by ARM-scope reads (was Router default_subscription/0)."
+  @spec default_subscription() :: String.t()
+  def default_subscription, do: "00000000-0000-0000-0000-000000000000"
+end

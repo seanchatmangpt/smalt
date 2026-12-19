@@ -279,3 +279,312 @@ defmodule Smalt.GCP.CloudRun do
 
   defp now, do: DateTime.utc_now() |> DateTime.to_iso8601()
 end
+
+defmodule Smalt.GCP.Logging do
+  @moduledoc """
+  Cloud Logging v2 plane engine (GS6): `entries:write` / `entries:list`.
+  Wire-free. Rows in `:smalt_resources` keyed
+  `gcp:log:{project}/{ts_ns zero-padded}/{insertId}` (ordered => deterministic list).
+
+  Filter subset (typed divergence, anything else => 400 INVALID_ARGUMENT):
+  clauses joined by AND of `severity>=X`, `severity=X`, `logName="..."`,
+  `resource.type="..."`, `textPayload:"substr"`. orderBy `timestamp asc|desc`.
+  """
+
+  alias Smalt.Store
+
+  @table :smalt_resources
+  @sev ~w(DEFAULT DEBUG INFO NOTICE WARNING ERROR CRITICAL ALERT EMERGENCY)
+
+  def write_entries(%{"entries" => entries} = req) when is_list(entries) do
+    base = Map.take(req, ["logName", "resource", "labels"])
+
+    rows =
+      Enum.map(entries, fn e ->
+        e = Map.merge(base, e)
+        project = project_of(e["logName"])
+        sev = Map.get(e, "severity", "DEFAULT")
+
+        cond do
+          is_nil(project) -> {:error, "logName must be projects/{p}/logs/{id}"}
+          sev not in @sev -> {:error, "invalid severity #{sev}"}
+          true -> {:ok, project, normalize(e, sev)}
+        end
+      end)
+
+    case Enum.find(rows, &match?({:error, _}, &1)) do
+      {:error, m} ->
+        {:error, {400, "INVALID_ARGUMENT", m}}
+
+      nil ->
+        Enum.each(rows, fn {:ok, p, e} ->
+          Store.put(@table, "gcp:log:#{p}/#{pad(e["_ns"])}/#{e["insertId"]}", e)
+        end)
+
+        {:ok, %{}}
+    end
+  end
+
+  def write_entries(_), do: {:error, {400, "INVALID_ARGUMENT", "entries required"}}
+
+  def list_entries(%{"resourceNames" => names} = req) when is_list(names) do
+    with {:ok, preds} <- parse_filter(Map.get(req, "filter") || "") do
+      rows =
+        names
+        |> Enum.map(&String.replace_prefix(&1, "projects/", ""))
+        |> Enum.flat_map(&Store.list_prefix(@table, "gcp:log:#{&1}/"))
+        |> Enum.filter(fn e -> Enum.all?(preds, & &1.(e)) end)
+
+      rows = if desc?(req), do: Enum.reverse(rows), else: rows
+
+      size =
+        case Map.get(req, "pageSize") do
+          n when is_integer(n) and n > 0 -> n
+          _ -> 1000
+        end
+
+      out = rows |> Enum.take(size) |> Enum.map(&Map.delete(&1, "_ns"))
+      {:ok, %{"entries" => out}}
+    end
+  end
+
+  def list_entries(_), do: {:error, {400, "INVALID_ARGUMENT", "resourceNames required"}}
+
+  defp desc?(%{"orderBy" => o}) when is_binary(o), do: String.downcase(o) =~ "desc"
+  defp desc?(_), do: false
+
+  defp normalize(e, sev) do
+    ns = System.os_time(:nanosecond)
+    id = e["insertId"] || "i" <> String.pad_leading(Integer.to_string(System.unique_integer([:positive, :monotonic])), 20, "0")
+
+    e
+    |> Map.put("severity", sev)
+    |> Map.put("insertId", id)
+    |> Map.put_new("timestamp", DateTime.utc_now() |> DateTime.to_iso8601())
+    |> Map.put("receiveTimestamp", DateTime.utc_now() |> DateTime.to_iso8601())
+    |> Map.put("_ns", ns)
+  end
+
+  defp project_of("projects/" <> rest) do
+    case String.split(rest, "/logs/", parts: 2) do
+      [p, l] when p != "" and l != "" -> p
+      _ -> nil
+    end
+  end
+
+  defp project_of(_), do: nil
+
+  defp pad(n), do: n |> Integer.to_string() |> String.pad_leading(20, "0")
+
+  defp parse_filter(f) do
+    f
+    |> String.split(~r/\s+AND\s+/, trim: true)
+    |> Enum.reduce_while({:ok, []}, fn c, {:ok, acc} ->
+      case clause(String.trim(c)) do
+        {:ok, p} -> {:cont, {:ok, [p | acc]}}
+        :error -> {:halt, {:error, {400, "INVALID_ARGUMENT", "unsupported filter clause: #{c}"}}}
+      end
+    end)
+  end
+
+  defp clause(""), do: {:ok, fn _ -> true end}
+
+  defp clause(c) do
+    cond do
+      m = Regex.run(~r/^severity\s*>=\s*(\w+)$/, c) ->
+        sev_clause(m, fn a, b -> a >= b end)
+
+      m = Regex.run(~r/^severity\s*=\s*(\w+)$/, c) ->
+        sev_clause(m, fn a, b -> a == b end)
+
+      m = Regex.run(~r/^logName\s*=\s*"([^"]*)"$/, c) ->
+        {:ok, fn e -> e["logName"] == Enum.at(m, 1) end}
+
+      m = Regex.run(~r/^resource\.type\s*=\s*"([^"]*)"$/, c) ->
+        {:ok, fn e -> get_in(e, ["resource", "type"]) == Enum.at(m, 1) end}
+
+      m = Regex.run(~r/^textPayload\s*:\s*"([^"]*)"$/, c) ->
+        {:ok, fn e -> String.contains?(to_string(e["textPayload"]), Enum.at(m, 1)) end}
+
+      true ->
+        :error
+    end
+  end
+
+  defp sev_clause([_, s], cmp) do
+    case Enum.find_index(@sev, &(&1 == s)) do
+      nil -> :error
+      i -> {:ok, fn e -> cmp.(Enum.find_index(@sev, &(&1 == e["severity"])), i) end}
+    end
+  end
+end
+
+defmodule Smalt.GCP.RunLoggingRouter do
+  @moduledoc """
+  Wire seam for Cloud Run Admin v2 + Cloud Logging v2 (lane SW4).
+  `route/1` takes a `Plug.Conn`, answers it and returns the halted conn when
+  the path belongs to this face, else returns `nil` so the host dispatcher
+  falls through. Reads the JSON body itself (run before any body parser).
+
+  Run: `/v2/projects/{p}/locations/{l}/services[/{s}[/revisions[/{r}]]]`,
+  `services/{s}:getIamPolicy|:setIamPolicy`, `operations/{id}`.
+  Logging: `/v2/entries:write`, `/v2/entries:list`,
+  `/v2/projects/{p}/sinks[/{id}]` (sinks stored as plain rows, no export).
+  """
+
+  import Plug.Conn
+
+  alias Smalt.GCP.{CloudRun, Logging}
+  alias Smalt.Store
+
+  @table :smalt_resources
+
+  def route(%Plug.Conn{path_info: ["v2", "projects", p, "locations", l | rest]} = conn),
+    do: run(conn, conn.method, p, l, rest)
+
+  def route(%Plug.Conn{path_info: ["v2", "entries:" <> verb]} = conn) when verb in ["write", "list"],
+    do: entries(conn, conn.method, verb)
+
+  def route(%Plug.Conn{path_info: ["v2", "projects", p, "sinks" | rest]} = conn),
+    do: sinks(conn, conn.method, p, rest)
+
+  def route(_), do: nil
+
+  # ---- Cloud Run
+  defp run(conn, "POST", p, l, ["services"]) do
+    conn = fetch_query_params(conn)
+    sid = conn.query_params["serviceId"] || ""
+    with_body(conn, &CloudRun.create_service(p, l, sid, &1))
+  end
+
+  defp run(conn, "GET", p, l, ["services"]) do
+    svcs = CloudRun.list_services(p, l) |> Enum.map(&public/1)
+    reply(conn, {:ok, %{"services" => svcs}})
+  end
+
+  defp run(conn, "GET", p, l, ["services", s]) do
+    reply(conn, with({:ok, svc} <- CloudRun.get_service(p, l, s), do: {:ok, public(svc)}))
+  end
+
+  defp run(conn, m, p, l, ["services", s]) when m in ["PATCH", "PUT"],
+    do: with_body(conn, &CloudRun.replace_service(p, l, s, &1))
+
+  defp run(conn, "DELETE", p, l, ["services", s]), do: reply(conn, CloudRun.delete_service(p, l, s))
+
+  defp run(conn, "GET", p, l, ["services", s, "revisions"]),
+    do: reply(conn, {:ok, %{"revisions" => CloudRun.list_revisions(p, l, s)}})
+
+  defp run(conn, "GET", p, l, ["services", s, "revisions", r]),
+    do: reply(conn, CloudRun.get_revision(p, l, s, r))
+
+  defp run(conn, "GET", _p, _l, ["operations", id]), do: reply(conn, CloudRun.get_operation(id))
+
+  defp run(conn, "POST", p, l, ["services", seg]) do
+    case String.split(seg, ":", parts: 2) do
+      [s, "getIamPolicy"] -> reply(conn, CloudRun.get_iam_policy(p, l, s))
+      [s, "setIamPolicy"] -> with_body(conn, &CloudRun.set_iam_policy(p, l, s, &1["policy"] || %{}))
+      _ -> nil
+    end
+  end
+
+  defp run(_conn, _m, _p, _l, _rest), do: nil
+
+  defp public(svc), do: Map.reject(svc, fn {k, _} -> String.starts_with?(k, "_") end)
+
+  # ---- Logging entries
+  defp entries(conn, "POST", "write"), do: with_body(conn, &Logging.write_entries/1)
+  defp entries(conn, "POST", "list"), do: with_body(conn, &Logging.list_entries/1)
+  defp entries(_conn, _m, _v), do: nil
+
+  # ---- Logging sinks
+  defp sinks(conn, "GET", p, []) do
+    reply(conn, {:ok, %{"sinks" => Store.list_prefix(@table, "gcp:logsink:#{p}/")}})
+  end
+
+  defp sinks(conn, "POST", p, []) do
+    with_body(conn, fn body ->
+      id = body["name"]
+
+      cond do
+        not is_binary(id) or id == "" ->
+          {:error, {400, "INVALID_ARGUMENT", "sink name required"}}
+
+        match?({:ok, _}, Store.get(@table, skey(p, id))) ->
+          {:error, {409, "ALREADY_EXISTS", "sink #{id} already exists"}}
+
+        true ->
+          sink = Map.put(body, "name", id) |> Map.put_new("destination", "") |> Map.put("writerIdentity", "serviceAccount:smalt-log@#{p}.iam.gserviceaccount.com")
+          Store.put(@table, skey(p, id), sink)
+          {:ok, sink}
+      end
+    end)
+  end
+
+  defp sinks(conn, "GET", p, [id]), do: reply(conn, fetch_sink(p, id))
+
+  defp sinks(conn, m, p, [id]) when m in ["PUT", "PATCH"] do
+    with_body(conn, fn body ->
+      with {:ok, old} <- fetch_sink(p, id) do
+        sink = old |> Map.merge(body) |> Map.put("name", id)
+        Store.put(@table, skey(p, id), sink)
+        {:ok, sink}
+      end
+    end)
+  end
+
+  defp sinks(conn, "DELETE", p, [id]) do
+    case fetch_sink(p, id) do
+      {:ok, _} ->
+        Store.delete(@table, skey(p, id))
+        reply(conn, {:ok, %{}})
+
+      err ->
+        reply(conn, err)
+    end
+  end
+
+  defp sinks(_conn, _m, _p, _r), do: nil
+
+  defp skey(p, id), do: "gcp:logsink:#{p}/#{id}"
+
+  defp fetch_sink(p, id) do
+    case Store.get(@table, skey(p, id)) do
+      {:ok, s} -> {:ok, s}
+      :error -> {:error, {404, "NOT_FOUND", "sink #{id} not found"}}
+    end
+  end
+
+  # ---- plumbing
+  @max_body 10 * 1024 * 1024
+
+  defp with_body(conn, fun) do
+    case Smalt.HTTP.CappedBody.read_json(conn, @max_body) do
+      {:ok, body, conn} when is_map(body) ->
+        reply(conn, fun.(body))
+
+      {:ok, _, conn} ->
+        reply(conn, {:error, {400, "INVALID_ARGUMENT", "request body is not valid JSON"}})
+
+      {:bad_json, conn} ->
+        reply(conn, {:error, {400, "INVALID_ARGUMENT", "request body is not valid JSON"}})
+
+      {:too_large, conn} ->
+        reply(conn, {:error, {413, "FAILED_PRECONDITION", "request body too large"}})
+
+      {:error, _, conn} ->
+        reply(conn, {:error, {400, "INVALID_ARGUMENT", "request body could not be read"}})
+    end
+  end
+
+  defp reply(conn, {:ok, body}), do: json(conn, 200, body)
+
+  defp reply(conn, {:error, {http, status, msg}}),
+    do: json(conn, http, %{"error" => %{"code" => http, "message" => msg, "status" => status}})
+
+  defp json(conn, code, body) do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(code, Jason.encode!(body))
+    |> halt()
+  end
+end
