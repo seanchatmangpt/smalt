@@ -449,3 +449,703 @@ defmodule Smalt.ArmGateway.LRO do
     DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
   end
 end
+
+defmodule Smalt.ArmGateway.LRO.Notifier do
+  @moduledoc """
+  Explicit completion-signal hub for ARM LRO operations (v26.10.18 lib
+  redesign, Part 2 of
+  `docs/jira/v26.10.18/rewrite-drafts/lib-redesign-wasm-lro.md`).
+
+  SIGNAL layer only — never writes the store. Every persistence of a
+  terminal transition flows through the single terminal writer, the
+  `Smalt.ArmGateway.LRO.Sweeper` process (the only flip-path component that
+  invokes the public `LRO.evaluate/2` / `LRO.fail_closed/2` persistence
+  functions), and the sweeper publishes the terminal through this GenServer
+  via an explicit cast so monitored waiters (`LRO.await/3`) wake on the
+  signal instead of polling.
+
+  - Waiter registry `op_id -> ref -> {pid, monitor_ref}`, monitored, dead
+    waiters reaped on `:DOWN`.
+  - On registration while InProgress, a one-shot `:due_check` timer fires at
+    the record's remaining delay: due InProgress -> cast the single writer
+    `{:flip_due, op_id}`; already-terminal store record -> published
+    read-only; malformed -> writer fail-closed repair cast.
+  - Deny-by-default registration: with `expected_sub`, the record's `id`
+    must prove ownership (`LRO.scoped?/2`) or the registration is refused
+    (`:error, :denied`); missing/malformed records refuse `:not_found`.
+  - Fail-safe, never correctness: `LRO.await/3` monitors this process and
+    falls back to bounded store polling on `:DOWN`; the sweeper still flips
+    at rest regardless of this process.
+  """
+
+  use GenServer
+  require Logger
+
+  alias Smalt.ArmGateway.LRO
+  alias Smalt.ArmGateway.LRO.Sweeper
+  alias Smalt.Store
+
+  @await_msg :lro_terminal
+
+  @doc "Terminal message tag delivered to waiters: `{:lro_terminal, op_id, record}`."
+  def await_msg, do: @await_msg
+
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @impl true
+  def init(_opts) do
+    Process.set_label(%{service: :arm, role: :lro_notifier})
+    {:ok, %{waiters: %{}}}
+  end
+
+  @doc """
+  Registers a waiter for `op_id`. Replies:
+
+    - `{:ok, nil, {:terminal, record}}` — already terminal; no waiter entry
+      is created (the caller completes from this record directly)
+    - `{:ok, ref, nil}` — waiter registered (monitored); due-check timer
+      scheduled while the record is InProgress
+    - `{:error, :not_found}` — no record (or a malformed record) under
+      `op_id`
+    - `{:error, :denied}` — `expected_sub` given and ownership not proven
+    - `{:error, :notifier_down}` — Notifier unreachable (await falls back
+      to bounded store polling)
+  """
+  def register(op_id, expected_sub) when is_binary(op_id) do
+    try do
+      GenServer.call(__MODULE__, {:register, op_id, expected_sub})
+    catch
+      :exit, _ -> {:error, :notifier_down}
+    end
+  end
+
+  @doc "Removes a waiter created by `register/2` (the await-timeout path)."
+  def unregister(op_id, ref) do
+    try do
+      GenServer.call(__MODULE__, {:unregister, op_id, ref})
+    catch
+      :exit, {:noproc, _} ->
+        :ok
+
+      :exit, {:shutdown, _} ->
+        :ok
+
+      :exit, :shutdown ->
+        :ok
+
+      :exit, :normal ->
+        :ok
+
+      :exit, reason ->
+        Logger.warning(
+          "Smalt.ArmGateway.LRO.Notifier: unexpected exit during unregister: #{inspect(Smalt.SafeLog.reason_class(reason))}"
+        )
+
+        :ok
+    end
+  end
+
+  @impl true
+  def handle_call({:register, op_id, expected_sub}, from, state) do
+    case Store.get(:smalt_operations, op_id) do
+      {:ok, %{"status" => status} = record} when is_binary(status) and status != "InProgress" ->
+        if expected_sub && not LRO.scoped?(record, expected_sub) do
+          # Deny-by-default applies to terminal records too: a foreign
+          # subscriber never receives the record, terminal or not.
+          {:reply, {:error, :denied}, state}
+        else
+          # Already terminal: no waiter entry is created — the caller
+          # completes from this record directly.
+          {:reply, {:ok, nil, {:terminal, record}}, state}
+        end
+
+      {:ok, record}
+      when not is_map_key(record, "status") or
+             not is_binary(:erlang.map_get("status", record)) ->
+        # Malformed (status-less / non-binary status): route the fail-closed
+        # repair through the single writer (which publishes on completion)
+        # and refuse registration — the await caller's store-first get_op
+        # already returned the fail-closed view.
+        # (W2 compile-freeze unblock: guard-legal :erlang.map_get/2 replaces
+        # Access.get/2 in guard; semantics identical — disclosed per SLA.)
+        GenServer.cast(Sweeper, {:fail_closed, op_id, record})
+        {:reply, {:error, :not_found}, state}
+
+      {:ok, record} ->
+        if expected_sub && not LRO.scoped?(record, expected_sub) do
+          # Deny-by-default: no proof of ownership, no waiter registration.
+          {:reply, {:error, :denied}, state}
+        else
+          ref = make_ref()
+          {pid, _tag} = from
+          mref = Process.monitor(pid)
+          state = put_waiter(state, op_id, ref, pid, mref)
+
+          schedule_due_check(record, op_id)
+          {:reply, {:ok, ref, nil}, state}
+        end
+
+      :error ->
+        {:reply, {:error, :not_found}, state}
+    end
+  end
+
+  def handle_call({:unregister, op_id, ref}, _from, state) do
+    state =
+      case get_in(state.waiters, [op_id, ref]) do
+        {_pid, mref} ->
+          true = Process.demonitor(mref, [:flush])
+          remove_waiter(state, op_id, ref)
+
+        nil ->
+          state
+      end
+
+    {:reply, :ok, state}
+  end
+
+  # Sweeper -> Notifier explicit publish after the single-writer persist.
+  @impl true
+  def handle_cast({:terminal, op_id, record}, state) do
+    {:noreply, wake(op_id, {@await_msg, op_id, record}, state)}
+  end
+
+  @impl true
+  def handle_info({:due_check, op_id}, state) do
+    # IMPL-25 (Armstrong tenet 5, selective drain): every waiter registration
+    # schedules its own one-shot `{:due_check, op_id}` timer, so a burst of
+    # registrations on ONE op queues N duplicate checks. Each check is an
+    # idempotent store re-read whose result is monotone (InProgress -> terminal
+    # only), and the check we are already running executes at a time >= any
+    # drained duplicate would have — so latest-wins coalescing of same-op
+    # duplicates preserves semantics exactly. Different ops' checks are never
+    # touched (selective: only `^op_id` matches are drained).
+    state = drain_due_checks(op_id, state)
+
+    case Store.get(:smalt_operations, op_id) do
+      {:ok, %{"status" => "InProgress"} = record} ->
+        if LRO.due?(record) do
+          # Signal the SINGLE writer; the Notifier never persists.
+          GenServer.cast(Sweeper, {:flip_due, op_id})
+        end
+
+        {:noreply, state}
+
+      {:ok, %{"status" => status} = record} when is_binary(status) ->
+        # Store already terminal (a writer flip the waiter's signal missed):
+        # publish the store record. Read-only.
+        {:noreply, wake(op_id, {@await_msg, op_id, record}, state)}
+
+      {:ok, malformed_record} ->
+        GenServer.cast(Sweeper, {:fail_closed, op_id, malformed_record})
+        {:noreply, state}
+
+      :error ->
+        # Evicted or never existed: no signal. An await on a vanished op
+        # times out typed from the store-first/fallback path.
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:DOWN, mref, :process, _pid, _reason}, state) do
+    {:noreply, drop_by_monitor(state, mref)}
+  end
+
+  # -- internals ----------------------------------------------------------------
+
+  # Drains every queued `{:due_check, ^op_id}` duplicate (receive + after 0,
+  # bounded by the mailbox contents — never a sleep; receive-after-0 is a
+  # mailbox observation, not time-based coordination). Unrelated messages
+  # (other ops' checks, :DOWN, casts, calls) pass through untouched.
+  defp drain_due_checks(op_id, state) do
+    receive do
+      {:due_check, ^op_id} -> drain_due_checks(op_id, state)
+    after
+      0 -> state
+    end
+  end
+
+  # Schedules the one-shot due check at the record's remaining delay (>= 0).
+  defp schedule_due_check(
+         %{"startedAtMs" => started, "delayMs" => delay, "status" => status},
+         op_id
+       )
+       when is_integer(started) and is_integer(delay) and status == "InProgress" do
+    remaining = max(0, started + delay - System.system_time(:millisecond))
+    Process.send_after(self(), {:due_check, op_id}, remaining + 1)
+  end
+
+  defp schedule_due_check(_record, _op_id), do: :ok
+
+  defp put_waiter(state, op_id, ref, pid, mref) do
+    waiters =
+      Map.update(state.waiters, op_id, %{ref => {pid, mref}}, fn refs ->
+        Map.put(refs, ref, {pid, mref})
+      end)
+
+    %{state | waiters: waiters}
+  end
+
+  defp remove_waiter(state, op_id, ref) do
+    case Map.fetch(state.waiters, op_id) do
+      {:ok, refs} ->
+        case Map.delete(refs, ref) do
+          empty when empty == %{} -> %{state | waiters: Map.delete(state.waiters, op_id)}
+          rest -> %{state | waiters: Map.put(state.waiters, op_id, rest)}
+        end
+
+      :error ->
+        state
+    end
+  end
+
+  # Wakes every waiter registered under op_id, demonitors each, and drops
+  # the op's registry entry. Multiple waiters per op are all woken.
+  defp wake(op_id, msg, state) do
+    case Map.fetch(state.waiters, op_id) do
+      {:ok, refs} ->
+        Enum.each(refs, fn {_ref, {pid, mref}} ->
+          true = Process.demonitor(mref, [:flush])
+          send(pid, msg)
+        end)
+
+        %{state | waiters: Map.delete(state.waiters, op_id)}
+
+      :error ->
+        state
+    end
+  end
+
+  defp drop_by_monitor(state, mref) do
+    Enum.reduce(state.waiters, state, fn {op_id, refs}, acc ->
+      case Enum.find(refs, fn {_ref, {_pid, m}} -> m == mref end) do
+        {ref, _waiter} -> remove_waiter(acc, op_id, ref)
+        nil -> acc
+      end
+    end)
+  end
+end
+
+defmodule Smalt.ArmGateway.LRO.Sweeper do
+  @moduledoc """
+  Periodic at-rest terminality driver + opt-in retention eviction for ARM LRO
+  operation records (`:smalt_operations`), closing
+  `GAP(lro-lazy-terminality)` (at-rest face) and `GAP(lro-retention-unbounded)`
+  (v26.10.14, V261014-05).
+
+  - **Trigger**: periodic `Process.send_after` loop, interval
+    `Application.get_env(:smalt, :lro_sweep_interval_ms, 30_000)`. Started as a
+    child of `Smalt.Supervisor` (same pattern as `Smalt.AmqpBroker` — the
+    gateway has no supervisor of its own), never under a request process.
+  - **Flip pass**: every InProgress record whose delay has fully elapsed —
+    and every malformed record — is driven through `Smalt.ArmGateway.LRO`'s
+    PUBLIC `evaluate/2` / `fail_closed/2`. Since the v26.10.18 one-writer
+    redesign (lib-redesign-wasm-lro.md Part 2) this process is the SINGLE
+    terminal writer: the read path (`LRO.get_op/1`) and the Notifier's
+    due-check route their persistence here (`flip_key/2`, `{:fail_closed, _}`
+    requests), so swept and routed records converge to the identical
+    persisted terminal and the two paths cannot diverge. Each flip is
+    published through `Smalt.ArmGateway.LRO.Notifier` so `LRO.await/3`
+    waiters wake on the explicit signal.
+  - **Eviction pass** (when `Application.get_env(:smalt, :lro_retention_ms,
+    3_600_000)` is a non-negative integer): terminal records (`status` ≠
+    `"InProgress"`) whose parsed `endTime` is older than the window are
+    deleted, oldest-terminal-first. **InProgress records are never evicted at
+    any age.** Default `3_600_000` ms (1 hour) bounds terminal accumulation;
+    configuring `:infinity` explicitly disables eviction.
+
+  Fail-closed contract (matches `Smalt.Amqp.Sweeper`): a scan failure raises
+  and crashes this GenServer; the supervisor restart is the honest signal.
+
+  Idempotence/concurrency: `Store.put/3` is a single atomic insert of the
+  whole record; a sweep racing a wire poll writes byte-identical terminal
+  bodies (second-truncated `endTime`), so the store converges to ONE terminal
+  without a lock (fenced in `test/lro_test.exs`).
+  """
+
+  use GenServer
+
+  alias Smalt.ArmGateway.LRO
+  alias Smalt.ArmGateway.LRO.Notifier
+  alias Smalt.Store
+
+  @tick_key {__MODULE__, :tick_ms}
+  @default_tick_ms 30_000
+  @default_retention_ms 3_600_000
+
+  def start_link(opts \\ []) do
+    name = Keyword.get(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: name)
+  end
+
+  # -- single-writer request API -------------------------------------------------
+  # The v26.10.18 one-writer redesign (lib-redesign-wasm-lro.md Part 2) makes
+  # THIS process the single terminal writer on the flip path: the read path
+  # (`LRO.get_op/1`) and the Notifier's due-check route due/malformed
+  # persistence here via these requests instead of writing themselves. Every
+  # flip below persists through the PUBLIC shared `LRO.evaluate/2` /
+  # `LRO.fail_closed/2` (sole terminal-transition authority) and publishes the
+  # terminal through the Notifier via an explicit cast.
+
+  @doc """
+  Single-writer flip of ONE key: an InProgress record past its delay is
+  evaluated (and persisted terminal) through the shared `LRO.evaluate/2`;
+  anything else is returned unchanged (`{:ok, record}` / `{:error,
+  :not_found}`), always idempotent. Used by the read path (`LRO.get_op/1`)
+  and the Notifier's due-check cast.
+  """
+  def flip_key(server \\ __MODULE__, key) do
+    GenServer.call(server, {:flip_due, key}, 10_000)
+  end
+
+  @impl true
+  def handle_call({:flip_due, key}, _from, state) do
+    {:reply, flip_key_write(key), state}
+  end
+
+  @impl true
+  def handle_call({:fail_closed, key, record}, _from, state) do
+    {:reply, fail_key_write(key, record), state}
+  end
+
+  @impl true
+  def handle_call(:sweep, _from, :manual) do
+    run_pass()
+    {:reply, :ok, :manual}
+  end
+
+  @impl true
+  def handle_call(:sweep, _from, state) do
+    run_pass()
+    {:reply, :ok, state}
+  end
+
+  # Persist the terminal via the shared evaluate/2, then publish through the
+  # Notifier (explicit cast — the sweeper is the ONLY flip-path component
+  # invoking evaluate/fail_closed). Idempotent under races: an already-flipped
+  # or vanished key replies without publishing.
+  defp flip_key_write(key) do
+    case Store.get(:smalt_operations, key) do
+      {:ok, %{"status" => "InProgress"} = record} ->
+        case LRO.evaluate(record, key) do
+          %{"status" => "InProgress"} = unchanged ->
+            # Not yet due (race with a concurrent flip): untouched.
+            {:ok, unchanged}
+
+          terminal ->
+            GenServer.cast(Notifier, {:terminal, key, terminal})
+            {:ok, terminal}
+        end
+
+      {:ok, record} ->
+        {:ok, record}
+
+      :error ->
+        {:error, :not_found}
+    end
+  end
+
+  defp fail_key_write(key, record) do
+    terminal = LRO.fail_closed(record, key)
+    GenServer.cast(Notifier, {:terminal, key, terminal})
+    {:ok, terminal}
+  end
+
+  # -- GenServer ----------------------------------------------------------------
+
+  @doc """
+  Run one full pass immediately (flip pass, then eviction pass when
+  `:lro_retention_ms` is enabled). Also invoked by the periodic tick.
+  Returns `:ok`.
+  """
+  def sweep_now(server \\ __MODULE__) do
+    GenServer.call(server, :sweep)
+  end
+
+  @doc """
+  One flip pass over `:smalt_operations`: every InProgress record past
+  `startedAtMs + delayMs` is persisted terminal via the SHARED `evaluate/2`;
+  every malformed InProgress record (missing/non-integer scheduling fields)
+  is persisted Failed via the SHARED `fail_closed/2`. Already-terminal and
+  not-yet-due records are untouched (zero writes).
+  """
+  def flip_pass do
+    now = System.system_time(:millisecond)
+
+    :smalt_operations
+    |> Store.keys()
+    |> Enum.each(fn key ->
+      case Store.get(:smalt_operations, key) do
+        {:ok, %{"status" => "InProgress"} = record} ->
+          evaluate_if_due(record, key, now)
+
+        _ ->
+          :ok
+      end
+    end)
+
+    :ok
+  end
+
+  # The record is due (or malformed) -> drive the shared function and publish
+  # the terminal through the Notifier; still InProgress -> untouched. Malformed
+  # scheduling fields route to the fail_closed clause of evaluate/2 (public),
+  # identical to the read path's routed request.
+  defp evaluate_if_due(%{"startedAtMs" => started, "delayMs" => delay} = record, key, now)
+       when is_integer(started) and is_integer(delay) do
+    if now - started >= delay do
+      case LRO.evaluate(record, key) do
+        %{"status" => "InProgress"} -> :ok
+        terminal -> GenServer.cast(Notifier, {:terminal, key, terminal})
+      end
+    else
+      :ok
+    end
+  end
+
+  defp evaluate_if_due(record, key, _now) do
+    terminal = LRO.evaluate(record, key)
+    GenServer.cast(Notifier, {:terminal, key, terminal})
+    :ok
+  end
+
+  @doc """
+  Retention eviction pass. Eligibility: terminal (`status` ≠ `"InProgress"`)
+  AND parsed `endTime` older than the `:lro_retention_ms` window (default
+  `3_600_000` ms / 1 hour); evicted oldest-terminal-first (`endTime` ascending).
+  InProgress NEVER evicted. `:infinity` or any non-integer config evicts nothing
+  (fail-closed like `:lro_delay_ms`).
+  """
+  def eviction_pass do
+    case Application.get_env(:smalt, :lro_retention_ms, @default_retention_ms) do
+      :infinity -> :ok
+      ms when is_integer(ms) and ms >= 0 -> eviction_pass(ms)
+      _ -> :ok
+    end
+  end
+
+  @doc """
+  Explicit-retention eviction pass: identical eligibility rules to
+  `eviction_pass/0` but the window is passed directly rather than read from
+  `:lro_retention_ms` — no global application-env mutation. `eviction_pass(0)`
+  evicts every terminal record (endTime <= now), so the enclave lifecycle can
+  reclaim its own operation rows. InProgress records are NEVER evicted at any
+  retention, including 0.
+  """
+  def eviction_pass(retention_ms) when is_integer(retention_ms) and retention_ms >= 0 do
+    cutoff = System.system_time(:millisecond) - retention_ms
+
+    :smalt_operations
+    |> Store.keys()
+    |> Enum.flat_map(fn key ->
+      case Store.get(:smalt_operations, key) do
+        {:ok, %{"status" => status, "endTime" => end_iso} = _record}
+        when status != "InProgress" and is_binary(end_iso) ->
+          case DateTime.from_iso8601(end_iso) do
+            {:ok, dt, _off} -> [{key, DateTime.to_unix(dt, :millisecond)}]
+            _ -> []
+          end
+
+        _ ->
+          []
+      end
+    end)
+    |> Enum.sort_by(fn {_key, end_ms} -> end_ms end)
+    |> Enum.each(fn {key, end_ms} ->
+      # retention 0 means "reclaim everything already terminal": the
+      # second-truncated endTime can legitimately equal the cutoff to the
+      # millisecond, so the boundary is inclusive there (never a residual
+      # terminal row from the same clock second).
+      if (retention_ms == 0 and end_ms <= cutoff) or end_ms < cutoff,
+        do: Store.delete(:smalt_operations, key)
+    end)
+
+    :ok
+  end
+
+  # -- GenServer ----------------------------------------------------------------
+
+  @impl true
+  def init(opts) do
+    Process.set_label(%{service: :arm, role: :lro_sweeper})
+    tick_ms =
+      opts[:tick_ms] || Application.get_env(:smalt, :lro_sweep_interval_ms, @default_tick_ms)
+
+    # tick_ms: :manual (or any non-positive-integer) disables the periodic
+    # tick entirely: init fires NO pass and the instance is driven only by
+    # explicit sweep_now/1. Test-owned instances use this so no background
+    # pass can land between before/after reads; the app-owned default is
+    # byte-identical to the previous behavior.
+    if is_integer(tick_ms) and tick_ms > 0 do
+      :persistent_term.put(@tick_key, tick_ms)
+      Process.send_after(self(), :tick, 0)
+      {:ok, %{tick_ms: tick_ms}}
+    else
+      {:ok, :manual}
+    end
+  end
+
+  # Notifier due-check (and any async single-writer trigger) flips here.
+  @impl true
+  def handle_cast({:flip_due, key}, state) do
+    flip_key_write(key)
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_cast({:fail_closed, key, record}, state) do
+    fail_key_write(key, record)
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info(:tick, :manual), do: {:noreply, :manual}
+
+  @impl true
+  def handle_info(:tick, state) do
+    run_pass()
+    Process.send_after(self(), :tick, state.tick_ms)
+    {:noreply, state}
+  end
+
+  defp run_pass do
+    if :ets.info(:smalt_operations) == :undefined do
+      # AZB-20 interop unblock (disclosed in the AZB-20 receipt): on a
+      # control-only plane boot (SMALT_PLANES=control) the data-plane Store —
+      # owner of the :smalt_operations ETS table — is not running. The pass
+      # no-ops until the table exists instead of crash-looping the whole
+      # control plane (topology defect, not a data defect).
+      :ok
+    else
+      flip_pass()
+      eviction_pass()
+      :ok
+    end
+  end
+end
+
+
+defmodule Smalt.ArmGateway.Engine.Lro do
+  @moduledoc """
+  LRO wire-shaping engine (T06, v26.10.29): async response minting and
+  terminal poll-body enrichment, extracted verbatim from the router.
+  """
+
+  import Plug.Conn
+  require Logger
+  import Smalt.ArmGateway.Plug.Common
+  alias Smalt.Store
+
+
+
+  # LRO PUT async response: polling URLs resolve from the client's seat — the
+  # same request-authority derivation the OIDC envelopes use (never a hardcoded
+  # management.smalt.local).
+  def async_put_response(conn, status, op) do
+    authority = request_authority(conn)
+
+    conn
+    |> put_resp_header("azure-asyncoperation", "#{authority}#{op["id"]}")
+    |> put_resp_header("location", "#{authority}#{op["id"]}")
+    |> put_resp_header("retry-after", "1")
+    |> send_json(status, Jason.encode!(op))
+  end
+
+  # WO-19 (v26.10.31 lane 14): the envelope vocabulary moved to
+  # Smalt.ArmGateway.Engine.LroEnvelope (canonical: posh
+  # internal/dialect/azure/lro.go — byte-parity court
+  # lro_parity_test.go). This module keeps only the vendor-neutral state
+  # machine (record + clock + fail-closed + Sweeper/Notifier).
+end
+
+defmodule Smalt.ArmGateway.Engine.LroEnvelope do
+  @moduledoc """
+  LRO envelope vocabulary (WO-19, v26.10.31 lane 14) — the Azure/ARM wire
+  knowledge split out of `Smalt.ArmGateway.Engine.Lro` so the engine keeps
+  only the vendor-neutral state machine (record + clock + fail-closed +
+  Sweeper/Notifier, lib/smalt/arm_gateway/lro.ex).
+
+  CANONICAL IMPLEMENTATION: posh/internal/dialect/azure/lro.go
+  (LroType/LroAsyncUpdateType/LroWireBody/AsyncEnvelope). The Go dialect
+  function is the collapsed form of the 4 duplicated BEAM minters; the two
+  stacks agree by byte-parity court
+  (posh/internal/dialect/azure/lro_parity_test.go against live BEAM-captured
+  bytes, tmp/lane14_capture.exs).
+
+  Per-face 202 law (do NOT unify — wave-1 L3 MED row): deletes mint
+  location + retry-after ONLY; creates mint the full azure-asyncoperation
+  trio.
+  """
+
+  alias Smalt.Store
+
+  # LRO-async types (azurerm polls these via Azure-AsyncOperation)
+  # KD-COVERS: KD-111 — widening to the full Azure async set. PUT create ->
+  # 202 async for every type below; PUT update stays SYNC 200 for the
+  # widened types (AZB-25b law: only create is async at ARM), while the
+  # original witness set keeps its 200-async update (lro_async_update_type?/1).
+  # DELETE for these types is already sync 200 (handle_child_delete /
+  # dedicated delete routes) — no change needed.
+  # The LRO Sweeper (Smalt.ArmGateway.LRO.Sweeper.flip_pass/0) is
+  # TYPE-BLIND: it drives every InProgress record in :smalt_operations by
+  # startedAtMs + delayMs, so new types need no sweeper change.
+  def lro_type?(type) do
+    type in [
+      "Microsoft.Storage/storageAccounts",
+      "Microsoft.Compute/virtualMachines",
+      "Microsoft.ServiceBus/namespaces",
+      "Microsoft.EventHub/namespaces",
+      "Microsoft.KeyVault/vaults",
+      "Microsoft.DocumentDB/databaseAccounts"
+    ]
+  end
+
+  # The subset whose PUT UPDATE is also async (original azurerm witness set
+  # only — the KD-111 widening deliberately keeps update sync per ARM).
+  def lro_async_update_type?(type) do
+    type in ["Microsoft.Storage/storageAccounts", "Microsoft.Compute/virtualMachines"]
+  end
+
+  # KD-T5-F3: real ARM async-operation terminal bodies carry only operation
+  # fields, but azurerm 4.54's storage LRO poller synthesizes the Terraform
+  # resource identity from the FINAL poll body — with the bare operation
+  # record it produced "Missing Resource Identity After Create" (T5
+  # cleanroom wire evidence, tf-apply.log). The terminal wire body is
+  # enriched with the target resource's id/name/type plus its stored
+  # properties/location; the STORED operation record is untouched (the
+  # subscription-scope ownership check still runs on the operation id), so
+  # this is a render-time transform only.
+  # KD-COVERS: KD-81
+  def lro_wire_body(%{"status" => "InProgress"} = op), do: op
+
+  def lro_wire_body(%{"resourceId" => res_id} = op) when is_binary(res_id) do
+    enrichment =
+      case String.split(res_id, "/") do
+        ["", "subscriptions", _sub, "resourceGroups", _rg, "providers", ns, leaf, name] ->
+          %{"id" => res_id, "name" => name, "type" => "#{ns}/#{leaf}"}
+
+        _ ->
+          %{}
+      end
+
+    stored =
+      case Store.get(:smalt_resources, String.downcase(res_id)) do
+        {:ok, %{"properties" => props, "location" => loc}}
+        when is_map(props) and is_binary(loc) ->
+          %{"properties" => props, "location" => loc}
+
+        _ ->
+          %{}
+      end
+
+    # merge order: op base → stored record (resource-like properties/
+    # location/tags) → identity enrichment (resource id/name/type wins).
+    op
+    |> Map.merge(stored)
+    |> Map.merge(enrichment)
+  end
+
+  def lro_wire_body(op), do: op
+end

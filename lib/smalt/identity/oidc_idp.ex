@@ -609,3 +609,315 @@ defmodule Smalt.Identity.OidcIdp do
     end
   end
 end
+
+defmodule Smalt.Identity.OidcJwks do
+  @moduledoc """
+  JWKS face for the OIDC IdP: loads the dev RSA key pair
+  (`.smalt/tls/dev-key.pem` / `dev-cert.pem` — same material the SAML IdP
+  uses) and renders a single-key `keys` document (`kty RSA`, `n`, `e`, `kid`,
+  `use sig`, `alg RS256`).
+
+  `kid` is SHA-256 over the DER RSAPublicKey, base64url unpadded. Key
+  material is loaded lazily and cached in `:persistent_term` (same law as
+  `Smalt.Security.ReceiptSigner` and `Smalt.Identity.SamlIdp`).
+  """
+
+  @key_ref {__MODULE__, :key_material}
+
+  @doc """
+  Returns `{:ok, jwk}` — a single JWK map for the dev key — or
+  `{:error, reason}` when the PEM files are missing/unreadable.
+  """
+  @spec jwk() :: %{optional(String.t()) => String.t()} | {:error, term}
+  def jwk do
+    case key_material() do
+      {:ok, material} -> {:ok, material.jwk}
+      error -> error
+    end
+  end
+
+  @doc "Full JWKS document: `%{\"keys\" => [jwk]}`."
+  @spec jwks() :: {:ok, map()} | {:error, term}
+  def jwks do
+    case jwk() do
+      {:ok, jwk} -> {:ok, %{"keys" => [jwk]}}
+      error -> error
+    end
+  end
+
+  @doc """
+  Signs the JWS compact serialization `signing_input` (RSA-SHA256) with the
+  dev private key. Byte-shape mirrors `Smalt.Security.ReceiptSigner.sign/1`
+  but carries `kid` in the header — ReceiptSigner's fixed header
+  (`%{"alg" => "RS256", "typ" => "JWT"}`) has no `kid`, and a JWKS-verifying
+  client needs it.
+  """
+  @spec sign(binary()) :: binary()
+  def sign(signing_input) when is_binary(signing_input) do
+    {:ok, material} = key_material()
+    :public_key.sign(signing_input, :sha256, material.private)
+  end
+
+  @doc "base64url, no padding."
+  @spec b64url(binary()) :: String.t()
+  def b64url(binary), do: Base.url_encode64(binary, padding: false)
+
+  ## Internals
+
+  defp key_material do
+    case :persistent_term.get(@key_ref, :missing) do
+      :missing -> load_and_cache()
+      material -> {:ok, material}
+    end
+  end
+
+  defp load_and_cache do
+    cert_path = Application.get_env(:smalt, :oidc_cert_path, ".smalt/tls/dev-cert.pem")
+    key_path = Application.get_env(:smalt, :oidc_key_path, ".smalt/tls/dev-key.pem")
+
+    with {:ok, cert_pem} <- File.read(cert_path),
+         {:ok, key_pem} <- File.read(key_path),
+         {:ok, private} <- decode_private_key(key_pem),
+         {:ok, cert_der} <- first_cert_der(cert_pem),
+         {:ok, jwk} <- jwk_from_private(private, cert_der) do
+      material = %{private: private, jwk: jwk}
+      :persistent_term.put(@key_ref, material)
+      {:ok, material}
+    end
+  end
+
+  defp decode_private_key(pem) do
+    case :public_key.pem_decode(pem) do
+      [entry | _] ->
+        case :public_key.pem_entry_decode(entry) do
+          {:RSAPrivateKey, _v, n, e, _d, _p, _q, _dp, _dq, _qi, _other} = key
+          when is_integer(n) and is_integer(e) ->
+            {:ok, key}
+
+          other ->
+            # EC or wrapped key: not usable for RS256 here.
+            {:error, {:unsupported_key, elem(other, 0)}}
+        end
+
+      [] ->
+        {:error, :no_pem_entries}
+    end
+  rescue
+    e -> {:error, {:key_decode_failed, Exception.message(e)}}
+  end
+
+  defp first_cert_der(pem) do
+    entries = :public_key.pem_decode(pem)
+
+    case Enum.find(entries, fn {type, _der, _not_encrypted} -> type == :Certificate end) do
+      {_, der, _} ->
+        _ = :public_key.pem_entry_decode({:Certificate, der, :not_encrypted})
+        {:ok, der}
+
+      nil ->
+        {:error, :no_certificate}
+    end
+  rescue
+    e -> {:error, {:cert_decode_failed, Exception.message(e)}}
+  end
+
+  # RSAPrivateKey record: version(1), modulus(2), publicExponent(3) — same
+  # element positions ReceiptSigner.derive_public/1 relies on.
+  defp jwk_from_private(private, cert_der) do
+    n = elem(private, 2)
+    e = elem(private, 3)
+
+    rsa_pub_der = :public_key.der_encode(:RSAPublicKey, {:RSAPublicKey, n, e})
+    kid = Base.url_encode64(:crypto.hash(:sha256, rsa_pub_der), padding: false)
+    _unused = cert_der
+
+    {:ok,
+     %{
+       "kty" => "RSA",
+       "use" => "sig",
+       "alg" => "RS256",
+       "kid" => kid,
+       "n" => b64url(int_to_bytes(n)),
+       "e" => b64url(int_to_bytes(e))
+     }}
+  end
+
+  defp int_to_bytes(int) when int > 0 do
+    int
+    |> :binary.encode_unsigned()
+  end
+
+  defp int_to_bytes(int) when int < 0 do
+    int
+    |> abs()
+    |> :binary.encode_unsigned()
+  end
+end
+
+defmodule Smalt.Identity.OidcCodeStore do
+  @moduledoc """
+  Lazy shadow ETS store for issued-but-unredeemed authorization codes
+  (T05 scope: /authorize lands in a later lane; codes are seeded directly
+  through `insert/2` — court-visible, honest standing).
+
+  The table is created lazily under a :global trans lock and uses
+  `heir: :init` so codes survive the death of the creating process.
+  Single-use is atomic via `:ets.take`.
+
+  Codes expire: each record carries `inserted_at` / `expires_at` (unix
+  seconds; TTL from `config :smalt, :oidc_code_ttl`, default 600). An expired
+  code is indistinguishable from an unknown one on `take/2` / `peek/2`.
+  Every insert lazily sweeps expired rows (bounded per call) and enforces a
+  hard cap (`config :smalt, :oidc_code_max`, default 10_000) by evicting the
+  oldest rows.
+
+  The clock is injectable: `now` may be an integer (unix seconds) or a
+  0-arity fun; default `System.system_time(:second)`.
+  """
+
+  @table :smalt_oidc_codes
+  @default_ttl 600
+  @default_max 10_000
+  @sweep_batch 1_000
+
+  @doc """
+  Seeds an authorization code. `attrs` carries `client_id`, `redirect_uri`,
+  optional `code_challenge` / `code_challenge_method` ("S256" or "plain"),
+  `sub`, `tenant`, `nonce`. `opts`: `:now` (integer | fun), `:ttl`, `:max`.
+  """
+  @spec insert(String.t(), map(), keyword()) :: :ok
+  def insert(code, attrs, opts \\ []) when is_binary(code) and byte_size(code) > 0 do
+    ensure_table()
+    now = resolve_now(Keyword.get(opts, :now))
+    ttl = Keyword.get(opts, :ttl) || Application.get_env(:smalt, :oidc_code_ttl, @default_ttl)
+    max = Keyword.get(opts, :max) || Application.get_env(:smalt, :oidc_code_max, @default_max)
+
+    sweep_expired(now)
+
+    record =
+      attrs
+      |> Map.new(fn {k, v} -> {to_string(k), v} end)
+      |> Map.merge(%{
+        "code" => code,
+        "inserted_at" => now,
+        "expires_at" => now + ttl,
+        "used" => false
+      })
+
+    :ets.insert(@table, {code, record})
+    enforce_cap(max)
+    :ok
+  end
+
+  @doc """
+  Atomically consumes a code (take-and-delete, single-use).
+  Returns `{:ok, record}` or `{:error, :unknown_code}` (also for expired).
+  """
+  @spec take(String.t(), integer() | (-> integer()) | nil) ::
+          {:ok, map()} | {:error, :unknown_code}
+  def take(code, now \\ nil) when is_binary(code) do
+    ensure_table()
+    now = resolve_now(now)
+
+    case :ets.take(@table, code) do
+      [{^code, record}] -> if live?(record, now), do: {:ok, record}, else: {:error, :unknown_code}
+      [] -> {:error, :unknown_code}
+    end
+  end
+
+  @doc """
+  Non-destructive peek (courts and diagnostics; never consumes).
+  """
+  @spec peek(String.t(), integer() | (-> integer()) | nil) ::
+          {:ok, map()} | {:error, :unknown_code}
+  def peek(code, now \\ nil) when is_binary(code) do
+    ensure_table()
+    now = resolve_now(now)
+
+    case :ets.lookup(@table, code) do
+      [{^code, record}] -> if live?(record, now), do: {:ok, record}, else: {:error, :unknown_code}
+      [] -> {:error, :unknown_code}
+    end
+  end
+
+  @doc "Number of stored codes (including not-yet-swept expired rows)."
+  @spec count() :: non_neg_integer()
+  def count do
+    ensure_table()
+    :ets.info(@table, :size)
+  end
+
+  defp live?(%{"expires_at" => exp}, now), do: now < exp
+  defp live?(_record, _now), do: true
+
+  defp resolve_now(nil) do
+    case Application.get_env(:smalt, :oidc_now_fun) do
+      f when is_function(f, 0) -> f.()
+      _ -> System.system_time(:second)
+    end
+  end
+
+  defp resolve_now(n) when is_integer(n), do: n
+  defp resolve_now(f) when is_function(f, 0), do: f.()
+
+  # Bounded lazy sweep: delete up to @sweep_batch expired rows.
+  defp sweep_expired(now) do
+    ms = [{{:_, %{"expires_at" => :"$1"}}, [{:<, :"$1", now}], [true]}]
+
+    case :ets.select(@table, ms |> Enum.map(fn {h, g, _} -> {h, g, [:"$_"]} end), @sweep_batch) do
+      {rows, _cont} -> Enum.each(rows, fn {k, _} -> :ets.delete(@table, k) end)
+      :"$end_of_table" -> :ok
+    end
+  end
+
+  # Hard cap: evict oldest by inserted_at until size <= max.
+  defp enforce_cap(max) do
+    size = :ets.info(@table, :size)
+
+    if size > max do
+      @table
+      |> :ets.tab2list()
+      |> Enum.sort_by(fn {_k, r} -> Map.get(r, "inserted_at", 0) end)
+      |> Enum.take(size - max)
+      |> Enum.each(fn {k, _} -> :ets.delete(@table, k) end)
+    end
+
+    :ok
+  end
+
+  defp ensure_table do
+    if :ets.whereis(@table) == :undefined do
+      create_table()
+    end
+  end
+
+  defp create_table do
+    :global.trans({{__MODULE__, :table_lock}, node()}, fn ->
+      if :ets.whereis(@table) == :undefined do
+        # `{:heir, :init, nil}` (atom shorthand) is refused by erts-17.1
+        # option validation ("invalid options"); the same semantics — heir
+        # to the init process — hold by handing the real pid.
+        opts = [
+          :named_table,
+          :public,
+          :set,
+          {:read_concurrency, true}
+        ]
+
+        opts =
+          case Process.whereis(:init) do
+            init when is_pid(init) -> [{:heir, init, []} | opts]
+            _ -> opts
+          end
+
+        try do
+          :ets.new(@table, opts)
+        rescue
+          ArgumentError -> :ok
+        end
+      end
+    end)
+
+    :ok
+  end
+end

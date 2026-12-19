@@ -211,3 +211,294 @@ defmodule Smalt.Aoq.Transport do
 
   defp refuse(reason), do: {:error, {:transport_refusal, reason}}
 end
+
+defmodule Smalt.Aoq.Listener do
+  @moduledoc """
+  AoQ wire face — datagram ingress (phase-1: Bandit HTTP out, datagram face
+  in).
+
+  A plain process (not a GenServer) that lives in a tail-recursive
+  `:socket.recvmsg` loop on a UDP socket bound to `127.0.0.1` loopback port
+  `cfg[:port]` (`0` = ephemeral, the test contract). Each datagram payload
+  is handed to `Smalt.Aoq.WorkerPool.submit/1` (cfg `:sink` seam defaults
+  to exactly that). The loop's wait is a blocking `:socket` call with a
+  per-call timeout — the runtime schedules the process away while it has
+  nothing to do (no-sleep law: no `Process.sleep` anywhere). An idle
+  deadline (`System.monotonic_time`, reset per frame) lapses into a typed
+  refusal recorded via `refusal/0`; the process then exits `:shutdown` so
+  the supervisor restarts it.
+
+  Readiness: `local_port/0` is the bound port (nil before bind); cfg
+  `:report_to` (pid) additionally receives `{:aoq_listener_bound, port}`
+  directly from the listener process — the race-free per-listener witness.
+
+  Optional scheduler pinning (cfg `:pin`): `nil` → skip, `true` →
+  `Smalt.Aoq.Scheduler.next_core()`, integer → `Scheduler.pin(n)`.
+  """
+
+  @poll_interval 20
+  @default_idle_timeout 30_000
+  @buf_size 2048
+
+  def start_link(cfg) do
+    pid = spawn_link(fn -> init(cfg) end)
+    {:ok, pid}
+  end
+
+  def child_spec(id \\ __MODULE__, cfg) do
+    %{
+      id: id,
+      start: {__MODULE__, :start_link, [cfg]},
+      type: :worker,
+      shutdown: 10_000
+    }
+  end
+
+  @doc """
+  Readiness observable: the bound local port (`nil` before bind, integer
+  in `1..65_535` after).
+  """
+  @spec local_port() :: :inet.port_number() | nil
+  def local_port do
+    :persistent_term.get({__MODULE__, :local_port}, nil)
+  end
+
+  @doc """
+  Typed refusal (`{:transport_refusal, reason}`, same shape as
+  `Smalt.Aoq.Transport`) recorded when the loop gave up; `nil` while live.
+  """
+  @spec refusal() :: {:transport_refusal, term} | nil
+  def refusal do
+    :persistent_term.get({__MODULE__, :refusal}, nil)
+  end
+
+  @doc "Stop the listener process."
+  @spec stop(pid) :: :ok
+  def stop(pid) do
+    Process.exit(pid, :kill)
+    :ok
+  end
+
+  ##
+
+  defp init(cfg) do
+    idle_ms = Keyword.get(cfg, :idle_timeout, @default_idle_timeout)
+    sink = Keyword.get(cfg, :sink, &Smalt.Aoq.WorkerPool.submit/1)
+
+    case bind(cfg) do
+      {:ok, sock, port} ->
+        :persistent_term.put({__MODULE__, :local_port}, port)
+        :persistent_term.put({__MODULE__, :refusal}, nil)
+        pin(Keyword.get(cfg, :pin))
+        case Keyword.get(cfg, :report_to) do
+          nil -> :ok
+          rpid -> send(rpid, {:aoq_listener_bound, port})
+        end
+        loop(sock, sink, idle_ms, deadline(idle_ms))
+
+      {:error, reason} ->
+        :persistent_term.put({__MODULE__, :local_port}, nil)
+        :persistent_term.put({__MODULE__, :refusal}, {:transport_refusal, reason})
+        exit({:listener_bind_refused, reason})
+    end
+  end
+
+  defp bind(cfg) do
+    port = Keyword.fetch!(cfg, :port)
+
+    with {:ok, sock} <- :socket.open(:inet, :dgram, :udp),
+         :ok <- :socket.bind(sock, %{family: :inet, addr: {127, 0, 0, 1}, port: port}) do
+      case :socket.sockname(sock) do
+        {:ok, %{port: bound}} -> {:ok, sock, bound}
+        other -> {:error, other}
+      end
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Tail-recursive recv loop. The wait is a blocking recvmsg with per-call
+  # timeout; `:timeout` re-arms until the monotonic idle deadline lapses,
+  # then refuses typed (SLEEP-CLASS: POLL-STEP — the runtime owns the wait).
+  defp loop(sock, sink, idle_ms, deadline) do
+    case :socket.recvmsg(sock, @buf_size, 0, @poll_interval) do
+      {:ok, %{iov: iovec}} ->
+        payload = iovec |> List.wrap() |> :erlang.iolist_to_binary()
+        handoff(sink, payload)
+        loop(sock, sink, idle_ms, deadline(idle_ms))
+
+      {:error, :timeout} ->
+        if System.monotonic_time(:millisecond) >= deadline do
+          give_up(sock, :recv_timeout)
+        else
+          loop(sock, sink, idle_ms, deadline)
+        end
+
+      {:error, reason} ->
+        give_up(sock, reason)
+
+      other ->
+        give_up(sock, other)
+    end
+  end
+
+  defp handoff(sink, payload) do
+    case sink.(payload) do
+      {:ok, _} -> :ok
+      {:error, reason} -> :logger.warning("AoQ listener handoff refused: ~p", [reason])
+      _ -> :ok
+    end
+  end
+
+  defp give_up(sock, reason) do
+    :socket.close(sock)
+    :persistent_term.put({__MODULE__, :refusal}, {:transport_refusal, reason})
+    exit(:shutdown)
+  end
+
+  # cfg :pin — nil skips, true takes next_core(), integer pins that core.
+  defp pin(nil), do: :ok
+
+  defp pin(true), do: pin(Smalt.Aoq.Scheduler.next_core())
+
+  defp pin(core) when is_integer(core) and core >= 1 do
+    _ = Smalt.Aoq.Scheduler.pin(core)
+    :ok
+  end
+
+  defp deadline(idle_ms), do: System.monotonic_time(:millisecond) + idle_ms
+end
+
+defmodule Smalt.Aoq.Session do
+  @moduledoc """
+  AoQ session: a pinned, tail-recursive recv loop over a CONNECTED
+  `:socket` UDP socket (the per-peer face — aq-architecture-spec §1.3).
+
+  A plain process (not a GenServer). Pinning happens inside the process;
+  the pin witness is the re-pin binding pushed to the owner at init
+  (`{:aoq_session_pinned, core}`) and stored in the process dictionary
+  (readable via `scheduler_id/1` — this OTP build exposes no
+  `scheduler_id` process_info item, so the witness is a re-pin binding,
+  not a process_info read).
+
+  cfg:
+  - `:socket` (required) — connected `:socket` handle
+  - `:owner` (required) — pid receiving `{:aoq_session_frame, payload}`,
+    `{:aoq_session_pinned, core}` (when pinned), `{:aoq_session_done, refusal}`
+  - `:pin` — `nil` skip / `true` -> `Scheduler.next_core()` / integer core
+  - `:handler` — fun/1 over each frame payload (default: send to owner)
+  - `:idle_timeout` — idle deadline ms (default 5_000)
+  """
+
+  @poll_interval 20
+  @default_idle_timeout 5_000
+  @buf_size 2048
+
+  @typedoc "Connected :socket handle (as opened by Smalt.Aoq.Transport.open/3)."
+  @type socket :: :socket.socket()
+
+  def start_link(cfg) when is_list(cfg) do
+    pid = spawn_link(fn -> init(cfg) end)
+    {:ok, pid}
+  end
+
+  @doc """
+  The session's pinned scheduler core — the pin witness. The binding is
+  set inside the process at init (a re-pin returns the prior binding)
+  and stored in the process dictionary; nil when pin: nil.
+  """
+  @spec scheduler_id(pid) :: non_neg_integer() | nil
+  def scheduler_id(pid) do
+    case :erlang.process_info(pid, :dictionary) do
+      {:dictionary, kw} when is_list(kw) ->
+        case List.keyfind(kw, {__MODULE__, :pinned_core}, 0) do
+          {_k, core} -> core
+          nil -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  Fence a decoded frame against the session's bound lease
+  (`Smalt.Aoq.Session.Lease.Fence`). Pure: refusals leave the lease unchanged.
+  """
+  @spec fence(Smalt.Aoq.Session.Lease.Fence.t(), term(), Smalt.Aoq.Frame.t()) ::
+          :ok | {:error, Smalt.Aoq.Session.Lease.Fence.refusal()}
+  def fence(lease, lease_id, frame), do: Smalt.Aoq.Session.Lease.Fence.check(lease, lease_id, frame)
+
+  @doc "Stop the session process."
+  @spec stop(pid) :: :ok
+  def stop(pid) do
+    Process.exit(pid, :kill)
+    :ok
+  end
+
+  ##
+
+  defp init(cfg) do
+    sock = Keyword.fetch!(cfg, :socket)
+    owner = Keyword.fetch!(cfg, :owner)
+    idle_ms = Keyword.get(cfg, :idle_timeout, @default_idle_timeout)
+    handler = Keyword.get(cfg, :handler)
+    handler = handler || fn payload -> send(owner, {:aoq_session_frame, payload}) end
+
+    case pin(Keyword.get(cfg, :pin)) do
+      nil ->
+        loop(sock, owner, handler, idle_ms, deadline(idle_ms))
+
+      core ->
+        Process.put({__MODULE__, :pinned_core}, core)
+        send(owner, {:aoq_session_pinned, core})
+        loop(sock, owner, handler, idle_ms, deadline(idle_ms))
+    end
+  end
+
+  # Tail-recursive recv loop (constant stack under load). The wait is a
+  # blocking recvmsg with per-call timeout; `:timeout` re-arms until the
+  # monotonic idle deadline lapses, then refuses typed
+  # (SLEEP-CLASS: POLL-STEP — the runtime owns the wait).
+  defp loop(sock, owner, handler, idle_ms, deadline) do
+    case :socket.recvmsg(sock, @buf_size, 0, @poll_interval) do
+      {:ok, %{iov: iovec}} ->
+        payload = iovec |> List.wrap() |> :erlang.iolist_to_binary()
+        handler.(payload)
+        loop(sock, owner, handler, idle_ms, deadline(idle_ms))
+
+      {:error, :timeout} ->
+        if System.monotonic_time(:millisecond) >= deadline do
+          done(sock, owner, {:transport_refusal, :recv_timeout})
+        else
+          loop(sock, owner, handler, idle_ms, deadline)
+        end
+
+      {:error, reason} ->
+        done(sock, owner, {:transport_refusal, reason})
+
+      other ->
+        done(sock, owner, {:transport_refusal, other})
+    end
+  end
+
+  defp done(sock, owner, refusal) do
+    _ = :socket.close(sock)
+    send(owner, {:aoq_session_done, refusal})
+    exit(:normal)
+  end
+
+  # cfg :pin — nil skips, true takes next_core(), integer pins that core.
+  defp pin(nil), do: nil
+  defp pin(true), do: do_pin(Smalt.Aoq.Scheduler.next_core())
+  defp pin(core) when is_integer(core) and core >= 1, do: do_pin(core)
+
+  # Set the scheduler binding inside the process; the re-pin returns the
+  # prior binding — the core — which is the pin witness.
+  defp do_pin(core) do
+    _ = :erlang.process_flag(:scheduler, core)
+    :erlang.process_flag(:scheduler, core)
+  end
+
+  defp deadline(idle_ms), do: System.monotonic_time(:millisecond) + idle_ms
+end

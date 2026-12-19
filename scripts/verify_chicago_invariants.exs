@@ -16,7 +16,7 @@ defmodule Smalt.VerifyChicagoInvariants do
   ]
 
   @policy_rel_path "adapters/exposure_lens/generated/exposure_policy.toml"
-  @safe_log_rel_path "lib/smalt/safe_log.ex"
+  @safe_log_rel_path "lib/smalt/safe.ex"
   @cmd_rel_path "lib/smalt/cmd.ex"
 
   def main do

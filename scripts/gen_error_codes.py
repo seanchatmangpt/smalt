@@ -694,10 +694,10 @@ ARM_TUPLE_STATUS = {
 # list; cite = first literal occurrence). Never guess: entries here are
 # backed by the module's @doc + witness.
 ARM_PINNED_ENVELOPES = [
-    # resource_providers.ex invalid_namespace_error/1 — @doc: "400
+    # resources.ex (Smalt.Arm.ResourceProviders) invalid_namespace_error/1 — @doc: "400
     # InvalidResourceNamespace"; witness unknown-namespace leg.
     ("InvalidResourceNamespace", 400,
-     "lib/smalt/arm/resource_providers.ex"),
+     "lib/smalt/arm/resources.ex"),
     # rbac.ex assignment validation — consumer maps to 400 (witness:
     # unknown roledef 400 leg).
     ("RoleDefinitionDoesNotExist", 400,

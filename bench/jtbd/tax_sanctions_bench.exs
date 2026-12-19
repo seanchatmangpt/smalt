@@ -6,11 +6,7 @@ root = Path.expand("../..", __DIR__)
 
 Enum.each(
   [
-    "lib/smalt/taxsanctions/tin_match.ex",
-    "lib/smalt/taxsanctions/backup_withholding.ex",
-    "lib/smalt/taxsanctions/form1099.ex",
-    "lib/smalt/taxsanctions/screening.ex",
-    "lib/smalt/taxsanctions/w8ben_e.ex"
+    "lib/smalt/taxsanctions/compliance.ex"
   ],
   fn rel ->
     Code.compile_file(Path.join(root, rel))
