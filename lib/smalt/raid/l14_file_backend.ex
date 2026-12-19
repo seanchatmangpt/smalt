@@ -349,7 +349,7 @@ defmodule Smalt.Raid.L14FileBackend do
 
   # Best-effort directory fsync; failures (unsupported platform) are ignored.
   defp sync_dir(dir) do
-    case :file.open(String.to_charlist(dir), [:read, :raw]) do
+    case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
       {:ok, fd} ->
         case :file.sync(fd) do
           :ok ->
