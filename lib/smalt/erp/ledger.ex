@@ -13,17 +13,28 @@ defmodule Smalt.Erp.Ledger do
 
   def start_link(_ \\ []), do: Agent.start_link(fn -> %{} end, name: __MODULE__)
 
-  # Unlinked: the ledger must outlive the (request) process that first touches it.
   def ensure_started do
     case Process.whereis(__MODULE__) do
-      nil ->
-        case Agent.start(fn -> %{} end, name: __MODULE__) do
-          {:ok, _} -> :ok
-          {:error, {:already_started, _}} -> :ok
-        end
-
-      _ ->
+      pid when is_pid(pid) ->
         :ok
+
+      nil ->
+        case Process.whereis(Smalt.Supervisor) do
+          pid when is_pid(pid) ->
+            case Supervisor.start_child(Smalt.Supervisor, __MODULE__) do
+              {:ok, _} ->
+                :ok
+
+              {:error, {:already_started, _}} ->
+                :ok
+
+              {:error, reason} ->
+                raise "#{inspect(__MODULE__)} failed to start under Smalt.Supervisor: #{inspect(reason)}"
+            end
+
+          nil ->
+            raise "#{inspect(__MODULE__)} is not running and Smalt.Supervisor is unavailable"
+        end
     end
   end
 

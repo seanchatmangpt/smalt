@@ -264,13 +264,13 @@ defmodule Smalt.EgressRouter.Peers do
       # Named public table; races on first-touch are benign when another
       # caller creates the same table first (ArgumentError), while other
       # failures are logged instead of swallowed.
-      heir =
-        case Process.whereis(:init) do
-          pid when is_pid(pid) -> [{:heir, pid, []}]
-          nil -> []
-        end
-
-      opts = [:named_table, :public, :set, write_concurrency: true] ++ heir
+      opts = [
+        :named_table,
+        :public,
+        :set,
+        {:heir, Process.whereis(:init) || self(), []},
+        write_concurrency: true
+      ]
 
       try do
         :ets.new(@counter_table, opts)
@@ -287,7 +287,7 @@ defmodule Smalt.EgressRouter.Peers do
       catch
         kind, reason ->
           Logger.warning(
-            "egress guard ETS table setup failed: #{kind} #{inspect(reason_class(reason))}"
+            "egress guard ETS table setup failed: #{kind} #{inspect(Smalt.SafeLog.reason_class(reason))}"
           )
 
           :ok
@@ -315,7 +315,7 @@ defmodule Smalt.EgressRouter.Peers do
     catch
       kind, reason ->
         Logger.warning(
-          "egress resource-write EventGrid publish failed: #{kind} #{inspect(reason_class(reason))}"
+          "egress resource-write EventGrid publish failed: #{kind} #{inspect(Smalt.SafeLog.reason_class(reason))}"
         )
 
         :ok
@@ -328,7 +328,7 @@ defmodule Smalt.EgressRouter.Peers do
     catch
       kind, reason ->
         Logger.warning(
-          "egress resource-write QueueStore enqueue failed: #{kind} #{inspect(reason_class(reason))}"
+          "egress resource-write QueueStore enqueue failed: #{kind} #{inspect(Smalt.SafeLog.reason_class(reason))}"
         )
 
         :ok
@@ -369,13 +369,4 @@ defmodule Smalt.EgressRouter.Peers do
     |> :erlang.phash2()
     |> Integer.to_string()
   end
-
-  defp reason_class(%{__struct__: mod}), do: mod
-  defp reason_class(reason) when is_atom(reason), do: reason
-
-  defp reason_class(reason)
-       when is_tuple(reason) and tuple_size(reason) > 0 and is_atom(elem(reason, 0)),
-       do: elem(reason, 0)
-
-  defp reason_class(_), do: :unknown
 end

@@ -104,7 +104,7 @@ defmodule Smalt.GCP.Identity do
       :error
   catch
     kind, reason ->
-      Logger.warning("gcp identity: JWT verify #{kind}: #{safe_reason_class(reason)}")
+      Logger.warning("gcp identity: JWT verify #{kind}: #{Smalt.SafeLog.reason_class(reason)}")
       :error
   end
 
@@ -219,11 +219,6 @@ defmodule Smalt.GCP.Identity do
     opts = Plug.Parsers.init(parsers: [:urlencoded, :json], json_decoder: Jason, pass: ["*/*"])
     {:ok, Plug.Parsers.call(fetch_query_params(conn), opts)}
   end
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 
   defp ensure_body(conn), do: {:ok, fetch_query_params(conn)}
 end

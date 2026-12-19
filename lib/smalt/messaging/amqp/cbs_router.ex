@@ -91,19 +91,26 @@ defmodule Smalt.Amqp.CbsRouter do
     table =
       case opts[:table] do
         nil ->
-          heir_opt =
-            case Process.whereis(:init) do
-              init when is_pid(init) -> [{:heir, init, []}]
-              _ -> []
-            end
-
           try do
-            :ets.new(:smalt_cbs_claims, [:set, :private, keypos: 1] ++ heir_opt)
+            :ets.new(:smalt_cbs_claims, [
+              :set,
+              :private,
+              {:heir, Process.whereis(:init) || self(), []},
+              keypos: 1
+            ])
           rescue
             ArgumentError ->
               case :ets.whereis(:smalt_cbs_claims) do
-                :undefined -> :ets.new(:smalt_cbs_claims, [:set, :private, keypos: 1])
-                tid -> tid
+                :undefined ->
+                  :ets.new(:smalt_cbs_claims, [
+                    :set,
+                    :private,
+                    {:heir, self(), []},
+                    keypos: 1
+                  ])
+
+                tid ->
+                  tid
               end
           end
 

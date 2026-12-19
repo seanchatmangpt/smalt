@@ -453,16 +453,11 @@ defmodule Smalt.Raid.SpotWriter do
 
     :exit, reason ->
       Logger.warning(
-        "Smalt.Raid.SpotWriter.preempted?/1 unexpected exit probing #{url}: #{inspect(safe_reason_class(reason))}"
+        "Smalt.Raid.SpotWriter.preempted?/1 unexpected exit probing #{url}: #{inspect(Smalt.SafeLog.reason_class(reason))}"
       )
 
       false
   end
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 
   @max_backoff_ms 1_000
 

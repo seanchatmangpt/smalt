@@ -418,34 +418,18 @@ defmodule Smalt.Egress.MarketplaceRoutes do
 
   @doc false
   # The creating process is a Bandit request process (dies with the
-  # connection), so the table needs an heir that outlives it. The heir is
-  # spawned only AFTER :ets.new wins the named-table race, so a race loser
-  # (ArgumentError) never leaks a parked heir.
+  # connection), so the table attaches :init as its heir directly at creation
+  # time (no parked spawn to leak on an ArgumentError race).
   def create_table_with_heir do
-    :ets.new(@table, [:set, :named_table, :public, read_concurrency: true])
-    install_heir()
+    :ets.new(@table, [
+      :set,
+      :named_table,
+      :public,
+      {:heir, Process.whereis(:init) || self(), []},
+      read_concurrency: true
+    ])
   rescue
     ArgumentError -> :ok
-  end
-
-  defp install_heir do
-    heir =
-      spawn(fn ->
-        # Parked ETS heir: blocks on messages, not a clock. The only message
-        # it ever receives is the one-shot ETS-TRANSFER on owner death; it
-        # stays in the mailbox and the heir keeps owning the table.
-        receive do
-          :__never__ -> :ok
-        end
-      end)
-
-    try do
-      :ets.setopts(@table, {:heir, heir, nil})
-    rescue
-      e ->
-        Process.exit(heir, :kill)
-        reraise e, __STACKTRACE__
-    end
   end
 
   defp bearer(conn) do

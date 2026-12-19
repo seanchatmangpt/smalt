@@ -249,19 +249,28 @@ defmodule ExposureLens.DossierServer do
   def handle_call({:review, _}, _from, state),
     do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
 
-  def handle_call({:seal, channels}, _from, %__MODULE__{phase: :REVIEWED} = state)
-      when is_list(channels) do
-    with :ok <-
-           RoleFence.validate_three_roles(
-             state.original_signatory,
-             state.reviewing_executive,
-             state.assurance_principal
-           ),
+  def handle_call(
+        {:seal, channels},
+        _from,
+        %__MODULE__{
+          phase: :REVIEWED,
+          original_signatory: orig,
+          reviewing_executive: exec,
+          assurance_principal: assurance
+        } = state
+      )
+      when is_list(channels) and channels != [] and is_binary(orig) and is_binary(exec) and
+             is_binary(assurance) do
+    with :ok <- authorize_seal(state),
          :ok <-
            Enum.reduce_while(channels, :ok, fn c, :ok ->
-             case DisclosureSealer.verify_no_vault_leak(c) do
-               :ok -> {:cont, :ok}
-               err -> {:halt, err}
+             if is_map(c) do
+               case DisclosureSealer.verify_no_vault_leak(c) do
+                 :ok -> {:cont, :ok}
+                 err -> {:halt, err}
+               end
+             else
+               {:halt, {:error, {0xEA07, :invalid_channel_list}}}
              end
            end),
          {:ok, digest} <- DisclosureSealer.verify_cross_channel_lock(channels) do
@@ -278,8 +287,12 @@ defmodule ExposureLens.DossierServer do
     end
   end
 
+  def handle_call({:seal, channels}, _from, %__MODULE__{phase: :REVIEWED} = state)
+      when not is_list(channels) or channels == [],
+      do: {:reply, {:error, {0xEA07, :invalid_channel_list}}, state}
+
   def handle_call({:seal, _}, _from, %__MODULE__{phase: :REVIEWED} = state),
-    do: {:reply, {:error, {0xEA07, :invalid_channel_list}}, state}
+    do: {:reply, {:error, {0xE541, :unauthorized_seal_roles}}, state}
 
   def handle_call({:seal, _}, _from, state),
     do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
@@ -304,6 +317,14 @@ defmodule ExposureLens.DossierServer do
     do: {:reply, {:error, {0xE546, :invalid_epoch_or_phase}}, state}
 
   # ── Persistence Helpers ─────────────────────────────────────────────────────
+  defp authorize_seal(%__MODULE__{
+         original_signatory: orig,
+         reviewing_executive: exec,
+         assurance_principal: assurance
+       }) do
+    RoleFence.validate_three_roles(orig, exec, assurance)
+  end
+
   defp do_hold(ref, state) do
     next =
       state

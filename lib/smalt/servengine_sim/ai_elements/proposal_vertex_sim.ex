@@ -250,7 +250,7 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
         require Logger
 
         Logger.warning(
-          "proposal refine adapter misconfigured: reason_class=#{inspect(safe_reason_class(reason))}"
+          "proposal refine adapter misconfigured: reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
         )
 
         send_json(conn, 503, %{
@@ -537,9 +537,4 @@ defmodule Smalt.ServengineSim.AiElements.ProposalVertexSim do
 
   defp collect_check(errors, true, _reason), do: errors
   defp collect_check(errors, false, reason), do: [reason | errors]
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 end

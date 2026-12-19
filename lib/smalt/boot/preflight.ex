@@ -53,7 +53,7 @@ defmodule Smalt.Boot.Preflight.AttachTelemetry do
     catch
       kind, reason ->
         Logger.warning(
-          "Smalt.Boot.Preflight.AttachTelemetry failed (continuing boot): #{inspect({kind, reason_class(reason)})}"
+          "Smalt.Boot.Preflight.AttachTelemetry failed (continuing boot): #{inspect({kind, Smalt.SafeLog.reason_class(reason)})}"
         )
 
         {:ok, :attached}
@@ -62,16 +62,6 @@ defmodule Smalt.Boot.Preflight.AttachTelemetry do
 
   @impl true
   def compensate(_reason, _arguments, _context, _options), do: :ok
-
-  defp reason_class(reason) when is_atom(reason), do: reason
-  defp reason_class(reason) when is_struct(reason), do: reason.__struct__
-
-  defp reason_class(tuple) when is_tuple(tuple) and tuple_size(tuple) > 0 do
-    tag = elem(tuple, 0)
-    if is_atom(tag), do: tag, else: :tuple
-  end
-
-  defp reason_class(_), do: :other
 end
 
 defmodule Smalt.Boot.Preflight do

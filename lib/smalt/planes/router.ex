@@ -61,7 +61,23 @@ defmodule Smalt.Planes.Router do
 
   @twilio_store_name __MODULE__.TwilioStore
 
-  @doc "Lazily started shared Twilio store, used when `twilio: [store:]` is absent."
+  @doc false
+  def start_twilio_store_link do
+    Agent.start_link(
+      fn -> %{numbers: [], messages: [], calls: [], events: []} end,
+      name: @twilio_store_name
+    )
+  end
+
+  @doc "Child spec for the supervised shared Twilio store Agent."
+  def twilio_store_child_spec do
+    %{
+      id: @twilio_store_name,
+      start: {__MODULE__, :start_twilio_store_link, []}
+    }
+  end
+
+  @doc "Supervised shared Twilio store, used when `twilio: [store:]` is absent."
   def twilio_store do
     case Process.whereis(@twilio_store_name) do
       pid when is_pid(pid) -> pid
@@ -69,15 +85,22 @@ defmodule Smalt.Planes.Router do
     end
   end
 
-  # Intentionally unlinked: called from the Plug request path (Twilio.call/2),
-  # so the shared store must outlive the first HTTP request process.
   defp start_twilio_store do
-    case Agent.start(
-           fn -> %{numbers: [], messages: [], calls: [], events: []} end,
-           name: @twilio_store_name
-         ) do
-      {:ok, pid} -> pid
-      {:error, {:already_started, pid}} -> pid
+    case Process.whereis(Smalt.Supervisor) do
+      pid when is_pid(pid) ->
+        case Supervisor.start_child(Smalt.Supervisor, twilio_store_child_spec()) do
+          {:ok, pid} ->
+            pid
+
+          {:error, {:already_started, pid}} ->
+            pid
+
+          {:error, reason} ->
+            raise "#{inspect(@twilio_store_name)} failed to start under Smalt.Supervisor: #{inspect(reason)}"
+        end
+
+      nil ->
+        raise "#{inspect(@twilio_store_name)} is not running and Smalt.Supervisor is unavailable"
     end
   end
 

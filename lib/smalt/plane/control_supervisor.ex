@@ -91,7 +91,7 @@ defmodule Smalt.Plane.ControlSupervisor do
         # list` is not a legal guard over a runtime list (Elixir 1.19 raises
         # ArgumentError at compile). Same semantics via Enum.member?.
         # prepend FIRST: Store tables must exist before the control plane serves
-        if Enum.member?(list, :data), do: [], else: [Smalt.Store]
+        if Enum.any?([:data, :aoq], &Enum.member?(list, &1)), do: [], else: [Smalt.Store]
 
       _ ->
         [Smalt.Store]

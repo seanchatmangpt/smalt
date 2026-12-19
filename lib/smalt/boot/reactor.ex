@@ -83,7 +83,14 @@ defmodule Smalt.Boot.Reactor.BuildChildren do
 
     head =
       plane_specs ++
-        [Smalt.Apim, Smalt.Telemetry.RollingCounters, Smalt.Monitor.Metrics] ++
+        [
+          Smalt.Erp.Ledger,
+          Smalt.H06.AwsMl.State,
+          Smalt.Planes.Router.twilio_store_child_spec(),
+          Smalt.Apim,
+          Smalt.Telemetry.RollingCounters,
+          Smalt.Monitor.Metrics
+        ] ++
         Smalt.Application.gcp_children() ++ Smalt.Application.aws_children()
 
     rest =

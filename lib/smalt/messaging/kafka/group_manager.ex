@@ -332,7 +332,7 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
         catch
           kind, reason ->
             Logger.warning(
-              "[kafka] offset journal commit failed for #{group}/#{topic}/#{p}: #{kind} #{inspect(safe_reason_class(reason))}"
+              "[kafka] offset journal commit failed for #{group}/#{topic}/#{p}: #{kind} #{inspect(Smalt.SafeLog.reason_class(reason))}"
             )
         end
       end
@@ -872,9 +872,4 @@ defmodule Smalt.Messaging.Kafka.GroupManager do
       end
     end
   end
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 end

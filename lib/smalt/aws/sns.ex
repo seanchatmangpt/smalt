@@ -106,7 +106,7 @@ defmodule Smalt.AWS.SNS do
                 Logger.warning("SNS fan-out delivery failed for #{sub_arn}: #{e.__struct__}")
             catch
               kind, reason ->
-                Logger.warning("SNS fan-out delivery failed for #{sub_arn}: #{kind} #{safe_reason_class(reason)}")
+                Logger.warning("SNS fan-out delivery failed for #{sub_arn}: #{kind} #{Smalt.SafeLog.reason_class(reason)}")
             end
           end
 
@@ -180,11 +180,6 @@ defmodule Smalt.AWS.SNS do
   defp rule?(%{"anything-but" => x}, v), do: v not in List.wrap(x)
   defp rule?(x, v) when is_binary(x), do: x == v
   defp rule?(_, _), do: false
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 
   defp uuid do
     <<a::32, b::16, c::16, d::16, e::48>> = :crypto.strong_rand_bytes(16)

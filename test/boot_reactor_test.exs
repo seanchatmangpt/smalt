@@ -43,7 +43,14 @@ defmodule Smalt.BootReactorTest do
       end
 
     @all_planes ++
-      [Smalt.Apim, Smalt.Telemetry.RollingCounters, Smalt.Monitor.Metrics] ++
+      [
+        Smalt.Erp.Ledger,
+        Smalt.H06.AwsMl.State,
+        Smalt.Planes.Router.twilio_store_child_spec(),
+        Smalt.Apim,
+        Smalt.Telemetry.RollingCounters,
+        Smalt.Monitor.Metrics
+      ] ++
       App.gcp_children() ++
       App.aws_children() ++
       mcp_tail ++

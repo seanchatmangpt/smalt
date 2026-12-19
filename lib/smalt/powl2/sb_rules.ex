@@ -159,12 +159,8 @@ defmodule Smalt.Powl2.ServiceBusRuleManager do
   # heir a crash or exit of the owner (or its linking starter) silently wiped
   # rule + DLQ state; now the tables re-parent to :init and survive.
   def init(:ok) do
-    heir = Process.whereis(:init) || self()
-
-    :ok = ensure_table(@table, [:set, :named_table, :public, read_concurrency: true, heir: heir])
-
-    :ok =
-      ensure_table(@dlq, [:ordered_set, :named_table, :public, read_concurrency: true, heir: heir])
+    :ok = ensure_table(@table, [:set, :named_table, :public, read_concurrency: true])
+    :ok = ensure_table(@dlq, [:ordered_set, :named_table, :public, read_concurrency: true])
 
     {:ok, %{}}
   end
@@ -185,7 +181,7 @@ defmodule Smalt.Powl2.ServiceBusRuleManager do
   defp ensure_table(name, opts) do
     case :ets.info(name, :owner) do
       :undefined ->
-        _ = :ets.new(name, opts)
+        _ = :ets.new(name, [{:heir, Process.whereis(:init) || self(), []} | opts])
         :ok
 
       owner when owner == self() ->
@@ -212,7 +208,7 @@ defmodule Smalt.Powl2.ServiceBusRuleManager do
         end
 
         if :ets.info(name) != :undefined, do: _ = :ets.delete(name)
-        _ = :ets.new(name, opts)
+        _ = :ets.new(name, [{:heir, Process.whereis(:init) || self(), []} | opts])
         :ok
     end
   end

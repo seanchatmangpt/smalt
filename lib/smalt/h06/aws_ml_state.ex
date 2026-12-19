@@ -1,23 +1,43 @@
 defmodule Smalt.H06.AwsMl.State do
   @moduledoc """
-  Lazily-started Agent holding AWS ML plane state: Transcribe jobs and
+  Supervised Agent holding AWS ML plane state: Transcribe jobs and
   vocabularies, Rekognition liveness sessions, and the logical clock `seq`.
-  Started unlinked on first use (no application.ex edit needed); `reset/0`
-  restores the pristine state (vocabularies re-seeded from `Smalt.H06.Vocab`).
+  `reset/0` restores the pristine state (vocabularies re-seeded from
+  `Smalt.H06.Vocab`).
   """
+  use Agent
+
   alias Smalt.H06.Vocab
+
+  def start_link(_opts \\ []), do: Agent.start_link(&init_state/0, name: __MODULE__)
 
   def init_state do
     vocabs = Map.new(Vocab.default_vocabularies(), fn n -> {n, %{"VocabularyName" => n, "LanguageCode" => "en-US", "VocabularyState" => "READY", "LastModifiedTime" => Vocab.logical_clock_base() + 0.0}} end)
     %{seq: 0, jobs: %{}, vocabs: vocabs, sessions: %{}}
   end
 
-  # Intentionally unlinked: lazily initialized from caller/request paths without
-  # an application.ex child spec, so it must outlive the first caller process.
   defp ensure do
-    case Agent.start(fn -> init_state() end, name: __MODULE__) do
-      {:ok, _} -> :ok
-      {:error, {:already_started, _}} -> :ok
+    case Process.whereis(__MODULE__) do
+      pid when is_pid(pid) ->
+        :ok
+
+      nil ->
+        case Process.whereis(Smalt.Supervisor) do
+          pid when is_pid(pid) ->
+            case Supervisor.start_child(Smalt.Supervisor, __MODULE__) do
+              {:ok, _} ->
+                :ok
+
+              {:error, {:already_started, _}} ->
+                :ok
+
+              {:error, reason} ->
+                raise "#{inspect(__MODULE__)} failed to start under Smalt.Supervisor: #{inspect(reason)}"
+            end
+
+          nil ->
+            raise "#{inspect(__MODULE__)} is not running and Smalt.Supervisor is unavailable"
+        end
     end
   end
 

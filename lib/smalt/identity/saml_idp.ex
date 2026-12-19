@@ -223,7 +223,7 @@ defmodule Smalt.Identity.SamlIdp do
         else
           Logger.warning(
             "saml_idp safe_inflate failed unexpectedly: class=#{inspect(e.__struct__)} " <>
-              "original=#{inspect(safe_reason_class(e.original))} input_bytes=#{safe_byte_size(raw)}"
+              "original=#{inspect(Smalt.SafeLog.reason_class(e.original))} input_bytes=#{safe_byte_size(raw)}"
           )
 
           nil
@@ -239,7 +239,7 @@ defmodule Smalt.Identity.SamlIdp do
     catch
       kind, reason ->
         Logger.warning(
-          "saml_idp safe_inflate caught unexpected #{kind}: class=#{inspect(safe_reason_class(reason))} " <>
+          "saml_idp safe_inflate caught unexpected #{kind}: class=#{inspect(Smalt.SafeLog.reason_class(reason))} " <>
             "input_bytes=#{safe_byte_size(raw)}"
         )
 
@@ -251,11 +251,6 @@ defmodule Smalt.Identity.SamlIdp do
 
   defp safe_byte_size(bin) when is_binary(bin), do: byte_size(bin)
   defp safe_byte_size(_), do: 0
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 
   defp inflate_loop(z, {status, out}, size, acc) do
     size = size + IO.iodata_length(out)

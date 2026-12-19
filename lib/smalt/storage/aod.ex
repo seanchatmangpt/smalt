@@ -589,7 +589,7 @@ defmodule Smalt.Storage.AOD do
 
   @doc false
   def sync_dir(dir) when is_binary(dir) do
-    case :file.open(String.to_charlist(dir), [:read, :raw]) do
+    case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
       {:ok, fd} ->
         sync_res = :file.sync(fd)
         close_res = :file.close(fd)

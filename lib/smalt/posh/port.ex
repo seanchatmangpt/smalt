@@ -71,7 +71,7 @@ defmodule Smalt.Posh.Port do
 
       :exit, reason ->
         Logger.warning(
-          "Smalt.Posh.Port.stop/1 unexpected exit for #{inspect(server)}: reason_class=#{inspect(safe_reason_class(reason))}"
+          "Smalt.Posh.Port.stop/1 unexpected exit for #{inspect(server)}: reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
         )
 
         :ok
@@ -253,9 +253,4 @@ defmodule Smalt.Posh.Port do
   end
 
   defp hash(bin), do: bin |> :erlang.md5() |> Base.encode16(case: :lower)
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 end

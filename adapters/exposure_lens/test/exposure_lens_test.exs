@@ -547,6 +547,30 @@ defmodule ExposureLensTest do
       assert DossierServer.get_state(srv).lease_epoch == 4
     end
 
+    test "negative control: raw GenServer.call({:seal, %{}}) fails closed with zero epoch advance" do
+      {:ok, srv} =
+        DossierServer.start_link(
+          dossier_id: "d-seal-neg-1",
+          original_signatory: "sig-001",
+          worm_parity_verified: true,
+          gdpr_art28_receipt_verified: true,
+          key_exportable_verified: true,
+          idp_fallback_tested: true
+        )
+
+      # In :OPEN phase, raw {:seal, %{}} is refused with zero epoch advance
+      assert {:error, {0xE546, :invalid_epoch_or_phase}} = GenServer.call(srv, {:seal, %{}})
+      assert DossierServer.get_state(srv).lease_epoch == 0
+      assert DossierServer.get_state(srv).phase == :OPEN
+
+      # In :REVIEWED phase, raw {:seal, %{}} and empty list are refused with zero epoch advance
+      assert {:ok, 1} = DossierServer.complete_review(srv, clean_review_attrs())
+      assert {:error, {0xEA07, :invalid_channel_list}} = GenServer.call(srv, {:seal, %{}})
+      assert {:error, {0xEA07, :invalid_channel_list}} = GenServer.call(srv, {:seal, []})
+      assert DossierServer.get_state(srv).lease_epoch == 1
+      assert DossierServer.get_state(srv).phase == :REVIEWED
+    end
+
     test "stores all three MeteringTap origin counters in a single atomic ETS tuple" do
       table = :"tap_atomic_#{System.unique_integer([:positive])}"
 

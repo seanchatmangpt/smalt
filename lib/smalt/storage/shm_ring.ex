@@ -149,7 +149,7 @@ defmodule Smalt.Storage.ShmRing do
 
         :exit, reason ->
           Logger.warning(
-            "ShmRing.stop exited unexpectedly: #{inspect(safe_reason_class(reason))}"
+            "ShmRing.stop exited unexpectedly: #{inspect(Smalt.SafeLog.reason_class(reason))}"
           )
 
           :ok
@@ -407,16 +407,11 @@ defmodule Smalt.Storage.ShmRing do
   catch
     kind, reason ->
       Logger.warning(
-        "Smalt.Storage.ShmRing failed to close port: kind=#{inspect(kind)} reason_class=#{inspect(safe_reason_class(reason))}"
+        "Smalt.Storage.ShmRing failed to close port: kind=#{inspect(kind)} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))}"
       )
 
       :ok
   end
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 
   defp writable_dir?(dir) do
     probe = Path.join(dir, ".smalt_shm_probe_#{System.unique_integer([:positive])}")

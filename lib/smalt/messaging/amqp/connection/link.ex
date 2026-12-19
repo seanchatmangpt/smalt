@@ -794,7 +794,7 @@ defmodule Smalt.Amqp.Connection.Link do
 
                   {:ok, %{state | links: Map.delete(state.links, {old_ch, old_handle})}}
                 else
-                  send(old_pid, {:eh_epoch_evict, old_ch, old_handle, evict_error})
+                  send(old_pid, {:eh_epoch_evict, old_ch, old_handle, old_epoch, evict_error})
                   {:ok, state}
                 end
 

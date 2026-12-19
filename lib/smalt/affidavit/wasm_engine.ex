@@ -217,6 +217,8 @@ defmodule Smalt.Affidavit.WasmEngine do
 
   @max_payload 16_777_216
   @ctrt_bytes 352
+  @default_seal_lease_ttl_ms 5_000
+  @max_seal_lease_ttl_ms 60_000
 
   @doc """
   RAW CTRT path (dual-path seam: the JSON-binary seam is
@@ -257,7 +259,10 @@ defmodule Smalt.Affidavit.WasmEngine do
     else
       if Process.whereis(__MODULE__) do
         try do
-          GenServer.call(__MODULE__, {:seal, delta, tariff, modality, lease})
+          with {:ok, cap} <-
+                 GenServer.call(__MODULE__, {:issue_seal_lease, @default_seal_lease_ttl_ms}) do
+            GenServer.call(__MODULE__, {:seal, cap, delta, tariff, modality, lease})
+          end
         catch
           :exit, {:timeout, _} -> {:error, :engine_busy}
           :exit, _ -> @engine_unavailable
@@ -405,7 +410,7 @@ defmodule Smalt.Affidavit.WasmEngine do
          {:ok, memory} <- Wasmex.memory(instance),
          :ok <- initialize_if_present(instance, module),
          {:ok, [@expected_abi_version]} <- Wasmex.call_function(instance, "af_abi_version", []) do
-      {:ok, %{instance: instance, store: store, memory: memory, path: path}}
+      {:ok, %{instance: instance, store: store, memory: memory, path: path, seal_leases: %{}}}
     else
       {:ok, [bad_version]} ->
         {:stop, {:abi_version_mismatch, bad_version}}
@@ -434,9 +439,68 @@ defmodule Smalt.Affidavit.WasmEngine do
     {:reply, run_request(request, state), state}
   end
 
+  # ANTI-LLM-AUTH-009 (Option B): issue a pid-bound, single-use, expiring
+  # capability reference for {:seal, cap, delta, tariff, modality, lease}.
+  def handle_call({:issue_seal_lease, ttl_ms}, {caller_pid, _}, state)
+      when is_integer(ttl_ms) and ttl_ms > 0 and ttl_ms <= @max_seal_lease_ttl_ms do
+    cap = make_ref()
+    mon_ref = Process.monitor(caller_pid)
+    expires_at = System.monotonic_time(:millisecond) + ttl_ms
+
+    leases =
+      Map.put(state.seal_leases, cap, %{
+        pid: caller_pid,
+        mon_ref: mon_ref,
+        expires_at: expires_at
+      })
+
+    {:reply, {:ok, cap}, %{state | seal_leases: leases}}
+  end
+
+  def handle_call({:issue_seal_lease, _ttl_ms}, _from, state) do
+    {:reply, {:error, :unauthorized_seal}, state}
+  end
+
+  def handle_call({:seal, cap, delta, tariff, modality, lease}, {caller_pid, _}, state)
+      when is_reference(cap) do
+    case Map.pop(state.seal_leases, cap) do
+      {%{pid: pid, mon_ref: mon_ref, expires_at: expires_at}, rest} ->
+        Process.demonitor(mon_ref, [:flush])
+        state = %{state | seal_leases: rest}
+        now = System.monotonic_time(:millisecond)
+
+        cond do
+          pid != caller_pid or now > expires_at ->
+            {:reply, {:error, :unauthorized_seal}, state}
+
+          is_binary(delta) and byte_size(delta) > @max_payload ->
+            {:reply, {:error, :payload_too_large}, state}
+
+          not (is_binary(delta) and is_integer(tariff) and tariff >= 0 and
+                   tariff <= 0xFFFFFFFFFFFFFFFF and modality in [1, 2]) ->
+            {:reply, {:error, :unauthorized_seal}, state}
+
+          true ->
+            {:reply, run_seal(delta, tariff, modality, lease, state), state}
+        end
+
+      {nil, _rest} ->
+        {:reply, {:error, :unauthorized_seal}, state}
+    end
+  end
+
+  def handle_call({:seal, _cap, _delta, _tariff, _modality, _lease}, _from, state) do
+    {:reply, {:error, :unauthorized_seal}, state}
+  end
+
+  def handle_call({:seal, _delta, _tariff, _modality, _lease}, _from, state) do
+    {:reply, {:error, :unauthorized_seal}, state}
+  end
+
   @impl true
-  def handle_call({:seal, delta, tariff, modality, lease}, _from, state) do
-    {:reply, run_seal(delta, tariff, modality, lease, state), state}
+  def handle_info({:DOWN, mon_ref, :process, _pid, _reason}, state) do
+    leases = Map.reject(state.seal_leases, fn {_cap, %{mon_ref: ref}} -> ref == mon_ref end)
+    {:noreply, %{state | seal_leases: leases}}
   end
 
   @impl true
@@ -453,7 +517,7 @@ defmodule Smalt.Affidavit.WasmEngine do
 
         :exit, reason ->
           Logger.warning(
-            "Smalt.Affidavit.WasmEngine unexpected exit stopping instance #{inspect(instance)}: #{inspect(safe_reason_class(reason))}"
+            "Smalt.Affidavit.WasmEngine unexpected exit stopping instance #{inspect(instance)}: #{inspect(Smalt.SafeLog.reason_class(reason))}"
           )
 
           :ok
@@ -802,9 +866,4 @@ defmodule Smalt.Affidavit.WasmEngine do
       "unverified_blake3_host"
     end
   end
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 end

@@ -353,8 +353,13 @@ defmodule Smalt.Cluster do
              {{__MODULE__, :init_minted_table}, self()},
              fn ->
                if :ets.info(@minted_table) == :undefined do
-                 :ets.new(@minted_table, [:set, :named_table, :public, read_concurrency: true])
-                 install_minted_heir()
+                 :ets.new(@minted_table, [
+                   :set,
+                   :named_table,
+                   :public,
+                   {:heir, Process.whereis(:init) || self(), []},
+                   read_concurrency: true
+                 ])
                end
 
                :ok
@@ -368,23 +373,6 @@ defmodule Smalt.Cluster do
         :ok ->
           :ok
       end
-    end
-  end
-
-  defp install_minted_heir do
-    heir =
-      spawn(fn ->
-        receive do
-          :__never__ -> :ok
-        end
-      end)
-
-    try do
-      :ets.setopts(@minted_table, {:heir, heir, nil})
-    rescue
-      e ->
-        Process.exit(heir, :kill)
-        reraise e, __STACKTRACE__
     end
   end
 

@@ -1520,7 +1520,7 @@ defmodule Smalt.EgressRouter do
 
         other ->
           Logger.error(
-            "list_keys/0 returned unexpected shape: #{inspect(refusal_class(other))}"
+            "list_keys/0 returned unexpected shape: #{inspect(Smalt.SafeLog.reason_class(other))}"
           )
 
           send_json(conn, 500, %{"error" => %{"code" => "InternalError"}})
@@ -2299,7 +2299,7 @@ defmodule Smalt.EgressRouter do
       kind, reason ->
         Logger.error(
           "kv change event publish failed (kv write unaffected): " <>
-            "eventType=#{event_type} key=#{inspect(event[:data][:key])} #{kind}=#{inspect(safe_reason_class(reason))}"
+            "eventType=#{event_type} key=#{inspect(event[:data][:key])} #{kind}=#{inspect(Smalt.SafeLog.reason_class(reason))}"
         )
     end
 
@@ -3561,17 +3561,4 @@ defmodule Smalt.EgressRouter do
   match "/dbs/:db/colls/:coll/docs", via: [:put, :patch, :delete] do
     method_not_allowed(conn, "GET, POST")
   end
-
-  defp refusal_class(%{__struct__: mod}), do: mod
-
-  defp refusal_class(t) when is_tuple(t) and tuple_size(t) > 0 and is_atom(elem(t, 0)),
-    do: elem(t, 0)
-
-  defp refusal_class(a) when is_atom(a), do: a
-  defp refusal_class(m) when is_map(m), do: :map
-  defp refusal_class(l) when is_list(l), do: :list
-  defp refusal_class(b) when is_binary(b), do: :binary
-  defp refusal_class(_), do: :other
-
-  defp safe_reason_class(reason), do: refusal_class(reason)
 end

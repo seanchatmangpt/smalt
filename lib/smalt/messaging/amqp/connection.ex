@@ -393,7 +393,7 @@ defmodule Smalt.Amqp.Connection do
         catch
           :exit, reason ->
             Logger.warning(
-              "[amqp-conn] session_release exited during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{inspect(safe_reason_class(reason))}"
+              "[amqp-conn] session_release exited during terminate for #{inspect(link[:address])}/#{inspect(link[:session_id])}: #{inspect(Smalt.SafeLog.reason_class(reason))}"
             )
         end
       end
@@ -409,7 +409,7 @@ defmodule Smalt.Amqp.Connection do
         catch
           :exit, reason ->
             Logger.warning(
-              "[amqp-conn] eh_epoch_release exited during terminate for #{inspect(link[:address])}: #{inspect(safe_reason_class(reason))}"
+              "[amqp-conn] eh_epoch_release exited during terminate for #{inspect(link[:address])}: #{inspect(Smalt.SafeLog.reason_class(reason))}"
             )
         end
       end
@@ -732,11 +732,6 @@ defmodule Smalt.Amqp.Connection do
     close_with_error(state, condition, description)
     %{state | halted: true}
   end
-
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
 
   def plain({:symbol, s}) when is_binary(s), do: s
   def plain(s) when is_binary(s), do: s

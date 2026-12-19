@@ -170,11 +170,6 @@ defmodule Smalt.Telemetry.OcelEmitter do
     end
   end
 
-  defp safe_reason_class(%{__struct__: mod}), do: mod
-  defp safe_reason_class({tag, _}) when is_atom(tag), do: tag
-  defp safe_reason_class(tag) when is_atom(tag), do: tag
-  defp safe_reason_class(_), do: :unknown
-
   defp append(event, objects) do
     event = %{
       event
@@ -192,7 +187,7 @@ defmodule Smalt.Telemetry.OcelEmitter do
         {:error, reason} = err ->
           Logger.error(
             "Smalt.Telemetry.OcelEmitter: sink append failed " <>
-              "(type=#{event["type"]} id=#{event["id"]} reason_class=#{inspect(safe_reason_class(reason))})"
+              "(type=#{event["type"]} id=#{event["id"]} reason_class=#{inspect(Smalt.SafeLog.reason_class(reason))})"
           )
 
           err
