@@ -1,0 +1,67 @@
+@prefix aoq:   <urn:oid:1.3.6.1.4.1.0.20.20261221.1#> .
+@prefix owl:   <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:   <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov:  <http://www.w3.org/ns/prov#> .
+@prefix sh:    <http://www.w3.org/ns/shacl#> .
+@prefix odrl:  <http://www.w3.org/ns/odrl/2/> .
+@prefix qudt:  <http://qudt.org/schema/qudt/> .
+@prefix unit:  <http://qudt.org/vocab/unit/> .
+
+# DCAT = false (no dcat: prefix, no dcat:Dataset/Catalog terms)
+# Zero non-CalVer aliases, zero private HTTP IRIs
+
+<urn:oid:1.3.6.1.4.1.0.20.20261221.1>
+    a owl:Ontology ;
+    rdfs:label "Smalt AoQ Wire Ontology (v26.12.21)"@en ;
+    owl:versionIRI <urn:oid:1.3.6.1.4.1.0.20.20261221.1> ;
+    owl:versionInfo "26.12.21" ;
+    aoq:dcatEnabled false ;
+    aoq:kemAlgorithm "ML-KEM-1024" ;
+    aoq:kemStandard "FIPS-203" ;
+    aoq:prefixBytes "192"^^xsd:integer ;
+    aoq:calverBcdHex "0x26122100" ;
+    aoq:calverPattern "^[0-9]{2}\\.[0-9]{2}\\.[0-9]{2}$" .
+
+aoq:FramePrefix a owl:Class ; rdfs:subClassOf prov:Entity .
+aoq:KeyCapsule  a owl:Class ; rdfs:subClassOf prov:Entity .
+
+aoq:KeySize1024
+    a qudt:QuantityValue ;
+    qudt:numericValue "1568"^^xsd:integer ;
+    qudt:unit unit:BYTE ;
+    rdfs:comment "ML-KEM-1024 EK/CT size in bytes (FIPS 203)."@en .
+
+aoq:Cnsa2NssPolicy
+    a odrl:Policy ;
+    odrl:permission [
+        a odrl:Permission ;
+        odrl:action odrl:read ;
+        odrl:target aoq:FramePrefix ;
+        odrl:constraint [
+            a odrl:Constraint ;
+            odrl:leftOperand aoq:kemAlgorithm ;
+            odrl:operator odrl:eq ;
+            odrl:rightOperand "ML-KEM-1024"
+        ]
+    ] .
+
+aoq:OntologyShape
+    a sh:NodeShape ;
+    sh:targetNode <urn:oid:1.3.6.1.4.1.0.20.20261221.1> ;
+    sh:property [
+        sh:path owl:versionInfo ;
+        sh:hasValue "26.12.21" ;
+        sh:minCount 1 ; sh:maxCount 1
+    ] ;
+    sh:property [
+        sh:path aoq:dcatEnabled ;
+        sh:hasValue false ;
+        sh:minCount 1 ; sh:maxCount 1
+    ] ;
+    sh:property [
+        sh:path aoq:kemAlgorithm ;
+        sh:hasValue "ML-KEM-1024" ;
+        sh:minCount 1 ; sh:maxCount 1
+    ] .
