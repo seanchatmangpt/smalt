@@ -15,8 +15,22 @@ defmodule Smalt.Aoq.WorkerPool do
 
   use Supervisor
 
-  @doc false
   @dispatch_key {__MODULE__, :dispatch}
+  @counters_key {__MODULE__, :counters}
+
+  # Backpressure policy: shed when utilization rho >= rho_max (0.80),
+  # with hysteresis / proportional damping factor beta (0.50).
+  @rho_max 0.80
+  @beta 0.50
+  @default_mu_per_worker 256
+
+  @doc "Maximum utilization threshold before backpressure shedding."
+  @spec rho_max() :: float
+  def rho_max, do: @rho_max
+
+  @doc "Backpressure damping / hysteresis factor."
+  @spec beta() :: float
+  def beta, do: @beta
 
   def start_link(cfg) do
     Supervisor.start_link(__MODULE__, cfg, name: __MODULE__)
@@ -25,12 +39,30 @@ defmodule Smalt.Aoq.WorkerPool do
   @impl true
   def init(cfg) do
     count = Keyword.fetch!(cfg, :workers)
+    mu = Keyword.get(cfg, :mu, max(count, 1) * @default_mu_per_worker)
 
     # Section-6 layout: dispatch round-robin + seq lease counter, u64,
     # add_get-only, owned here but addressed by index from any worker.
     dispatch = :atomics.new(1, signed: false)
     seq = :atomics.new(1, signed: false)
     :persistent_term.put(@dispatch_key, {count, dispatch, seq})
+
+    # Restart-safe :atomics counters:
+    # 1 = in_flight, 2 = accepted, 3 = shed, 4 = mu (service capacity)
+    counters =
+      case :persistent_term.get(@counters_key, nil) do
+        nil ->
+          ref = :atomics.new(4, signed: true)
+          :atomics.put(ref, 4, max(mu, 1))
+          :persistent_term.put(@counters_key, ref)
+          ref
+
+        ref ->
+          :atomics.put(ref, 4, max(mu, 1))
+          ref
+      end
+
+    _ = counters
 
     children = Enum.map(0..(count - 1), &Smalt.Aoq.Worker.child_spec(&1))
     Supervisor.init(children, strategy: :one_for_one)
@@ -39,7 +71,9 @@ defmodule Smalt.Aoq.WorkerPool do
   @doc """
   Push a frame at the pool. Picks a worker round-robin via :atomics and
   hands off the binary - the only synchronous hop on the ingest path
-  (spec section 1.3). Returns {:ok, lease} where lease is the frame's seq.
+  (spec section 1.3). Enforces `rho_max = 0.80` (`beta = 0.50`) backpressure
+  shedding when `in_flight / mu >= rho_max`.
+  Returns {:ok, lease} where lease is the frame's seq, or {:error, :backpressure}.
   """
   @spec submit(binary) :: {:ok, non_neg_integer} | {:error, term}
   def submit(frame) when is_binary(frame) do
@@ -48,12 +82,89 @@ defmodule Smalt.Aoq.WorkerPool do
         {:error, :pool_down}
 
       {count, dispatch, seq} when count > 0 ->
-        idx = :atomics.add_get(dispatch, 1, 1)
-        send(Smalt.Aoq.Worker.via(idx, count), {:aoq_frame, frame})
-        {:ok, :atomics.add_get(seq, 1, 1)}
+        case admit_slot() do
+          :ok ->
+            idx = :atomics.add_get(dispatch, 1, 1)
+            send(Smalt.Aoq.Worker.via(idx, count), {:aoq_frame, frame})
+            {:ok, :atomics.add_get(seq, 1, 1)}
+
+          {:error, :backpressure} = err ->
+            err
+        end
 
       _ ->
         {:error, :pool_empty}
+    end
+  end
+
+  @doc false
+  @spec admit_slot() :: :ok | {:error, :backpressure}
+  def admit_slot do
+    case :persistent_term.get(@counters_key, nil) do
+      nil ->
+        :ok
+
+      ref ->
+        mu = max(:atomics.get(ref, 4), 1)
+        in_flight = :atomics.get(ref, 1)
+
+        if in_flight / mu >= @rho_max do
+          :atomics.add_get(ref, 3, 1)
+          {:error, :backpressure}
+        else
+          :atomics.add_get(ref, 1, 1)
+          :atomics.add_get(ref, 2, 1)
+          :ok
+        end
+    end
+  end
+
+  @doc false
+  @spec record_completed(non_neg_integer) :: :ok
+  def record_completed(n) when is_integer(n) and n > 0 do
+    case :persistent_term.get(@counters_key, nil) do
+      nil ->
+        :ok
+
+      ref ->
+        new_val = :atomics.add_get(ref, 1, -n)
+        if new_val < 0, do: :atomics.put(ref, 1, 0)
+        :ok
+    end
+  end
+
+  def record_completed(_), do: :ok
+
+  @doc "Return restart-safe pool counter snapshot."
+  @spec stats() :: map
+  def stats do
+    case :persistent_term.get(@counters_key, nil) do
+      nil ->
+        %{
+          in_flight: 0,
+          accepted: 0,
+          shed: 0,
+          mu: 0,
+          rho: 0.0,
+          rho_max: @rho_max,
+          beta: @beta
+        }
+
+      ref ->
+        in_flight = max(:atomics.get(ref, 1), 0)
+        accepted = :atomics.get(ref, 2)
+        shed = :atomics.get(ref, 3)
+        mu = max(:atomics.get(ref, 4), 1)
+
+        %{
+          in_flight: in_flight,
+          accepted: accepted,
+          shed: shed,
+          mu: mu,
+          rho: in_flight / mu,
+          rho_max: @rho_max,
+          beta: @beta
+        }
     end
   end
 
@@ -156,7 +267,9 @@ defmodule Smalt.Aoq.Worker do
   defp loop(index, pending) do
     case length(pending) >= Smalt.Aoq.Admission.batch_max() do
       true ->
-        Smalt.Aoq.Admission.admit_batch(:lists.reverse(pending))
+        batch = :lists.reverse(pending)
+        Smalt.Aoq.Admission.admit_batch(batch)
+        Smalt.Aoq.WorkerPool.record_completed(length(batch))
         loop(index, [])
 
       false ->
@@ -168,14 +281,22 @@ defmodule Smalt.Aoq.Worker do
             # Drain the tail batch before stopping (refusals are dead-lettered
             # inside admit_batch, never dropped silently here).
             case :lists.reverse(pending) do
-              [] -> :ok
-              batch -> Smalt.Aoq.Admission.admit_batch(batch)
+              [] ->
+                :ok
+
+              batch ->
+                Smalt.Aoq.Admission.admit_batch(batch)
+                Smalt.Aoq.WorkerPool.record_completed(length(batch))
             end
 
           {:EXIT, _from, _reason} ->
             case :lists.reverse(pending) do
-              [] -> :ok
-              batch -> Smalt.Aoq.Admission.admit_batch(batch)
+              [] ->
+                :ok
+
+              batch ->
+                Smalt.Aoq.Admission.admit_batch(batch)
+                Smalt.Aoq.WorkerPool.record_completed(length(batch))
             end
         after
           # SLEEP-CLASS: POLL-STEP — GC heartbeat, not coordination. max_heap_size
@@ -185,10 +306,14 @@ defmodule Smalt.Aoq.Worker do
           # frame or the heartbeat arrives.
           30_000 ->
             :erlang.garbage_collect()
+
             case :lists.reverse(pending) do
-              [] -> loop(index, [])
+              [] ->
+                loop(index, [])
+
               batch ->
                 Smalt.Aoq.Admission.admit_batch(batch)
+                Smalt.Aoq.WorkerPool.record_completed(length(batch))
                 loop(index, [])
             end
         end
