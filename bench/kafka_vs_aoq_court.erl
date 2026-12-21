@@ -47,6 +47,8 @@
 -define(PAYLOAD, 256).
 -define(ACK_TIMEOUT, 5000).
 -define(DRAIN_TIMEOUT, 60000).
+-define(AOQ_INFLIGHT_MAX, 512).
+-define(AOQ_INFLIGHT_LOW, 256).
 -define(R_LOW, 2.0).
 -define(R_HIGH_AUTHORED, 200.0).
 %% CALIBRATION (typed measured-then-fenced, L59 receipt): the first
@@ -320,14 +322,21 @@ aoq_round(AS, _APort, N) ->
     Start = atomics:get(Seq, 1),
     Target = Start + N,
     T0 = erlang:monotonic_time(native),
-    ok = aoq_loop(AS, Seq, N),
+    ok = aoq_loop(AS, Seq, Start, 0, N),
     ok = wait_drain(Seq, Target, ?DRAIN_TIMEOUT),
     {N, erlang:monotonic_time(native) - T0}.
 
-aoq_loop(_AS, _Seq, 0) -> ok;
-aoq_loop(AS, Seq, K) ->
-    ok = socket:send(AS, frame_iolist(atomics:get(Seq, 1))),
-    aoq_loop(AS, Seq, K - 1).
+aoq_loop(_AS, _Seq, _Start, _Sent, 0) -> ok;
+aoq_loop(AS, Seq, Start, Sent, K) ->
+    Cur = atomics:get(Seq, 1),
+    case (Start + Sent) - Cur >= ?AOQ_INFLIGHT_MAX of
+        true ->
+            ok = wait_drain(Seq, Start + Sent - ?AOQ_INFLIGHT_LOW, ?DRAIN_TIMEOUT),
+            aoq_loop(AS, Seq, Start, Sent, K);
+        false ->
+            ok = socket:send(AS, frame_iolist(Cur)),
+            aoq_loop(AS, Seq, Start, Sent + 1, K - 1)
+    end.
 
 aoq_op(AS, _APort) ->
     {Count, _D, Seq} = dispatch(),

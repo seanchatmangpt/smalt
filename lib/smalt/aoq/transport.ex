@@ -316,9 +316,11 @@ defmodule Smalt.Aoq.Listener do
 
   defp bind(cfg) do
     port = Keyword.fetch!(cfg, :port)
+    rcvbuf = Keyword.get(cfg, :rcvbuf, 4_194_304)
 
     case :socket.open(:inet, :dgram, :udp) do
       {:ok, sock} ->
+        _ = :socket.setopt(sock, {:socket, :rcvbuf}, rcvbuf)
         case :socket.bind(sock, %{family: :inet, addr: {127, 0, 0, 1}, port: port}) do
           :ok ->
             case :socket.sockname(sock) do
