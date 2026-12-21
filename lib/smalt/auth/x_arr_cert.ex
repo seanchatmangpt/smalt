@@ -221,14 +221,26 @@ defmodule Smalt.Auth.XArrCert do
         _ -> {:refuse, 401, "InvalidAuthenticationToken", "MalformedClientCertificate"}
       end
     rescue
-      %MatchError{term: {:error, {:asn1, _}}} ->
-        {:refuse, 401, "InvalidAuthenticationToken", "MalformedClientCertificate"}
+      e in [MatchError] ->
+        case e do
+          %MatchError{term: {:error, {:asn1, _}}} ->
+            {:refuse, 401, "InvalidAuthenticationToken", "MalformedClientCertificate"}
 
-      %ErlangError{original: {:asn1, _}} ->
-        {:refuse, 401, "InvalidAuthenticationToken", "MalformedClientCertificate"}
+          _ ->
+            reraise e, __STACKTRACE__
+        end
 
-      %ErlangError{original: {:error, {:asn1, _}}} ->
-        {:refuse, 401, "InvalidAuthenticationToken", "MalformedClientCertificate"}
+      e in [ErlangError] ->
+        case e do
+          %ErlangError{original: {:asn1, _}} ->
+            {:refuse, 401, "InvalidAuthenticationToken", "MalformedClientCertificate"}
+
+          %ErlangError{original: {:error, {:asn1, _}}} ->
+            {:refuse, 401, "InvalidAuthenticationToken", "MalformedClientCertificate"}
+
+          _ ->
+            reraise e, __STACKTRACE__
+        end
     catch
       :error, {:asn1, _} ->
         {:refuse, 401, "InvalidAuthenticationToken", "MalformedClientCertificate"}
