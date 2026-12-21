@@ -6,11 +6,11 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PINNED_SHA="be036aad19ffb08d0ddf2b8d6685543032ed8b6c"
 PINNED_PYTHON="/opt/homebrew/bin/python3.13"
-PINNED_LEAN="/Users/sac/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean"
-PINNED_LAKE="/Users/sac/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lake"
+PINNED_LEAN="/Users/sac/.elan/toolchains/leanprover--lean4---v4.37.1/bin/lean"
+PINNED_LAKE="/Users/sac/.elan/toolchains/leanprover--lean4---v4.37.1/bin/lake"
 PINNED_GLAW="/Users/sac/.local/bin/glaw"
 PINNED_PYTHON_VER="Python 3.13.11"
-PINNED_LEAN_VER="4.36.0"
+PINNED_LEAN_VER="4.37.1"
 PINNED_GLAW_VER="26.9.1"
 
 HERMETIC_ENV=(

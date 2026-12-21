@@ -73,7 +73,7 @@ defmodule Smalt.Aoq.WorkerPool do
   hands off the binary - the only synchronous hop on the ingest path
   (spec section 1.3). Enforces `rho_max = 0.80` (`beta = 0.50`) backpressure
   shedding when `in_flight / mu >= rho_max`.
-  Returns {:ok, lease} where lease is the frame's seq, or {:error, :backpressure}.
+  Returns {:ok, lease} where lease is the frame's seq, or {:error, {0xE210, :backpressure}}.
   """
   @spec submit(binary) :: {:ok, non_neg_integer} | {:error, term}
   def submit(frame) when is_binary(frame) do
@@ -88,7 +88,7 @@ defmodule Smalt.Aoq.WorkerPool do
             send(Smalt.Aoq.Worker.via(idx, count), {:aoq_frame, frame})
             {:ok, :atomics.add_get(seq, 1, 1)}
 
-          {:error, :backpressure} = err ->
+          {:error, {0xE210, :backpressure}} = err ->
             err
         end
 
@@ -98,7 +98,7 @@ defmodule Smalt.Aoq.WorkerPool do
   end
 
   @doc false
-  @spec admit_slot() :: :ok | {:error, :backpressure}
+  @spec admit_slot() :: :ok | {:error, {0xE210, :backpressure}}
   def admit_slot do
     case :persistent_term.get(@counters_key, nil) do
       nil ->
@@ -110,7 +110,7 @@ defmodule Smalt.Aoq.WorkerPool do
 
         if in_flight / mu >= @rho_max do
           :atomics.add_get(ref, 3, 1)
-          {:error, :backpressure}
+          {:error, {0xE210, :backpressure}}
         else
           :atomics.add_get(ref, 1, 1)
           :atomics.add_get(ref, 2, 1)
@@ -248,7 +248,7 @@ defmodule Smalt.Aoq.Worker do
   end
 
   @doc "Registered name for worker slot `index`."
-  def registered(index), do: :"#{__MODULE__}.#{index}"
+  def registered(index), do: Module.concat(__MODULE__, "Slot_#{index}")
 
   @doc "Resolve the worker for round-robin slot `idx mod count` by name."
   def via(idx, count), do: registered(rem(idx, count))

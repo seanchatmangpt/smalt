@@ -25,7 +25,7 @@ defmodule Smalt.Aoq.WorkerPoolBackpressureTest do
       end
 
     accepted = Enum.count(results, &match?({:ok, _}, &1))
-    shed = Enum.count(results, &(&1 == {:error, :backpressure}))
+    shed = Enum.count(results, &(&1 == {:error, {0xE210, :backpressure}}))
 
     assert accepted == 8
     assert shed == 4

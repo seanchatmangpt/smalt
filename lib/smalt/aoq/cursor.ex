@@ -296,7 +296,7 @@ defmodule Smalt.Aoq.CursorPersist do
         :telemetry.execute([:smalt, :aoq, :cursor_saturated], %{queue_len: qlen}, %{})
         :ok
 
-      _ ->
+      nil ->
         :ok
     end
   end

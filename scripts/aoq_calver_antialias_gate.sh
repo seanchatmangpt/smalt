@@ -15,7 +15,18 @@ if [[ ! -e "$TARGET_DIR" ]]; then
   exit 2
 fi
 
-if grep -rnE --exclude-dir=archive --exclude-dir=.git -- "$PATTERN" "$TARGET_DIR"; then
+# Scoped allowlist: only exclude archive/ (immutable historical records) and .git/.
+# Active code and schemas under TARGET_DIR are scanned fail-closed.
+# Tight per-file/per-line allowlist for immutable wire-magic constants and generated files:
+ALLOWLIST_RE='^(.*)?(rdf_projector\.ex:(21|39|208):|generated_aoq_header_layout\.ex:(5|52|58|62):|frame\.ex:(15|60|73):)'
+# Rationale:
+# - rdf_projector.ex:21,39,208 — canonical v3 wire magic literal "AOQ1" for cimi:frame.magic SHACL contract
+# - generated_aoq_header_layout.ex:5,52,58,62 — ggen-generated twin of ontology.ttl (DO NOT EDIT)
+# - frame.ex:15,60,73 — canonical v3 wire magic 0x414F5131 (LE bytes "1QOA")
+
+MATCHES="$(grep -rnE --exclude-dir=archive --exclude-dir=.git -- "$PATTERN" "$TARGET_DIR" | grep -vE "$ALLOWLIST_RE" || true)"
+if [[ -n "$MATCHES" ]]; then
+  echo "$MATCHES"
   echo "REQ-CALVER-04 FAIL: forbidden legacy AoQ alias found in $TARGET_DIR" >&2
   exit 1
 fi

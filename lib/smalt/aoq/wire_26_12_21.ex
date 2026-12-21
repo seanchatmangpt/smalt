@@ -139,23 +139,45 @@ defmodule Smalt.Aoq.Wire261221 do
 
   defp gleif_char?(b), do: b in ?A..?Z or b in ?0..?9
 
-  @spec encode(t()) :: binary()
+  @spec encode(t()) :: {:ok, binary()} | {:error, atom()}
   def encode(%__MODULE__{} = h) do
-    <<
-      h.magic::binary-size(4),
-      h.version::binary-size(4),
-      h.sequence::big-unsigned-integer-size(64),
-      h.timestamp::big-unsigned-integer-size(64),
-      h.flags::big-unsigned-integer-size(16),
-      h.kind::big-unsigned-integer-size(16),
-      h.payload_len::big-unsigned-integer-size(32),
-      h.tag::binary-size(4),
-      h.nonce::binary-size(12),
-      h.session_id::binary-size(16),
-      h.sig_block::binary-size(64),
-      h.digest_a::binary-size(32),
-      h.digest_b::binary-size(32)
-    >>
+    cond do
+      h.magic != @magic ->
+        {:error, :invalid_magic}
+
+      h.version != @version ->
+        {:error, :invalid_version}
+
+      h.flags != @profile_cnsa2_nss and h.flags != @profile_eu_nato_hybrid ->
+        {:error, :bad_profile}
+
+      Bitwise.band(h.kind, Bitwise.bnot(@flag_known_mask)) != 0 ->
+        {:error, :unknown_flags}
+
+      h.payload_len > @max_payload ->
+        {:error, :payload_too_large}
+
+      not valid_gleif_elf?(h.tag) ->
+        {:error, :bad_gleif_elf}
+
+      true ->
+        {:ok,
+         <<
+           h.magic::binary-size(4),
+           h.version::binary-size(4),
+           h.sequence::big-unsigned-integer-size(64),
+           h.timestamp::big-unsigned-integer-size(64),
+           h.flags::big-unsigned-integer-size(16),
+           h.kind::big-unsigned-integer-size(16),
+           h.payload_len::big-unsigned-integer-size(32),
+           h.tag::binary-size(4),
+           h.nonce::binary-size(12),
+           h.session_id::binary-size(16),
+           h.sig_block::binary-size(64),
+           h.digest_a::binary-size(32),
+           h.digest_b::binary-size(32)
+         >>}
+    end
   end
 
   @doc """

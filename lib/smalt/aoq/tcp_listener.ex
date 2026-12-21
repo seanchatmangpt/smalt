@@ -1,6 +1,6 @@
 defmodule Smalt.Aoq.TcpListener do
   @moduledoc """
-  GAP-02 TCP-443 AoQ1 ingress — the Zscaler fallback wire face
+  GAP-02 TCP-443 AoQ v26.12.21 ingress — the Zscaler fallback wire face
   (`transport_kind: tcp443_ws_aoq1`).
 
   Where it lives and why: the AoQ plane is BEAM-native (`lib/smalt/aoq/`).
@@ -20,7 +20,7 @@ defmodule Smalt.Aoq.TcpListener do
   `smalt/ingress/` Go package is the wrong layer in this repo.
 
   Wire contract (per binary WebSocket message): exactly ONE 1,350-byte
-  AoQ1 v3 frame. Frame boundaries exist at WebSocket-message granularity,
+  AoQ v26.12.21 frame. Frame boundaries exist at WebSocket-message granularity,
   so the per-frame length law IS enforceable here
   (`Smalt.Aoq.WireLaw.refuse_frame_length/1`); a violating message is
   answered with a typed WS CLOSE and recorded as a refusal.
@@ -248,6 +248,7 @@ defmodule Smalt.Aoq.TcpListener do
       nodelay: true,
       backlog: 32
     ]
+    |> Smalt.TLS.enforce_cnsa2_groups(Keyword.get(opts, :crypto_profile))
   end
 
   # A DER private key carries no type of its own, and :ssl refuses both a bare DER binary
@@ -441,7 +442,7 @@ defmodule Smalt.Aoq.TcpListener do
     end
   end
 
-  # Frame loop: one RFC 6455 message in, exactly one 1,350 B AoQ1 frame out
+  # Frame loop: one RFC 6455 message in, exactly one 1,350 B AoQ v26.12.21 frame out
   # to the sink. Any law violation answers a typed WS CLOSE on the wire.
   defp frame_loop(sock, sink, idle_ms) do
     case read_frame(sock, idle_ms) do
@@ -549,7 +550,7 @@ defmodule Smalt.Aoq.TcpListener do
     mtu = WireLaw.frame_mtu()
 
     if len > mtu do
-      # An AoQ1 binary message can never exceed the 1,350 B frame law; refuse
+      # An AoQ v26.12.21 binary message can never exceed the 1,350 B frame law; refuse
       # WITHOUT reading the declared body (declared-length DoS bound). Short
       # declared lengths still read and are caught by the WireLaw gate on the
       # extracted payload — one law check per value, none duplicated.

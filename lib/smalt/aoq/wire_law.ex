@@ -3,7 +3,7 @@ defmodule Smalt.Aoq.WireLaw do
   GAP-02 TCP-443 constant-rate wire law (pure functions, zero I/O).
 
   Law source: aleph-gap-26.11.30 shared contract + PRD CTQ-G02. Over TCP-443
-  the wire carries exactly ONE 1,350-byte AoQ1 v3 frame per binary WebSocket
+  the wire carries exactly ONE 1,350-byte AoQ v26.12.21 frame per binary WebSocket
   message (or per H2 DATA write), on a fixed tick interval, with chaff frames
   on idle ticks, and the coefficient of variation of frame lengths is exactly
   `0.0` (`wire_cv == 0.000000`).
@@ -65,7 +65,7 @@ defmodule Smalt.Aoq.WireLaw do
   def tcp_ingress_kinds, do: @tcp_ingress_kinds
 
   @doc """
-  Per-frame gate: every AoQ1 frame on the wire is exactly `frame_mtu()`
+  Per-frame gate: every AoQ v26.12.21 frame on the wire is exactly `frame_mtu()`
   bytes. Any other length refuses with the observed size and the law size.
   """
   @spec refuse_frame_length(term()) :: :ok | refusal()
@@ -176,7 +176,7 @@ end
 
 defmodule Smalt.Aoq.Pacer do
   @moduledoc """
-  Deterministic constant-rate AoQ1 emitter: exactly one 1350 B frame per tick; ticks with an
+  Deterministic constant-rate AoQ v26.12.21 emitter: exactly one 1350 B frame per tick; ticks with an
   empty queue emit a DECOY frame (`Smalt.Aoq.DecoyScheduler`).
 
   Two layers:
@@ -347,10 +347,10 @@ end
 
 defmodule Smalt.Aoq.DecoyScheduler do
   @moduledoc """
-  Decoy generation and silent receive-side shunting for the constant-rate AoQ1 pacer.
+  Decoy generation and silent receive-side shunting for the constant-rate AoQ v26.12.21 pacer.
 
   Wire format authority is fmam `bank_06_transport.rs` (`CONST1350` / `DECOY1350`, 1350 B
-  frames: 64 B AoQ1 header, 40 B `AQ13` sub-header with kind/version/payload_len/32 B MAC,
+  frames: 64 B AoQ v26.12.21 header, 40 B `AQ13` sub-header with kind/version/payload_len/32 B MAC,
   payload <= 1246 B, deterministic pad). This module does NOT implement that codec or its
   BLAKE3 MAC: encoding and decoding are delegated to a `Smalt.Aoq.DecoyScheduler.Codec`
   implementation (production: the fmam wafer `0x0601 TransportAoqFrame`; `Smalt.Cgap.Bridge`

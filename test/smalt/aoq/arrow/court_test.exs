@@ -113,11 +113,11 @@ defmodule Smalt.Aoq.Arrow.CourtTest do
 
   # -- tier 3: digest ----------------------------------------------------------
 
-  test "digest is 32 bytes and deterministic" do
+  test "digest is 64 bytes and deterministic" do
     s = Schema.new(:s1, [Schema.field("x", {:timestamp, :millisecond, "UTC"}, false)])
     d1 = Court.digest(s)
     d2 = Court.digest(s)
-    assert byte_size(d1) == 32
+    assert byte_size(d1) == 64
     assert d1 == d2
   end
 

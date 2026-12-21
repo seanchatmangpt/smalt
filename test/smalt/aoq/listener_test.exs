@@ -113,8 +113,7 @@ defmodule Smalt.Aoq.ListenerTest do
     Process.unlink(pid)
 
     assert_eventually(fn -> Listener.refusal() != nil end, timeout: 2_000)
-    assert {:transport_refusal, reason} = Listener.refusal()
-    assert reason != nil
+    assert {:transport_refusal, :eacces} = Listener.refusal()
 
     Process.exit(pid, :kill)
   end
@@ -130,6 +129,6 @@ defmodule Smalt.Aoq.ListenerTest do
     {iolist, _header, _body} = frame()
     {:ok, sock} = Transport.open(@loopback, port, timeout: 1_000)
     assert :ok = Transport.close(sock)
-    assert {:error, {:transport_refusal, _reason}} = Transport.send(sock, iolist)
+    assert {:error, {:transport_refusal, :closed}} = Transport.send(sock, iolist)
   end
 end

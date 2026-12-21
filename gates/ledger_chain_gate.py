@@ -46,7 +46,6 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import blake3_ref  # import-time BLAKE3 KAT: a broken hash law exits nonzero
 import common
 
 ZERO_HASH = "0" * 64
@@ -63,9 +62,9 @@ def link_digest(prev_root_hex, seq, data_hash_hex, sub_ledger_id):
     """Chain-gen-2 Merkle link (byte-exact with LedgerWriter.link_digest/4)."""
     prev_raw = bytes.fromhex(prev_root_hex)
     dh_raw = bytes.fromhex(data_hash_hex)
-    return blake3_ref.blake3_hex(
+    return hashlib.sha512(
         LINK_DOMAIN.encode() + prev_raw + seq.to_bytes(8, "big") + dh_raw
-        + sub_ledger_id.encode())
+        + sub_ledger_id.encode()).hexdigest()
 
 
 def legacy_link(prev_root_hex, data_hash_hex):
@@ -267,9 +266,9 @@ def mutate_fixtures(obs):
             dh = r.get("data_hash", "")
             prev_raw = bytes.fromhex(prev)
             dh_raw = bytes.fromhex(dh)
-            no_seq = blake3_ref.blake3_hex(
+            no_seq = hashlib.sha512(
                 LINK_DOMAIN.encode() + prev_raw + dh_raw
-                + r.get("subLedgerId", "").encode())
+                + r.get("subLedgerId", "").encode()).hexdigest()
             r["merkle_root"] = no_seq
             r["prev_hash"] = prev
             prev = no_seq

@@ -13,7 +13,7 @@ defmodule Smalt.Aoq.Arrow.Court do
        `n ≥ 1`, map keys not nested containers, dictionary index an
        integer type, field names nonempty binaries, no nested
        dictionary, depth cap 32.
-    3. `:digest`   — BLAKE3 over the canonical term form
+    3. `:digest`   — SHA-512 over the canonical term form
        (`:erlang.term_to_binary`); `digest/1` is the re-derivation
        entry point used by the bundle/loader turnstile.
     4. `:registry` — schema ids unique across a registry.
@@ -22,7 +22,6 @@ defmodule Smalt.Aoq.Arrow.Court do
   """
 
   alias Smalt.Aoq.Arrow.Schema
-  alias Smalt.Posh.Blake3
 
   @typedoc "Validation tier."
   @type tier :: :grammar | :semantic | :digest | :registry
@@ -235,11 +234,11 @@ defmodule Smalt.Aoq.Arrow.Court do
 
   # -- tier 3: digest ---------------------------------------------------------
 
-  @typedoc "32-byte BLAKE3 digest over the canonical schema term form."
-  @type schema_digest :: <<_::256>>
+  @typedoc "64-byte SHA-512 digest over the canonical schema term form."
+  @type schema_digest :: <<_::512>>
 
   @doc """
-  Tier 3: BLAKE3 digest over `:erlang.term_to_binary` of the
+  Tier 3: SHA-512 digest over `:erlang.term_to_binary` of the
   domain-separated canonical schema term. Deterministic across nodes
   for identical schemas (atoms are encoded by name, not by ref).
   """
@@ -247,8 +246,8 @@ defmodule Smalt.Aoq.Arrow.Court do
   def digest(%Schema{} = schema) do
     schema
     |> canonical_term()
-    |> :erlang.term_to_binary()
-    |> Blake3.digest()
+    |> :erlang.term_to_binary([:deterministic])
+    |> then(&:crypto.hash(:sha512, &1))
   end
 
   @doc "The domain-separated term the digest is computed over."

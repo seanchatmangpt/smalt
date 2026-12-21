@@ -35,7 +35,6 @@ defmodule Smalt.Security.LedgerWriter do
 
   require Logger
 
-  alias Smalt.Posh.Blake3
   alias Smalt.Security.ReceiptSigner
   alias Smalt.Store
 
@@ -70,10 +69,11 @@ defmodule Smalt.Security.LedgerWriter do
   def link_digest(prev_root, seq, data_hash, sub_ledger_id)
       when is_binary(prev_root) and is_integer(seq) and seq > 0 and
              is_binary(data_hash) and is_binary(sub_ledger_id) do
-    <<prev_raw::binary-32>> = Base.decode16!(prev_root, case: :mixed)
-    <<dh_raw::binary-32>> = Base.decode16!(data_hash, case: :mixed)
+    prev_raw = Base.decode16!(prev_root, case: :mixed)
+    dh_raw = Base.decode16!(data_hash, case: :mixed)
 
-    Blake3.digest_prefixed(
+    :crypto.hash(
+      :sha512,
       @link_domain <>
         prev_raw <>
         <<seq::unsigned-big-integer-size(64)>> <>
@@ -135,8 +135,8 @@ defmodule Smalt.Security.LedgerWriter do
   defp verify_link(2, prev, seq, dh, ledger, root)
        when is_integer(seq) and seq > 0 do
     with true <- is_binary(prev) and is_binary(dh) and is_binary(ledger),
-         {:ok, <<_::binary-32>>} <- Base.decode16(prev, case: :mixed),
-         {:ok, <<_::binary-32>>} <- Base.decode16(dh, case: :mixed) do
+         {:ok, prev_raw} when byte_size(prev_raw) in [32, 64] <- Base.decode16(prev, case: :mixed),
+         {:ok, dh_raw} when byte_size(dh_raw) in [32, 64] <- Base.decode16(dh, case: :mixed) do
       case link_digest(prev, seq, dh, ledger) do
         ^root -> :ok
         other -> {:error, {:link_mismatch, expected: other, got: root}}

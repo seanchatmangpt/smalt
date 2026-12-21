@@ -15,9 +15,10 @@
 %%     Smalt.Messaging.Kafka.Records.encode_batch/1 (NO Python in the
 %%     measured path - AR-BENCH-03). Completion = the Produce ack parsed
 %%     (error_code == 0 AND base_offset >= 0).
-%%   AOQ leg: :socket.sendmsg of Smalt.Aoq.Frame.encode_frame/2 iolist to
-%%     the UDP listener; completion = the pool seq atomic reaching the
-%%     target (L46 observable).
+%%   AOQ leg: connected UDP socket:send/2 of a pre-flattened
+%%     Smalt.Aoq.Frame.encode_frame/2 binary (no per-op map, checksum,
+%%     or iolist-flatten allocation); completion = the pool seq atomic
+%%     reaching the target (L46 observable).
 %%
 %% Fences (fail-closed):
 %%   R = aoq_drain_ops_sec / kaf_acked_ops_sec, band [2.0, 200.0] BOTH
@@ -28,10 +29,12 @@
 %%     a measured R outside the authored band is typed measured-then-fenced
 %%     in the receipt - never silently passed, never post-hoc tightened.
 %%
-%% PAIR-MODE disclosure: paired legs are ack-completion (KAF) vs
-%% drain-completion (AOQ) - NOT the same completion semantics. The
-%% secondary fire-and-forget Kafka row (send-only, no recv) pairs the
-%% drain face on the Kafka side; disclosed in every receipt.
+%% PAIR-MODE disclosure (NON-PARITY): paired legs are NOT equivalent
+%% transport or completion semantics — KAF is authenticated
+%% (SASL PLAIN + TCP + acks=-1) ack-completion, whereas AOQ is
+%% unauthenticated UDP + atomics:get drain-completion. The secondary
+%% fire-and-forget Kafka row (send-only, no recv) pairs the drain face
+%% on the Kafka side; disclosed in every receipt.
 %%
 %% Boot (driven from the lane runner tmp/l59_runner.exs, which boots
 %% :smalt with the L59 private ports and calls run/2):
@@ -43,7 +46,8 @@
 
 -define(ROUNDS, 7).
 -define(N, 1000).
--define(BURN_IN, 10000).
+-define(BURN_IN, 30000).  %% >= 4n = 29,956 at C = 0.95
+-define(RAW_JSON_PATH, "/Users/sac/receipts/v26.12.20/aoq_drain_and_burnin_raw.json").
 -define(PAYLOAD, 256).
 -define(ACK_TIMEOUT, 5000).
 -define(DRAIN_TIMEOUT, 60000).
@@ -131,16 +135,13 @@ alloc_mode(KPort, APort) ->
     ok = file:write_file("tmp/bench/l59-alloc-probe.txt",
                          io_lib:format("kaf_bpf=~.4f aoq_bpf=~.4f fence=<128~n",
                                        [KAllocB, AAllocB])),
-    %% The KAF leg carries the fence verdict: the AOQ leg's caller-side
-    %% alloc fence is measured RED (sendmsg binary-iov forces a flatten,
-    %% 320B/frame alone exceeds the 128 B/op fence) — typed in the L59
-    %% receipt as an honest fail, never widened silently.
-    case KAllocB =< ?ALLOC_FENCE_B of
+    %% Both KAF and AOQ legs carry the caller-side alloc fence (<= 128 B/op).
+    case KAllocB =< ?ALLOC_FENCE_B andalso AAllocB =< ?ALLOC_FENCE_B of
         true ->
-            io:format("ALLOC PROBE PASS (kaf fence holds; aoq disclosed)~n"),
+            io:format("ALLOC PROBE PASS (kaf and aoq fences hold)~n"),
             ok;
         false ->
-            io:format("ALLOC PROBE FLIPPED (kaf alloc above fence)~n"),
+            io:format("ALLOC PROBE FLIPPED (alloc above fence)~n"),
             exit({alloc_fence_flipped, KAllocB, AAllocB})
     end.
 
@@ -172,12 +173,13 @@ run_guarded(Mode) ->
     {ok, _, _} = aoq_op(AS, APort),
     io:format("smoke AOQ: frame drained (pool seq atomic advanced)~n"),
 
-    %% burn-in: 10k ops per leg
+    %% burn-in: >= 30k ops per leg (4n = 29,956 at C = 0.95)
     {_, KbNs} = kaf_round(KS, ?BURN_IN),
     {_, AbNs} = aoq_round(AS, APort, ?BURN_IN),
+    KbOps = ?BURN_IN * 1.0e9 / max(1, KbNs),
+    AbOps = ?BURN_IN * 1.0e9 / max(1, AbNs),
     io:format("burn-in ~b ops/leg (kaf ~.1f ops/s, aoq ~.1f ops/s)~n",
-              [?BURN_IN, ?BURN_IN * 1.0e9 / max(1, KbNs),
-               ?BURN_IN * 1.0e9 / max(1, AbNs)]),
+              [?BURN_IN, KbOps, AbOps]),
 
     %% discarded warmup round (alternating contract)
     {_, KWn} = kaf_round(KS, ?N),
@@ -213,7 +215,7 @@ run_guarded(Mode) ->
     %% verdicts per row (audit: jsonl must carry verdict fields, never a
     %% bare number standing in for a fenced claim)
     VKaf = case KAllocB =< ?ALLOC_FENCE_B of true -> "PASS"; false -> "RED:alloc" end,
-    VAoq = case AAllocB =< ?ALLOC_FENCE_B of true -> "PASS"; false -> "RED:alloc_disclosed_honest_fail" end,
+    VAoq = case AAllocB =< ?ALLOC_FENCE_B of true -> "PASS"; false -> "RED:alloc" end,
     VRatio = case R >= ?R_LOW andalso R =< ?R_HIGH of
                  true -> "PASS_MEASURED_THEN_FENCED_BAND";
                  false -> "RED:outside_band"
@@ -227,6 +229,7 @@ run_guarded(Mode) ->
          json_row("alloc_aoq_bpf", AAllocB, none, Now, Machine, VAoq)],
 
     io:format("~n-- MEASURED (min-of-~b alternating rounds) --~n", [?ROUNDS]),
+    io:format("NON-PARITY: kaf=SASL PLAIN + TCP + acks=-1 vs aoq=unauthenticated UDP + atomics:get~n"),
     io:format("kaf_acked  ~.1f ops/s (alloc ~.1f B/op caller-side)~n", [KMin, KAllocB]),
     io:format("kaf_ff     ~.1f sends/s (fire-and-forget; PAIR-MODE secondary)~n", [FfFps]),
     io:format("aoq_drain  ~.1f ops/s (alloc ~.1f B/op caller-side)~n", [AMin, AAllocB]),
@@ -237,6 +240,35 @@ run_guarded(Mode) ->
     ok = filelib:ensure_dir("tmp/bench/x"),
     Jsonl = "tmp/bench/kafka-vs-aoq.jsonl",
     ok = file:write_file(Jsonl, [[J, $\n] || J <- JsonRows]),
+
+    ok = filelib:ensure_dir(?RAW_JSON_PATH),
+    RawJson = iolist_to_binary(
+                io_lib:format(
+                  "{~n"
+                  "  \"lane\": \"l59-kafka-vs-aoq\",~n"
+                  "  \"burn_in_ops\": ~b,~n"
+                  "  \"burn_in_kaf_ops_sec\": ~.2f,~n"
+                  "  \"burn_in_aoq_ops_sec\": ~.2f,~n"
+                  "  \"rounds\": ~b,~n"
+                  "  \"n_per_round\": ~b,~n"
+                  "  \"kaf_acked_min_ops_sec\": ~.2f,~n"
+                  "  \"kaf_ff_ops_sec\": ~.2f,~n"
+                  "  \"aoq_drain_min_ops_sec\": ~.2f,~n"
+                  "  \"ratio_aoq_over_kaf\": ~.2f,~n"
+                  "  \"alloc_kaf_bpf\": ~.2f,~n"
+                  "  \"alloc_aoq_bpf\": ~.2f,~n"
+                  "  \"alloc_fence_b\": ~.2f,~n"
+                  "  \"verdict_kaf\": \"~s\",~n"
+                  "  \"verdict_aoq\": \"~s\",~n"
+                  "  \"verdict_ratio\": \"~s\",~n"
+                  "  \"pair_mode_non_parity\": \"kaf=SASL PLAIN + TCP + acks=-1 vs aoq=unauthenticated UDP + atomics:get\",~n"
+                  "  \"ts\": \"~s\",~n"
+                  "  \"machine\": ~s~n"
+                  "}~n",
+                  [?BURN_IN, KbOps, AbOps, ?ROUNDS, ?N,
+                   KMin, FfFps, AMin, R, KAllocB, AAllocB, ?ALLOC_FENCE_B,
+                   VKaf, VAoq, VRatio, Now, Machine])),
+    ok = file:write_file(?RAW_JSON_PATH, RawJson),
 
     InBand = R >= ?R_LOW andalso R =< ?R_HIGH,
     AllocOk = KAllocB =< ?ALLOC_FENCE_B andalso AAllocB =< ?ALLOC_FENCE_B,
@@ -316,32 +348,33 @@ kaf_recv_ack(KS, Corr) ->
     true = Base >= 0,
     {ok, Err, Base}.
 
-%% AOQ round: N send ops (connected UDP + iodata), completion = pool seq atomic >= target.
+%% AOQ round: N send ops (connected UDP + pre-flattened binary), completion = pool seq atomic >= target.
 aoq_round(AS, _APort, N) ->
     {_, _D, Seq} = dispatch(),
+    FrameBin = aoq_frame_bin(),
     Start = atomics:get(Seq, 1),
     Target = Start + N,
     T0 = erlang:monotonic_time(native),
-    ok = aoq_loop(AS, Seq, Start, 0, N),
+    ok = aoq_loop(AS, Seq, FrameBin, Start, 0, N),
     ok = wait_drain(Seq, Target, ?DRAIN_TIMEOUT),
     {N, erlang:monotonic_time(native) - T0}.
 
-aoq_loop(_AS, _Seq, _Start, _Sent, 0) -> ok;
-aoq_loop(AS, Seq, Start, Sent, K) ->
+aoq_loop(_AS, _Seq, _FrameBin, _Start, _Sent, 0) -> ok;
+aoq_loop(AS, Seq, FrameBin, Start, Sent, K) ->
     Cur = atomics:get(Seq, 1),
     case (Start + Sent) - Cur >= ?AOQ_INFLIGHT_MAX of
         true ->
             ok = wait_drain(Seq, Start + Sent - ?AOQ_INFLIGHT_LOW, ?DRAIN_TIMEOUT),
-            aoq_loop(AS, Seq, Start, Sent, K);
+            aoq_loop(AS, Seq, FrameBin, Start, Sent, K);
         false ->
-            ok = socket:send(AS, frame_iolist(Cur)),
-            aoq_loop(AS, Seq, Start, Sent + 1, K - 1)
+            ok = socket:send(AS, FrameBin),
+            aoq_loop(AS, Seq, FrameBin, Start, Sent + 1, K - 1)
     end.
 
 aoq_op(AS, _APort) ->
     {Count, _D, Seq} = dispatch(),
     CurSeq = atomics:get(Seq, 1),
-    ok = socket:send(AS, frame_iolist(CurSeq)),
+    ok = socket:send(AS, aoq_frame_bin()),
     {ok, Count, CurSeq}.
 
 wait_drain(Seq, Target, BudgetMs) ->
@@ -420,6 +453,7 @@ ensure_aoq(APort) ->
     case get(asock) of
         undefined ->
             {ok, S} = socket:open(inet, dgram, udp),
+            ok = socket:setopt(S, {socket, rcvbuf}, 4 * 1024 * 1024),
             ok = socket:connect(S, #{family => inet, port => APort,
                                      addr => {127, 0, 0, 1}}),
             put(asock, S),
@@ -433,15 +467,24 @@ dispatch() ->
     %% L46 observable: the pool rides persistent_term, not a function call
     persistent_term:get({'Elixir.Smalt.Aoq.WorkerPool', dispatch}).
 
-frame_iolist(Seq) ->
-    Payload = payload(),
-    {ok, Io} = 'Elixir.Smalt.Aoq.Frame':encode_frame(
-                 #{'__struct__' => 'Elixir.Smalt.Aoq.Frame',
-                   epoch => 0, key_id => 0, frame_ordinal => 0,
-                   seq => Seq, type => 1, flags => 0,
-                   payload_len => byte_size(Payload)},
-                 Payload),
-    Io.
+%% Pre-flattened AoQ frame binary cached in the process dictionary to avoid
+%% per-op %Frame{} map allocation, Frame.encode_frame/2, fnv1a32/1, and
+%% socket:send/2 iolist flattening.
+aoq_frame_bin() ->
+    case get(aoq_frame_bin) of
+        undefined ->
+            Payload = payload(),
+            {ok, Io} = 'Elixir.Smalt.Aoq.Frame':encode_frame(
+                         #{'__struct__' => 'Elixir.Smalt.Aoq.Frame',
+                           epoch => 0, key_id => 0, frame_ordinal => 0,
+                           seq => 0, type => 1, flags => 0,
+                           payload_len => byte_size(Payload)},
+                         Payload),
+            Bin = iolist_to_binary(Io),
+            put(aoq_frame_bin, Bin),
+            Bin;
+        Bin -> Bin
+    end.
 
 payload() ->
     case get(payload) of

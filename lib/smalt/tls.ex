@@ -273,6 +273,58 @@ defmodule Smalt.TLS do
     ]
   end
 
+  # CNSA 2.0 (0x0014 / cnsa2-nss) TLS 1.3 group policy.
+  # OTP 29 :ssl defaults to including :x25519mlkem768, which MUST be excluded
+  # on any 0x0014 path (refusal code 0xE820).
+  @cnsa2_profile_id 0x0014
+  @cnsa2_groups [:secp384r1, :secp521r1]
+
+  @doc """
+  Returns true when the given profile (or `config :smalt, :crypto_profile`) is
+  the `0x0014` (`cnsa2-nss`) profile.
+  """
+  @spec cnsa2_profile?(term()) :: boolean()
+  def cnsa2_profile?(profile \\ nil) do
+    active = if is_nil(profile), do: Application.get_env(:smalt, :crypto_profile), else: profile
+    active in [@cnsa2_profile_id, "0x0014", "cnsa2-nss", :cnsa2_nss]
+  end
+
+  @doc """
+  Approved TLS 1.3 `supported_groups` for the `0x0014` (`cnsa2-nss`) profile.
+  Explicitly excludes OTP 29's default `:x25519mlkem768` hybrid group.
+  """
+  @spec cnsa2_supported_groups() :: [atom()]
+  def cnsa2_supported_groups, do: @cnsa2_groups
+
+  @doc """
+  Enforces the `0x0014` (`cnsa2-nss`) TLS 1.3 group restriction on `:ssl` options.
+
+  When the active profile is `0x0014`:
+  - Raises `ArgumentError` (citing `0xE820`) if `:x25519mlkem768` is explicitly
+    present in `:supported_groups` or `:groups`.
+  - Sets `supported_groups: #{inspect(@cnsa2_groups)}` so OTP 29 `:ssl` does not
+    fall back to its default `:x25519mlkem768` key exchange.
+
+  For non-`0x0014` profiles (e.g. default or `0x0015`), returns `ssl_opts` unchanged.
+  """
+  @spec enforce_cnsa2_groups(keyword(), term()) :: keyword()
+  def enforce_cnsa2_groups(ssl_opts, profile \\ nil) when is_list(ssl_opts) do
+    if cnsa2_profile?(profile) do
+      groups =
+        Keyword.get(ssl_opts, :supported_groups, []) ++
+          Keyword.get(ssl_opts, :groups, [])
+
+      if :x25519mlkem768 in groups do
+        raise ArgumentError,
+              "0xE820: :x25519mlkem768 is forbidden under 0x0014 (cnsa2-nss) TLS 1.3 profile"
+      end
+
+      Keyword.put(ssl_opts, :supported_groups, @cnsa2_groups)
+    else
+      ssl_opts
+    end
+  end
+
   # Version pin seam. Default is TLS 1.3 + 1.2 fallback (IMPL-14F flip,
   # evidence: tls13-unpin-trial.md); `config :smalt, :tls_versions,
   # [:"tlsv1.2"]` restores the R90/D52 1.2-only pin. Dual-cert mode augments
@@ -281,12 +333,16 @@ defmodule Smalt.TLS do
     versions = Application.get_env(:smalt, :tls_versions, [:"tlsv1.3", :"tlsv1.2"])
 
     if :"tlsv1.3" in versions do
-      # IMPL-14 flip: prefer the x25519mlkem768 hybrid KEM on TLS 1.3 legs.
-      # `supported_groups` is a preference list, not a restriction, for the
-      # server; OTP < 29 ssl refuses the mlkem atom, so the preference rides
-      # the same tlsv1.3 branch as the version flip (IMPL-14F) — the 1.2-only
-      # escape hatch below restores the pre-mlkem shape byte-for-byte.
-      [versions: versions, supported_groups: [:x25519mlkem768, :x25519, :secp256r1]]
+      if cnsa2_profile?() do
+        [versions: versions, supported_groups: @cnsa2_groups]
+      else
+        # IMPL-14 flip: prefer the x25519mlkem768 hybrid KEM on TLS 1.3 legs.
+        # `supported_groups` is a preference list, not a restriction, for the
+        # server; OTP < 29 ssl refuses the mlkem atom, so the preference rides
+        # the same tlsv1.3 branch as the version flip (IMPL-14F) — the 1.2-only
+        # escape hatch below restores the pre-mlkem shape byte-for-byte.
+        [versions: versions, supported_groups: [:x25519mlkem768, :x25519, :secp256r1]]
+      end
     else
       ciphers = if dual?, do: ecdsa_ciphers() ++ rsa_ciphers(), else: rsa_ciphers()
       [versions: versions, ciphers: ciphers]

@@ -6,7 +6,7 @@ defmodule Smalt.Aoq.Arrow.Bundle do
 
       {aoq_arrow_bundle, 1}.
       {schema, id, [fields]}.        % fields: [{name, type, nullable, metadata}]
-      {digest, id, <<32 bytes>>}.    % BLAKE3 over the canonical schema term
+      {digest, id, <<64 bytes>>}.    % SHA-512 over the canonical schema term
 
   The magic line `{aoq_arrow_bundle, 1}.` MUST be the first term.
   Fail-closed: a missing file, a consult error, a wrong/missing magic,
@@ -30,7 +30,7 @@ defmodule Smalt.Aoq.Arrow.Bundle do
 
   @doc """
   Decodes the bundle at `path`. Returns
-  `{:ok, %{id => %{schema: %Schema{}, digest: <<_::256>>}}}` or a
+  `{:ok, %{id => %{schema: %Schema{}, digest: <<_::512>>}}}` or a
   typed `{:error, reason}`.
   """
   @spec decode(Path.t()) :: {:ok, %{Schema.schema_id() => entry()}} | {:error, term()}
@@ -79,7 +79,7 @@ defmodule Smalt.Aoq.Arrow.Bundle do
 
   defp records([{tag, id, digest} | rest], schemas, digests) when tag == :digest do
     case digest do
-      <<_::256>> -> records(rest, schemas, Map.put(digests, id, digest))
+      <<_::512>> -> records(rest, schemas, Map.put(digests, id, digest))
       other -> {:error, {:bundle_bad_digest, id, other}}
     end
   end

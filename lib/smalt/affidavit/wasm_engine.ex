@@ -717,8 +717,8 @@ defmodule Smalt.Affidavit.WasmEngine do
   end
 
   # Chatman Invariant gate: the sealed receipt must bind the host inputs.
-  # Structural legs are always checked; the blake3 leg re-derives
-  # blake3(delta) via b3sum and fails closed when b3sum is unavailable.
+  # Structural legs are always checked; the digest leg uses OTP SHA-512
+  # (zero executable BLAKE3 / b3sum).
   defp invariant_gate(ctrt, delta, tariff, modality, _lease) do
     tariff_le = <<tariff::little-unsigned-integer-size(64)>>
 
@@ -729,62 +729,21 @@ defmodule Smalt.Affidavit.WasmEngine do
         binary_part(ctrt, 175, 1) == <<modality>> and
         binary_part(ctrt, 151, 10) == "GAIN_5050" <> <<0>>
 
+    expected = sha512_raw(delta)
+
     cond do
       not structural? ->
         {:error, :invariant_violation}
 
-      blake3_available?() ->
-        case blake3(delta) do
-          raw when is_binary(raw) and byte_size(raw) == 32 ->
-            if Plug.Crypto.secure_compare(raw, binary_part(ctrt, 70, 32)),
-              do: :ok,
-              else: {:error, :invariant_violation}
-
-          _ ->
-            {:error, :invariant_violation}
-        end
+      byte_size(ctrt) >= 134 and Plug.Crypto.secure_compare(expected, binary_part(ctrt, 70, 64)) ->
+        :ok
 
       true ->
         {:error, :invariant_violation}
     end
   end
 
-  defp blake3_available? do
-    not is_nil(System.find_executable("b3sum"))
-  end
-
-  # Lane-608 minimal unblock fix (compile-freeze SLA disclosure): System.cmd/3
-  # has no :input option (stdin feed unsupported); it raised ArgumentError on
-  # every call. Hash via a temp file instead — same blake3 semantics, still
-  # fail-closed (:error on non-zero exit).
-  defp blake3(delta) do
-    with tmp when is_binary(tmp) <- System.tmp_dir(),
-         {:ok, dir} <- make_private_dir(tmp) do
-      try do
-        case write_exclusive_tmp(dir, delta) do
-          {:ok, tmp_file} ->
-            case Smalt.Cmd.run_exit("b3sum", ["--raw", "--", Path.basename(tmp_file)], [cd: dir], 15_000) do
-              {raw, 0} -> raw
-              _ -> :error
-            end
-
-          {:error, _reason} ->
-            :error
-        end
-      rescue
-        e ->
-          Logger.warning(
-            "Smalt.Affidavit.WasmEngine blake3 failed: #{inspect(Smalt.SafeLog.reason_class(e))}"
-          )
-
-          :error
-      after
-        File.rm_rf(dir)
-      end
-    else
-      _ -> :error
-    end
-  end
+  defp sha512_raw(delta) when is_binary(delta), do: :crypto.hash(:sha512, delta)
 
   @doc false
   # Creates a fresh private directory (mode 0o700) under `parent` with a
@@ -870,13 +829,8 @@ defmodule Smalt.Affidavit.WasmEngine do
     e -> {:error, e}
   end
 
-  # pqc_receipt: the blake3 nullifier segment [176..208] when the host
-  # blake3 leg verified; otherwise the unverified marker.
+  # pqc_receipt: full 128-hex lowercase sha512: digest of the sealed CTRT.
   defp pqc_receipt(ctrt) do
-    if blake3_available?() do
-      binary_part(ctrt, 176, 32)
-    else
-      "unverified_blake3_host"
-    end
+    "sha512:" <> Base.encode16(:crypto.hash(:sha512, ctrt), case: :lower)
   end
 end

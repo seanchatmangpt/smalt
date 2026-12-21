@@ -3,19 +3,19 @@ defmodule Smalt.Aoq.Replication.Chain do
   S21 cross-cloud replication chain law (L11 retarget lineage).
 
   Each replicated entry rides an AoQ data frame whose payload is an
-  s21 segment: `<<seq::u64-BE, prev::binary-32, link::binary-32,
+  s21 segment: `<<seq::u64-BE, prev::binary-64, link::binary-64,
   src_len::u16-BE, source_id::binary, body::binary>>`. The link digest is
 
-      BLAKE3("SMALT/S21-REPL/v1" || raw32(prev) || seq::u64-BE ||
-             raw32(blake3(body)) || source_id)
+      SHA-512("SMALT/S21-REPL/v1" || raw64(prev) || seq::u64-BE ||
+              raw64(sha512(body)) || source_id)
 
-  — the L11 `SMALT/AOQ-LINK/v2` shape (domain ‖ raw32(prev) ‖ seq ‖
-  raw32(data_hash) ‖ sub-ledger id) re-domained for the replication
+  — the L11 `SMALT/AOQ-LINK/v2` shape (domain ‖ raw64(prev) ‖ seq ‖
+  raw64(data_hash) ‖ sub-ledger id) re-domained for the replication
   fabric, binding the `s21.src.` source namespace into every link AND
   carrying it on the wire, so a link transplanted from another node
   refuses typed `:source_unbound` before any local re-derivation runs.
 
-  Spoliation law: BLAKE3 chain continuity across nodes must be provable.
+  Spoliation law: SHA-512 chain continuity across nodes must be provable.
   A chain that breaks silently IS spoliation. Every discontinuity —
   sequence gap, prev-hash break, link re-derivation mismatch, frame
   digest failure, or a segment that does not parse as an s21 segment —
@@ -23,10 +23,8 @@ defmodule Smalt.Aoq.Replication.Chain do
   break, and the refusal is never swallowed.
   """
 
-  alias Smalt.Posh.Blake3
-
   @link_domain "SMALT/S21-REPL/v1"
-  @zero :binary.copy(<<0>>, 32)
+  @zero :binary.copy(<<0>>, 64)
 
   @typedoc "Source namespace id, e.g. `\"s21.src.node-a\"`."
   @type source_id :: String.t()
@@ -48,42 +46,43 @@ defmodule Smalt.Aoq.Replication.Chain do
   @spec link_domain() :: String.t()
   def link_domain, do: @link_domain
 
-  @doc "Genesis prev hash (32 zero bytes)."
-  @spec zero() :: <<_::256>>
+  @doc "Genesis prev hash (64 zero bytes)."
+  @spec zero() :: <<_::512>>
   def zero, do: @zero
 
-  @doc "BLAKE3 data hash of a segment body (raw 32 bytes)."
-  @spec data_hash(binary()) :: <<_::256>>
-  def data_hash(body) when is_binary(body), do: Blake3.digest(body)
+  @doc "SHA-512 data hash of a segment body (raw 64 bytes)."
+  @spec data_hash(binary()) :: <<_::512>>
+  def data_hash(body) when is_binary(body), do: :crypto.hash(:sha512, body)
 
   @doc """
-  S21 chain link digest (raw 32 bytes):
+  S21 chain link digest (raw 64 bytes):
 
-      BLAKE3("SMALT/S21-REPL/v1" || raw32(prev) || seq::u64-BE ||
-             raw32(data_hash) || source_id)
+      SHA-512("SMALT/S21-REPL/v1" || raw64(prev) || seq::u64-BE ||
+              raw64(data_hash) || source_id)
 
   `prev` and `data_hash` enter RAW — folding the hex/text form instead is
   the canonical mutant class (same as the L11 hex-fold shim court).
   """
-  @spec link(<<_::256>>, non_neg_integer(), <<_::256>>, source_id()) :: <<_::256>>
+  @spec link(<<_::512>>, non_neg_integer(), <<_::512>>, source_id()) :: <<_::512>>
   def link(prev, seq, data_hash, source_id)
-      when is_binary(prev) and byte_size(prev) == 32 and is_integer(seq) and seq >= 0 and
-             is_binary(data_hash) and byte_size(data_hash) == 32 and is_binary(source_id) do
-    Blake3.digest_prefixed(
-      <<@link_domain::binary, prev::binary-size(32), seq::unsigned-big-integer-size(64),
-        data_hash::binary-size(32), source_id::binary>>
+      when is_binary(prev) and byte_size(prev) == 64 and is_integer(seq) and seq >= 0 and
+             is_binary(data_hash) and byte_size(data_hash) == 64 and is_binary(source_id) do
+    :crypto.hash(
+      :sha512,
+      <<@link_domain::binary, prev::binary-size(64), seq::unsigned-big-integer-size(64),
+        data_hash::binary-size(64), source_id::binary>>
     )
   end
 
   @doc """
   Encodes one s21 segment (the payload of an AoQ data frame):
-  `<<seq::u64-BE, prev::binary-32, link::binary-32, src_len::u16-BE,
+  `<<seq::u64-BE, prev::binary-64, link::binary-64, src_len::u16-BE,
   source_id::binary, body::binary>>` with the link derived under the
   chain law from `prev` and `body`. `body` must be ≥1 byte — an empty
   body admits no data and refuses typed rather than emitting a vacuous
   link.
   """
-  @spec segment(non_neg_integer(), <<_::256>>, binary(), source_id()) ::
+  @spec segment(non_neg_integer(), <<_::512>>, binary(), source_id()) ::
           {:ok, binary()} | {:error, :empty_body}
   def segment(seq, prev, body, source_id)
       when is_integer(seq) and seq >= 0 and is_binary(source_id) do
@@ -95,7 +94,7 @@ defmodule Smalt.Aoq.Replication.Chain do
         link = link(prev, seq, data_hash(body), source_id)
 
         {:ok,
-         <<seq::unsigned-big-integer-size(64), prev::binary-size(32), link::binary-size(32),
+         <<seq::unsigned-big-integer-size(64), prev::binary-size(64), link::binary-size(64),
            byte_size(source_id)::unsigned-big-integer-size(16), source_id::binary, body::binary>>}
     end
   end
@@ -107,10 +106,10 @@ defmodule Smalt.Aoq.Replication.Chain do
   `:malformed_segment`.
   """
   @spec parse(binary()) ::
-          {:ok, {non_neg_integer(), <<_::256>>, <<_::256>>, source_id(), binary()}}
+          {:ok, {non_neg_integer(), <<_::512>>, <<_::512>>, source_id(), binary()}}
           | {:error, :malformed_segment}
   def parse(
-        <<seq::unsigned-big-integer-size(64), prev::binary-size(32), link::binary-size(32),
+        <<seq::unsigned-big-integer-size(64), prev::binary-size(64), link::binary-size(64),
           src_len::unsigned-big-integer-size(16), source_id::binary-size(src_len), body::binary>>
       )
       when byte_size(body) >= 1 do
@@ -163,7 +162,7 @@ defmodule Smalt.Aoq.Replication.Chain do
   (each link IS the next chain root — the L11 root-as-head law).
   """
   @spec advance(%{last_seq: non_neg_integer(), head: binary()}, binary()) ::
-          {:ok, %{last_seq: non_neg_integer(), head: <<_::256>>}}
+          {:ok, %{last_seq: non_neg_integer(), head: <<_::512>>}}
   def advance(%{last_seq: last_seq}, seg) do
     {:ok, {seq, _prev, link, _source_id, _body}} = parse(seg)
 

@@ -320,21 +320,27 @@ defmodule Smalt.Aoq.Listener do
 
     case :socket.open(:inet, :dgram, :udp) do
       {:ok, sock} ->
-        _ = :socket.setopt(sock, {:socket, :rcvbuf}, rcvbuf)
-        case :socket.bind(sock, %{family: :inet, addr: {127, 0, 0, 1}, port: port}) do
+        case :socket.setopt(sock, {:socket, :rcvbuf}, rcvbuf) do
           :ok ->
-            case :socket.sockname(sock) do
-              {:ok, %{port: bound}} ->
-                {:ok, sock, bound}
+            case :socket.bind(sock, %{family: :inet, addr: {127, 0, 0, 1}, port: port}) do
+              :ok ->
+                case :socket.sockname(sock) do
+                  {:ok, %{port: bound}} ->
+                    {:ok, sock, bound}
 
-              other ->
+                  other ->
+                    _ = :socket.close(sock)
+                    {:error, other}
+                end
+
+              {:error, reason} ->
                 _ = :socket.close(sock)
-                {:error, other}
+                {:error, reason}
             end
 
           {:error, reason} ->
             _ = :socket.close(sock)
-            {:error, reason}
+            {:error, {:rcvbuf_setopt_failed, reason}}
         end
 
       {:error, reason} ->

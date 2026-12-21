@@ -30,7 +30,7 @@ HITS="$(grep -rniE \
   | grep -vE "$ALLOWLIST_REGEX" || true)"
 
 if [[ -n "$HITS" ]]; then
-  echo "REQ-NO-BLAKE3 FAIL: forbidden BLAKE3 reference(s) found:" >&2
+  echo "REQ-NO-BLAKE3 FAIL [0xE820]: forbidden BLAKE3 reference(s) found:" >&2
   echo "$HITS" >&2
   exit 1
 fi

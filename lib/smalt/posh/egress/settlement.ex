@@ -2,11 +2,11 @@ defmodule Smalt.Posh.Egress.Settlement do
   @moduledoc """
   Starboard Out settlement (POSH-002).
 
-  @doc: v2 digest = pure-Elixir BLAKE3 (`Smalt.Posh.Blake3`, no NIF/hex dep).
-  The receipt is exactly 32 bytes. Digest input is the cross-language contract
+  @doc: v2 digest = OTP SHA-512 (`:crypto.hash(:sha512, ...)`).
+  The receipt is exactly 64 bytes. Digest input is the cross-language contract
   byte string, no length prefixes, no separators:
 
-      BLAKE3(op_utf8 || u64BE(timestamp_ns) || payload_body)
+      SHA-512(op_utf8 || u64BE(timestamp_ns) || payload_body)
 
   settle/3 computes that digest and appends the receipt to the append-only
   event log (prev-hash chained).
@@ -24,7 +24,7 @@ defmodule Smalt.Posh.Egress.Settlement do
   receipt.
   """
   @spec settle(map(), String.t(), String.t(), keyword()) ::
-          {:ok, %{receipt: <<_::256>>, timestamp_ns: integer(), emitted_at: String.t()}}
+          {:ok, %{receipt: <<_::512>>, timestamp_ns: integer(), emitted_at: String.t()}}
   def settle(delta, node_id, state_root, opts \\ [])
       when is_binary(node_id) and is_binary(state_root) do
     timestamp_ns = Keyword.get_lazy(opts, :timestamp_ns, fn -> System.system_time(:nanosecond) end)
@@ -39,7 +39,7 @@ defmodule Smalt.Posh.Egress.Settlement do
     {:ok, _record} =
       Smalt.Posh.Egress.EventLog.append(Keyword.get(opts, :log_name, Smalt.Posh.Egress.EventLog), %{
         kind: "settlement",
-        receipt: Base.encode16(receipt, case: :lower),
+        receipt: "sha512:" <> Base.encode16(receipt, case: :lower),
         node_id: node_id,
         state_root: state_root,
         timestamp_ns: timestamp_ns,
@@ -56,12 +56,13 @@ defmodule Smalt.Posh.Egress.Settlement do
 
   @doc """
   Pure digest computation (no log side effect). Cross-language contract:
-  `BLAKE3(op_utf8 || <<timestamp_ns::unsigned-big-integer-size(64)>> ||
+  `SHA-512(op_utf8 || <<timestamp_ns::unsigned-big-integer-size(64)>> ||
   payload_body)` — no length prefixes, no separators.
   """
-  @spec digest(String.t(), integer(), binary()) :: <<_::256>>
+  @spec digest(String.t(), integer(), binary()) :: <<_::512>>
   def digest(op, timestamp_ns, payload_body) when is_binary(op) and is_binary(payload_body) do
-    Smalt.Posh.Blake3.digest_prefixed(
+    :crypto.hash(
+      :sha512,
       op <> <<timestamp_ns::unsigned-big-integer-size(64)>> <> payload_body
     )
   end

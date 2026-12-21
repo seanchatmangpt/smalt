@@ -192,7 +192,7 @@ defmodule Smalt.Aoq.PartitionWorker do
   end
 
   @doc "Registered name for ring `ring_id`."
-  def registered(ring_id), do: :"Smalt.Aoq.PartitionWorker.#{ring_id}"
+  def registered(ring_id), do: Module.concat(Smalt.Aoq.PartitionWorker, "Ring_#{ring_id}")
 
   @doc false
   def start_link({ring_id, cursor, sink}) do

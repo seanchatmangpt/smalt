@@ -104,14 +104,16 @@ defmodule Smalt.Aoq.Transport.Selector do
   defp connect_h2(ca_der, {host, port}, name, reason, opts) do
     timeout = Keyword.get(opts, :timeout_ms, 5_000)
 
-    ssl_opts = [
-      :binary,
-      active: false,
-      verify: :verify_peer,
-      cacerts: [ca_der],
-      server_name_indication: String.to_charlist(name),
-      alpn_advertised_protocols: ["h2"]
-    ]
+    ssl_opts =
+      [
+        :binary,
+        active: false,
+        verify: :verify_peer,
+        cacerts: [ca_der],
+        server_name_indication: String.to_charlist(name),
+        alpn_advertised_protocols: ["h2"]
+      ]
+      |> Smalt.TLS.enforce_cnsa2_groups(Keyword.get(opts, :crypto_profile))
 
     with {:ok, socket} <- h2_connect(host, port, ssl_opts, timeout),
          :ok <- check_alpn(socket) do

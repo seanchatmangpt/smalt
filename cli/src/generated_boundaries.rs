@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap_noun_verb::{NounVerbError, Result};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha512};
 
 /// Fully admitted filesystem capability for one generated command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,7 +25,7 @@ pub struct FilesystemBoundarySpec {
     pub replay_mode: &'static str,
 }
 
-/// Atomically create one JSON record and emit a BLAKE3-bound receipt.
+/// Atomically create one JSON record and emit a SHA-512-bound receipt.
 pub fn write_json(spec: FilesystemBoundarySpec, id: &str, value: &Value) -> Result<Value> {
     let root = admitted_root(spec.root)?;
     refuse_symlink_components(&root)?;
@@ -69,11 +70,14 @@ pub fn write_json(spec: FilesystemBoundarySpec, id: &str, value: &Value) -> Resu
     let _ = fs::remove_file(&temporary);
     write_result?;
 
-    let digest = blake3::hash(&bytes).to_hex().to_string();
+    let digest = Sha512::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     Ok(json!({
         "status": "written",
         "path": destination.to_string_lossy(),
-        "blake3": digest,
+        "sha512": format!("sha512:{digest}"),
         "receipt_required": spec.receipt_required,
         "replay_mode": spec.replay_mode,
         "record": value,
