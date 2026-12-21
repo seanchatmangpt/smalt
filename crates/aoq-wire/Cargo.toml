@@ -1,0 +1,11 @@
+[package]
+name = "aoq-wire"
+version = "26.12.21"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+description = "Canonical #![no_std], zero-heap, crypto-free 192 B wire-framing leaf crate for AoQ v26.12.21"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

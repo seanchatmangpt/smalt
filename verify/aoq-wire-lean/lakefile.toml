@@ -1,0 +1,16 @@
+name = "aoq-wire-lean"
+version = "26.12.21"
+defaultTargets = ["AoqWire"]
+
+[[lean_lib]]
+name = "AoqWire"
+roots = [
+  "AoqWire",
+  "AoqWire.Header",
+  "AoqWire.Codec",
+  "AoqWire.CalVer",
+  "AoqWire.Profile",
+  "AoqWire.Nonce",
+  "AoqWire.Envelope",
+  "AoqWire.Audit",
+]
