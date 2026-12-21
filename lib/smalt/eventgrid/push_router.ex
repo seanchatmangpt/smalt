@@ -580,20 +580,32 @@ defmodule Smalt.EventGrid.BlobNotifier do
           etag = List.first(get_resp_header(resp_conn, "etag")) || ""
 
           if acquire_delivery_slot() do
-            case Task.start(fn ->
-                   try do
+            try do
+              case Task.start(fn ->
                      deliver_blob_created(account, container, blob_name, %{
                        content_type: content_type,
                        content_length: content_length,
                        etag: etag,
                        url: blob_url
                      })
-                   after
-                     release_delivery_slot()
-                   end
-                 end) do
-              {:ok, _pid} -> :ok
+                   end) do
+                {:ok, worker_pid} ->
+                  spawn(fn ->
+                    ref = Process.monitor(worker_pid)
+
+                    receive do
+                      {:DOWN, ^ref, :process, ^worker_pid, _reason} ->
+                        release_delivery_slot()
+                    end
+                  end)
+
+                _ ->
+                  release_delivery_slot()
+              end
+            rescue
               _ -> release_delivery_slot()
+            catch
+              _, _ -> release_delivery_slot()
             end
           end
         end
@@ -637,7 +649,11 @@ defmodule Smalt.EventGrid.BlobNotifier do
         :ok
 
       _tid ->
-        :ets.update_counter(@delivery_counter_table, :in_flight, {2, -1, 0, 0}, {:in_flight, 0})
+        try do
+          :ets.update_counter(@delivery_counter_table, :in_flight, {2, -1, 0, 0}, {:in_flight, 0})
+        rescue
+          ArgumentError -> :ok
+        end
     end
 
     :ok

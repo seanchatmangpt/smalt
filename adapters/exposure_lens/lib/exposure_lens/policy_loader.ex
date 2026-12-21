@@ -85,41 +85,79 @@ defmodule ExposureLens.PolicyLoader do
     end
   end
 
-  defp run_cmd_bounded(bin, args, timeout_ms) do
-    caller = self()
-    ref = make_ref()
+  defp run_cmd_bounded(exe, args, timeout_ms) do
+    case try_open_port(exe, args) do
+      {:ok, port} ->
+        deadline = System.monotonic_time(:millisecond) + timeout_ms
+        collect_port_output(port, deadline, [])
 
-    {pid, mon} =
-      spawn_monitor(fn ->
-        result =
-          try do
-            {:ok, System.cmd(bin, args, stderr_to_stdout: false)}
-          rescue
-            e -> {:error, e}
-          end
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
 
-        send(caller, {ref, result})
-      end)
+  defp try_open_port(exe, args) do
+    {:ok,
+     Port.open({:spawn_executable, exe}, [
+       :binary,
+       :exit_status,
+       args: args
+     ])}
+  rescue
+    ErlangError -> {:error, :spawn_failed}
+  end
 
+  defp collect_port_output(port, deadline, acc) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      abort_port(port)
+      {:error, :rapper_timeout}
+    else
+      receive do
+        {^port, {:data, chunk}} ->
+          collect_port_output(port, deadline, [chunk | acc])
+
+        {^port, {:exit_status, status}} ->
+          output = acc |> Enum.reverse() |> IO.iodata_to_binary()
+          {:ok, {output, status}}
+      after
+        remaining ->
+          abort_port(port)
+          {:error, :rapper_timeout}
+      end
+    end
+  end
+
+  defp abort_port(port) do
+    os_pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} when is_integer(pid) -> pid
+        _ -> nil
+      end
+
+    try do
+      Port.close(port)
+    rescue
+      ArgumentError -> :ok
+    end
+
+    if is_integer(os_pid) do
+      try do
+        System.cmd("kill", ["-9", Integer.to_string(os_pid)], stderr_to_stdout: true)
+      rescue
+        ErlangError -> :ok
+      end
+    end
+
+    flush_port_messages(port)
+  end
+
+  defp flush_port_messages(port) do
     receive do
-      {^ref, result} ->
-        Process.demonitor(mon, [:flush])
-        result
-
-      {:DOWN, ^mon, :process, ^pid, _reason} ->
-        {:error, :rapper_crashed}
+      {^port, _} -> flush_port_messages(port)
     after
-      timeout_ms ->
-        Process.exit(pid, :kill)
-        Process.demonitor(mon, [:flush])
-
-        receive do
-          {^ref, _} -> :ok
-        after
-          0 -> :ok
-        end
-
-        {:error, :rapper_timeout}
+      0 -> :ok
     end
   end
 

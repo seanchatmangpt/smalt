@@ -19,6 +19,19 @@ defmodule ExposureLens do
   def profile_cnsa2_oid, do: @profile_cnsa2_oid
   def profile_eu_nato_oid, do: @profile_eu_nato_oid
 
+  @doc "Return the Phase 0 standing badge metadata."
+  @spec standing_badge() :: map()
+  def standing_badge do
+    %{
+      ga_eligible: false,
+      key_custody_level: :PHASE0_WORKSTATION,
+      crypto_profile_oid: @profile_eu_nato_oid
+    }
+  end
+
+  @doc "Build an outreach brief via `ExposureLens.OutreachAsset.build/1`."
+  defdelegate build_outreach_brief(input), to: ExposureLens.OutreachAsset, as: :build
+
   @doc "Format a refusal code as canonical uppercase hex (e.g. `0xEA0B`)."
   @spec hex_code(non_neg_integer()) :: String.t()
   def hex_code(code) when is_integer(code) and code >= 0 do

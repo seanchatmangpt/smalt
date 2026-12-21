@@ -118,6 +118,7 @@ WHERE {
       ?a rdf:type earl:Assertion .
       ?a earl:outcome ?out .
     }
+    HAVING (COUNT(?a) > 0)
   }
 }
 ORDER BY ?source_graph_iri ?mode

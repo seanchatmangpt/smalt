@@ -115,7 +115,7 @@
     ?perm   odrl:constraint ?cm ;
             odrl:constraint ?cr .
     ?cm     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.1> ;
-            odrl:rightOperand "MODE_A_SYNC_WITNESS" .
+            odrl:rightOperand "MODE_A_SYNC_WITNESS"^^xsd:string .
     ?cr     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.2> ;
             odrl:rightOperand ?rpo .
     ?rpo math:greaterThan 0 .
@@ -129,8 +129,8 @@
 {
     ?s ?p ?o .
     ?p log:uri ?pu .
-    ?pu string:matches "^https?://" .
-    ?pu string:notMatches "^https?://(www\\.w3\\.org|purl\\.org/dc/terms|purl\\.org/net/p-plan|spdx\\.org/rdf/terms|qudt\\.org/vocab/unit)[/#]" .
+    ?pu string:matches "(?i)^https?://" .
+    ?pu string:notMatches "(?i)^https?://(www\\.w3\\.org/(1999/02/22-rdf-syntax-ns#|2000/01/rdf-schema#|ns/odrl/2/|ns/earl#|ns/prov#)|purl\\.org/dc/terms/|purl\\.org/net/p-plan#|spdx\\.org/rdf/terms#|qudt\\.org/vocab/unit/)" .
 } => {
     ?s earl:outcome earl:failed ;
        dcterms:identifier "0xE881" ;
@@ -160,7 +160,7 @@
     ?perm   odrl:constraint ?ct .
     ?ct     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.19> ;
             odrl:rightOperand ?tp .
-    ?tp log:notEqualTo "AOQ_QUIC_MLKEM1024" .
+    ?tp log:notEqualTo "AOQ_QUIC_MLKEM1024"^^xsd:string .
 } => {
     ?policy earl:outcome earl:failed ;
             dcterms:identifier "0xE820" ;
@@ -174,11 +174,25 @@
     ?perm   odrl:constraint ?cl .
     ?cl     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.20> ;
             odrl:rightOperand ?log .
-    ?log log:notEqualTo "STORE_WAL_AOD2_MIRROR" .
+    ?log log:notEqualTo "STORE_WAL_AOD2_MIRROR"^^xsd:string .
 } => {
     ?policy earl:outcome earl:failed ;
             dcterms:identifier "0xE812" ;
             rdfs:comment "local_commit_log must equal STORE_WAL_AOD2_MIRROR" .
+} .
+
+# N3-13: Grill decision #2 — witness_backend must equal CONDITIONAL_PUT_WORM (0xE812)
+{
+    ?policy rdf:type odrl:Set ;
+            odrl:permission ?perm .
+    ?perm   odrl:constraint ?cw .
+    ?cw     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.18> ;
+            odrl:rightOperand ?wb .
+    ?wb log:notEqualTo "CONDITIONAL_PUT_WORM"^^xsd:string .
+} => {
+    ?policy earl:outcome earl:failed ;
+            dcterms:identifier "0xE812" ;
+            rdfs:comment "witness_backend must equal CONDITIONAL_PUT_WORM" .
 } .
 
 {

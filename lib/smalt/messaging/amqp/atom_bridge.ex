@@ -121,6 +121,9 @@ defmodule Smalt.Amqp.AtomBridge do
   # never a new atom), preserving the existing-atom law.
   @rate_limit_table :smalt_amqp_atom_rl
   @rate_limit_ms 5_000
+  # P2-03: soft cap on distinct reason keys so unbounded reason cardinality
+  # cannot grow :smalt_amqp_atom_rl indefinitely.
+  @max_rl_entries 10_000
 
   defp rate_limited_reason(reason) do
     now = System.system_time(:millisecond)
@@ -130,9 +133,19 @@ defmodule Smalt.Amqp.AtomBridge do
       [{_, ts}] when now - ts < @rate_limit_ms ->
         "(aggregated)"
 
-      _ ->
+      [{_, _ts}] ->
         :ets.insert(@rate_limit_table, {reason, now})
         inspect(reason)
+
+      [] ->
+        case :ets.info(@rate_limit_table, :size) do
+          size when is_integer(size) and size < @max_rl_entries ->
+            :ets.insert(@rate_limit_table, {reason, now})
+            inspect(reason)
+
+          _ ->
+            "(aggregated)"
+        end
     end
   end
 

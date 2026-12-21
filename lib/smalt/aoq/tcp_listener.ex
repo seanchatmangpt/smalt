@@ -238,7 +238,7 @@ defmodule Smalt.Aoq.TcpListener do
       mode: :binary,
       packet: :raw,
       versions: [:"tlsv1.3"],
-      ip: Keyword.get(opts, :ip, Smalt.DataPlane.RedisWire.bind_ip()),
+      ip: Keyword.get_lazy(opts, :ip, &Smalt.DataPlane.RedisWire.bind_ip/0),
       cert: Keyword.fetch!(opts, :cert_der),
       key: typed_key(Keyword.fetch!(opts, :key_der)),
       # Accepted sockets inherit this. Without it the runtime hands the accepted socket
@@ -263,18 +263,21 @@ defmodule Smalt.Aoq.TcpListener do
           :public_key.der_decode(type, der)
           {type, der}
         rescue
-          %MatchError{term: {:error, {:asn1, _}}} ->
-            nil
-
-          %ErlangError{original: {:asn1, _}} ->
-            nil
-
           e ->
-            Logger.warning(
-              "AoQ TCP-443: unexpected error decoding DER key as #{inspect(type)}: #{inspect(e.__struct__)}"
-            )
+            case e do
+              %MatchError{term: {:error, {:asn1, _}}} ->
+                nil
 
-            nil
+              %ErlangError{original: {:asn1, _}} ->
+                nil
+
+              _ ->
+                Logger.warning(
+                  "AoQ TCP-443: unexpected error decoding DER key as #{inspect(type)}: #{inspect(Smalt.SafeLog.reason_class(e))}"
+                )
+
+                nil
+            end
         end
       end)
 

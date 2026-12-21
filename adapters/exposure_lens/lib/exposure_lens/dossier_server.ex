@@ -544,10 +544,16 @@ defmodule ExposureLens.DossierServer do
           # Crash between committing the mirror AOD2 footer (wal_epoch + 1) and
           # renaming the WAL envelope (wal_epoch): recover the committed envelope
           # and let init/1 re-sync the mirror file.
+          # LIMITATION (J06): The uncommitted wal_epoch + 1 payload is not stored
+          # in the mirror footer yet (until phase 1 payload-in-mirror), so the
+          # mirror digest cannot be recomputed here to verify it against the
+          # pre-crash payload; we can only check shape, non-zero, and distinctness
+          # from the wal_epoch payload digest.
           mirror_epoch == wal_epoch + 1 ->
             computed = :crypto.hash(:sha512, payload)
 
-            if mirror_digest != @zero_digest and not :crypto.hash_equals(computed, mirror_digest) do
+            if byte_size(mirror_digest) == 64 and mirror_digest != @zero_digest and
+                 not :crypto.hash_equals(computed, mirror_digest) do
               :ok
             else
               {:error, {0xE503, :wal_aod2_digest_mismatch}}

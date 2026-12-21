@@ -143,6 +143,15 @@ defmodule ExposureLens.WireCodec do
 
   def validate_ni_sha512(_), do: {:error, {0xE882, :invalid_ni_sha512_length}}
 
+  @doc "Validate a canonical 100-char `ni:///sha-512;` seal digest URI (`0xE882`)."
+  @spec validate_ni_sha512_seal(term()) :: :ok | {:error, {non_neg_integer(), atom()}}
+  def validate_ni_sha512_seal(uri) do
+    case validate_ni_sha512(uri) do
+      :ok -> :ok
+      {:error, {0xE882, _}} -> {:error, {0xE882, :invalid_digest_uri}}
+    end
+  end
+
   # ── Core Deterministic CBOR primitives ──────────────────────────────────────
   defp do_encode(n) when is_integer(n) and n >= 0 and n <= 0xFFFFFFFFFFFFFFFF,
     do: encode_head(0, n)

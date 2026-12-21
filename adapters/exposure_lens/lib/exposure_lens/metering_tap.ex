@@ -44,7 +44,12 @@ defmodule ExposureLens.MeteringTap do
     end
   end
 
-  @doc "Record one loopback call into exact integer counters (`0xEA0E` if origin missing)."
+  @doc """
+  Record one loopback call into exact integer counters (`0xEA0E` if origin missing).
+
+  `@max_entries` is a soft cap under concurrent writers; simultaneous inserts
+  may briefly overshoot the cap before subsequent new entries are rejected.
+  """
   @spec record_call(atom() | String.t(), term(), non_neg_integer(), atom()) ::
           {:ok, integer()} | {:error, {non_neg_integer(), atom()}}
   def record_call(commitment_id, origin_class, count \\ 1, table \\ @table)
@@ -62,13 +67,38 @@ defmodule ExposureLens.MeteringTap do
     end
   end
 
-  def record_call(_commitment_id, origin_class, _invalid_count, _table)
-      when origin_class in @valid_origins do
+  def record_call(_commitment_id, origin_class, _invalid_count, table)
+      when origin_class in @valid_origins and is_atom(table) do
     {:error, {0xE896, :invalid_call_count}}
+  end
+
+  def record_call(_commitment_id, origin_class, _count, table)
+      when origin_class in @valid_origins and not is_atom(table) do
+    {:error, {0xE896, :invalid_table}}
   end
 
   def record_call(_commitment_id, _missing_or_invalid, _count, _table) do
     {:error, {0xEA0E, :missing_origin_class}}
+  end
+
+  @doc """
+  Return the current entry count for `table`.
+
+  Note: `@max_entries` is a soft cap under concurrent writers; concurrent inserts
+  may briefly overshoot the cap.
+  """
+  @spec entry_count(atom()) :: {:ok, non_neg_integer()} | {:error, :table_missing}
+  def entry_count(table \\ @table) when is_atom(table) do
+    case :ets.whereis(table) do
+      :undefined ->
+        {:error, :table_missing}
+
+      _tid ->
+        case :ets.info(table, :size) do
+          size when is_integer(size) -> {:ok, size}
+          :undefined -> {:error, :table_missing}
+        end
+    end
   end
 
   @doc "Read exact integer counts broken down by origin class and total."

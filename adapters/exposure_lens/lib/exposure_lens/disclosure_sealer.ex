@@ -8,6 +8,20 @@ defmodule ExposureLens.DisclosureSealer do
   @vault_keys [:raw_private_key, :api_secret, :hsm_pin, :session_token, :vault_secret]
   @vault_key_strings Enum.map(@vault_keys, &Atom.to_string/1)
 
+  @doc "Return honest Phase 0 standing fields for sealed disclosure summaries and bundles."
+  @spec standing_fields() :: %{
+          ga_eligible: false,
+          key_custody_level: :PHASE0_WORKSTATION,
+          crypto_profile_oid: String.t()
+        }
+  def standing_fields do
+    %{
+      ga_eligible: false,
+      key_custody_level: :PHASE0_WORKSTATION,
+      crypto_profile_oid: ExposureLens.profile_eu_nato_oid()
+    }
+  end
+
   @doc "Ensure board, earnings, and filing outputs share one canonical `source_graph_sha512`."
   @spec verify_cross_channel_lock([map()]) ::
           {:ok, String.t()} | {:error, {non_neg_integer(), atom()}}

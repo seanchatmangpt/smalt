@@ -163,15 +163,13 @@ defmodule Integration.AmqpKd131TriageTest do
     end
   end
 
-  test "KD-131: a sub-floor configured key falls back to the generated key (documented divergence)" do
+  test "KD-131: a sub-floor configured key fails closed with {:error, :missing_sb_shared_key}" do
     Application.put_env(:smalt, :sb_shared_key, "ws8sharedkey")
 
     try do
       # The 12-byte historical key is BELOW the 32-byte floor: shared_key/0
-      # falls back to the per-boot generated key rather than admitting the
-      # weak key. This is the KD-131 mechanism, still typed.
-      refute SasVerifier.shared_key() == "ws8sharedkey"
-      assert byte_size(SasVerifier.shared_key()) >= 32
+      # fails closed instead of admitting the weak key or falling back.
+      assert SasVerifier.shared_key() == {:error, :missing_sb_shared_key}
     after
       Application.delete_env(:smalt, :sb_shared_key)
     end

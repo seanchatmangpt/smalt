@@ -52,7 +52,7 @@ defmodule Smalt.DevSharedKeyDerivationTest do
     assert shell_derivation(normalized_fqdn) == SasVerifier.dev_shared_key()
   end
 
-  test "shared_key/0 falls back to the canonical dev key when app env is unset/too small" do
+  test "shared_key/0 fails closed when app env is unset and honors configured key" do
     original = Application.get_env(:smalt, :sb_shared_key)
 
     on_exit(fn ->
@@ -63,9 +63,9 @@ defmodule Smalt.DevSharedKeyDerivationTest do
     end)
 
     Application.put_env(:smalt, :sb_shared_key, nil)
-    assert SasVerifier.shared_key() == SasVerifier.dev_shared_key()
+    assert SasVerifier.shared_key() == {:error, :missing_sb_shared_key}
 
-    # A configured key wins over the fallback (never silently replaced).
+    # A configured key (>=32B) is returned directly.
     configured = Base.encode64(:crypto.hash(:sha256, "configured-key" <> @suffix))
     Application.put_env(:smalt, :sb_shared_key, configured)
     assert SasVerifier.shared_key() == configured

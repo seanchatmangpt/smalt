@@ -5,6 +5,14 @@ defmodule ExposureLens.CleanRoomLedger do
 
   alias ExposureLens.WireCodec
 
+  @spec valid_spec_digest?(term()) :: boolean()
+  def valid_spec_digest?(<<"ni:///sha-512;", _::binary>> = digest)
+      when byte_size(digest) == 100 do
+    WireCodec.validate_ni_sha512(digest) == :ok
+  end
+
+  def valid_spec_digest?(_), do: false
+
   @spec register_adapter(map()) :: {:ok, map()} | {:error, {non_neg_integer(), atom()}}
   def register_adapter(adapter) when is_map(adapter) do
     spec_digest = Map.get(adapter, :clean_room_spec_digest)
@@ -13,7 +21,7 @@ defmodule ExposureLens.CleanRoomLedger do
     adapter_id = Map.get(adapter, :adapter_id)
 
     cond do
-      WireCodec.validate_ni_sha512(spec_digest) != :ok ->
+      not valid_spec_digest?(spec_digest) ->
         {:error, {0xEA0B, :missing_clean_room_spec_digest}}
 
       benchmark_publish == true ->

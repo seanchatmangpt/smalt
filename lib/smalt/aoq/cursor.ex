@@ -290,9 +290,14 @@ defmodule Smalt.Aoq.CursorPersist do
     with pid when is_pid(pid) <- GenServer.whereis(server),
          {:message_queue_len, len} when len < @max_mailbox_len <-
            Process.info(pid, :message_queue_len) do
-      GenServer.cast(server, {:note_release, n})
+      GenServer.cast(pid, {:note_release, n})
     else
-      _ -> :ok
+      {:message_queue_len, qlen} ->
+        :telemetry.execute([:smalt, :aoq, :cursor_saturated], %{queue_len: qlen}, %{})
+        :ok
+
+      _ ->
+        :ok
     end
   end
 

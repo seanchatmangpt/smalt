@@ -250,6 +250,8 @@ defmodule Smalt.Amqp10.Session do
   immediate flow credit, and routes transfers/dispositions/detaches to links.
   """
 
+  @idle_loop_timeout_ms 300_000
+
   @spec start_link(keyword()) :: pid()
   def start_link(opts) do
     parent = self()
@@ -352,6 +354,11 @@ defmodule Smalt.Amqp10.Session do
 
       {:amqp10_frame, _other, _payload} ->
         loop(opts, links)
+    after
+      @idle_loop_timeout_ms ->
+        # Idle timeout tears down all links and exits cleanly.
+        Enum.each(links, fn {_h, link} -> send(link, {:amqp10_frame, {:detach, %{}}, <<>>}) end)
+        :ok
     end
   end
 end
@@ -365,6 +372,7 @@ defmodule Smalt.Amqp10.Link do
   """
 
   @credit 100
+  @idle_loop_timeout_ms 300_000
 
   @doc """
   The message contract between `Connection`/`Session` routing and this link:
@@ -422,6 +430,9 @@ defmodule Smalt.Amqp10.Link do
       # the family, not noise — die loudly so the cascade surfaces it.
       other ->
         exit({:amqp10_bad_internal_message, other})
+    after
+      @idle_loop_timeout_ms ->
+        :ok
     end
   end
 

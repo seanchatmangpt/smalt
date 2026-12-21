@@ -52,4 +52,23 @@ defmodule ExposureLens.ExitSafetyGate do
   end
 
   def check_destructive_op(_), do: {:error, {0xEA12, :preservation_hold_active}}
+
+  @spec preflight_summary(term()) :: %{
+          teardown: :ok | {:error, {non_neg_integer(), atom()}},
+          cutover: :ok | {:error, {non_neg_integer(), atom()}},
+          destructive_op: :ok | {:error, {non_neg_integer(), atom()}},
+          all_clear: boolean()
+        }
+  def preflight_summary(state) do
+    teardown = check_teardown(state)
+    cutover = check_cutover(state)
+    destructive_op = check_destructive_op(state)
+
+    %{
+      teardown: teardown,
+      cutover: cutover,
+      destructive_op: destructive_op,
+      all_clear: teardown == :ok and cutover == :ok and destructive_op == :ok
+    }
+  end
 end

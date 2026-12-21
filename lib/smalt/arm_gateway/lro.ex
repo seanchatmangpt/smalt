@@ -486,6 +486,9 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
   alias Smalt.Store
 
   @await_msg :lro_terminal
+  # P2-03: bound Notifier->Sweeper cast dispatches so runaway flip/repair
+  # traffic cannot grow the Sweeper mailbox without limit.
+  @max_cast_queue_len 4_096
 
   @doc "Terminal message tag delivered to waiters: `{:lro_terminal, op_id, record}`."
   def await_msg, do: @await_msg
@@ -570,7 +573,7 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
         # already returned the fail-closed view.
         # (W2 compile-freeze unblock: guard-legal :erlang.map_get/2 replaces
         # Access.get/2 in guard; semantics identical — disclosed per SLA.)
-        GenServer.cast(Sweeper, {:fail_closed, op_id, record})
+        bounded_cast(Sweeper, {:fail_closed, op_id, record})
         {:reply, {:error, :not_found}, state}
 
       {:ok, record} ->
@@ -628,7 +631,7 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
       {:ok, %{"status" => "InProgress"} = record} ->
         if LRO.due?(record) do
           # Signal the SINGLE writer; the Notifier never persists.
-          GenServer.cast(Sweeper, {:flip_due, op_id})
+          bounded_cast(Sweeper, {:flip_due, op_id})
         end
 
         {:noreply, state}
@@ -639,7 +642,7 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
         {:noreply, wake(op_id, {@await_msg, op_id, record}, state)}
 
       {:ok, malformed_record} ->
-        GenServer.cast(Sweeper, {:fail_closed, op_id, malformed_record})
+        bounded_cast(Sweeper, {:fail_closed, op_id, malformed_record})
         {:noreply, state}
 
       :error ->
@@ -651,6 +654,29 @@ defmodule Smalt.ArmGateway.LRO.Notifier do
 
   def handle_info({:DOWN, mref, :process, _pid, _reason}, state) do
     {:noreply, drop_by_monitor(state, mref)}
+  end
+
+  defp bounded_cast(server, msg) do
+    case GenServer.whereis(server) do
+      pid when is_pid(pid) ->
+        case Process.info(pid, :message_queue_len) do
+          {:message_queue_len, len} when len >= @max_cast_queue_len ->
+            tag = if is_tuple(msg) and tuple_size(msg) > 0, do: elem(msg, 0), else: :unknown
+
+            Logger.warning(
+              "[LRO.Notifier] shedding #{tag} cast to #{inspect(server)} " <>
+                "(message_queue_len=#{len}, max=#{@max_cast_queue_len}; periodic sweep will converge)"
+            )
+
+            :shed
+
+          _ ->
+            GenServer.cast(server, msg)
+        end
+
+      nil ->
+        GenServer.cast(server, msg)
+    end
   end
 
   # -- internals ----------------------------------------------------------------
@@ -766,6 +792,7 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
   """
 
   use GenServer
+  require Logger
 
   alias Smalt.ArmGateway.LRO
   alias Smalt.ArmGateway.LRO.Notifier
@@ -773,6 +800,9 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
 
   @tick_key {__MODULE__, :tick_ms}
   @default_tick_ms 30_000
+  # P2-03: bound Sweeper->Notifier cast dispatches so runaway flip passes
+  # cannot grow the Notifier mailbox without limit.
+  @max_cast_queue_len 4_096
   @default_retention_ms 3_600_000
 
   def start_link(opts \\ []) do
@@ -835,7 +865,7 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
             {:ok, unchanged}
 
           terminal ->
-            GenServer.cast(Notifier, {:terminal, key, terminal})
+            bounded_cast(Notifier, {:terminal, key, terminal})
             {:ok, terminal}
         end
 
@@ -849,7 +879,7 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
 
   defp fail_key_write(key, record) do
     terminal = LRO.fail_closed(record, key)
-    GenServer.cast(Notifier, {:terminal, key, terminal})
+    bounded_cast(Notifier, {:terminal, key, terminal})
     {:ok, terminal}
   end
 
@@ -881,6 +911,17 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
         {:ok, %{"status" => "InProgress"} = record} ->
           evaluate_if_due(record, key, now)
 
+        {:ok, %{"status" => status}} when is_binary(status) ->
+          :ok
+
+        {:ok, record} when is_map(record) ->
+          terminal = LRO.fail_closed(record, key)
+          bounded_cast(Notifier, {:terminal, key, terminal})
+
+        {:ok, _non_map_record} ->
+          terminal = LRO.fail_closed(%{}, key)
+          bounded_cast(Notifier, {:terminal, key, terminal})
+
         _ ->
           :ok
       end
@@ -898,7 +939,7 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
     if now - started >= delay do
       case LRO.evaluate(record, key) do
         %{"status" => "InProgress"} -> :ok
-        terminal -> GenServer.cast(Notifier, {:terminal, key, terminal})
+        terminal -> bounded_cast(Notifier, {:terminal, key, terminal})
       end
     else
       :ok
@@ -907,8 +948,31 @@ defmodule Smalt.ArmGateway.LRO.Sweeper do
 
   defp evaluate_if_due(record, key, _now) do
     terminal = LRO.evaluate(record, key)
-    GenServer.cast(Notifier, {:terminal, key, terminal})
+    bounded_cast(Notifier, {:terminal, key, terminal})
     :ok
+  end
+
+  defp bounded_cast(server, msg) do
+    case GenServer.whereis(server) do
+      pid when is_pid(pid) ->
+        case Process.info(pid, :message_queue_len) do
+          {:message_queue_len, len} when len >= @max_cast_queue_len ->
+            tag = if is_tuple(msg) and tuple_size(msg) > 0, do: elem(msg, 0), else: :unknown
+
+            Logger.warning(
+              "[LRO.Sweeper] shedding #{tag} cast to #{inspect(server)} " <>
+                "(message_queue_len=#{len}, max=#{@max_cast_queue_len}; store already terminal)"
+            )
+
+            :shed
+
+          _ ->
+            GenServer.cast(server, msg)
+        end
+
+      nil ->
+        GenServer.cast(server, msg)
+    end
   end
 
   @doc """

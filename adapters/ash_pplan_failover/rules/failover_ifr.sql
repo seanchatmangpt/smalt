@@ -3,9 +3,30 @@
 -- Zero floating-point casts (0xE896). Returns 0 rows on PASS.
 
 WITH
+policies AS (
+    SELECT DISTINCT s AS policy_iri
+    FROM rdf_quads
+    WHERE p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
+      AND o = 'http://www.w3.org/ns/odrl/2/Set'
+),
+required_operands AS (
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.1'  AS operand_oid UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.2'  UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.3'  UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.4'  UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.8'  UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.9'  UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.12' UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.13' UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.18' UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.19' UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.20' UNION ALL
+    SELECT 'urn:oid:1.3.6.1.4.1.0.20.4.21'
+),
 policy_constraints AS (
     SELECT
         pol.s AS policy_iri,
+        rule.p AS rule_kind,
         lo.o  AS operand_oid,
         ro.o  AS val,
         ro.dt AS datatype_iri
@@ -30,28 +51,46 @@ policy_constraints AS (
       AND pol.o = 'http://www.w3.org/ns/odrl/2/Set'
 ),
 checks AS (
-    -- 1. Zero blank nodes in graph (0xE880)
+    -- 1. Zero blank nodes in graph, subject, or object (0xE880)
     SELECT '0xE880' AS refusal_code, 'blank_node_count' AS metric, COUNT(*) AS bad_count
     FROM rdf_quads
-    WHERE s LIKE '_:%' OR o LIKE '_:%'
+    WHERE g LIKE '_:%' OR s LIKE '_:%' OR o LIKE '_:%'
 
     UNION ALL
-    -- 2. Zero DCAT references or private HTTP predicate IRIs (0xE881)
+    -- 1b. Require at least one odrl:Set policy (fail closed on empty graph, 0xE812)
+    SELECT '0xE812', 'missing_policy_fault', CASE WHEN (SELECT COUNT(*) FROM policies) = 0 THEN 1 ELSE 0 END
+
+    UNION ALL
+    -- 1c. Every required operand must be present once per policy (0xE812)
+    SELECT '0xE812', 'missing_operand_fault', COUNT(*)
+    FROM (
+        SELECT pol.policy_iri, req.operand_oid
+        FROM policies pol
+        CROSS JOIN required_operands req
+        LEFT JOIN policy_constraints pc
+          ON pc.policy_iri = pol.policy_iri
+         AND pc.operand_oid = req.operand_oid
+        GROUP BY pol.policy_iri, req.operand_oid
+        HAVING COUNT(DISTINCT pc.val) <> 1
+    ) miss
+
+    UNION ALL
+    -- 2. Zero DCAT references or non-canonical/private HTTP(S) predicate IRIs (0xE881)
     SELECT '0xE881', 'forbidden_iri_count', COUNT(*)
     FROM rdf_quads
-    WHERE LOWER(s || ' ' || p || ' ' || o) LIKE '%w3.org/ns/dcat%'
+    WHERE LOWER(COALESCE(g, '') || ' ' || s || ' ' || p || ' ' || o || ' ' || COALESCE(dt, '')) LIKE '%w3.org/ns/dcat%'
        OR (
-            (p LIKE 'http://%' OR p LIKE 'https://%')
-            AND p NOT LIKE 'http://www.w3.org/%'
-            AND p NOT LIKE 'http://purl.org/dc/terms/%'
-            AND p NOT LIKE 'http://purl.org/net/p-plan#%'
-            AND p NOT LIKE 'http://spdx.org/rdf/terms#%'
-            AND p NOT LIKE 'http://qudt.org/vocab/unit/%'
+            (LOWER(p) LIKE 'http://%' OR LOWER(p) LIKE 'https://%')
+            AND LOWER(p) NOT LIKE 'http://www.w3.org/%'
+            AND LOWER(p) NOT LIKE 'http://purl.org/dc/terms/%'
+            AND LOWER(p) NOT LIKE 'http://purl.org/net/p-plan#%'
+            AND LOWER(p) NOT LIKE 'http://spdx.org/rdf/terms#%'
+            AND LOWER(p) NOT LIKE 'http://qudt.org/vocab/unit/%'
        )
 
     UNION ALL
-    -- 3. Reject floating-point datatypes or decimal/exponent strings on numeric bounds (0xE896)
-    SELECT '0xE896', 'float_numeric_fault', COUNT(*)
+    -- 3. Strict integer lexical + datatype check on numeric bounds (0xE896)
+    SELECT '0xE896', 'float_or_non_integer_fault', COUNT(*)
     FROM policy_constraints
     WHERE operand_oid IN (
         'urn:oid:1.3.6.1.4.1.0.20.4.2',
@@ -61,17 +100,13 @@ checks AS (
         'urn:oid:1.3.6.1.4.1.0.20.4.12'
     )
       AND (
-            datatype_iri IN (
-                'http://www.w3.org/2001/XMLSchema#float',
-                'http://www.w3.org/2001/XMLSchema#double',
-                'http://www.w3.org/2001/XMLSchema#decimal'
-            )
-            OR val LIKE '%.%'
-            OR LOWER(val) LIKE '%e%'
+            COALESCE(datatype_iri, '') <> 'http://www.w3.org/2001/XMLSchema#integer'
+            OR val = ''
+            OR val GLOB '*[^0-9]*'
       )
 
     UNION ALL
-    -- 4. Exactly one crypto_profile_oid per policy (0xE824)
+    -- 4. Exactly one allowed crypto_profile_oid per policy (0xE824)
     SELECT '0xE824', 'profile_cardinality_fault', COUNT(*)
     FROM (
         SELECT policy_iri
@@ -82,7 +117,13 @@ checks AS (
     ) t
 
     UNION ALL
-    -- 5. Exact integer RPO/RTO bounds per mode (0xE812)
+    SELECT '0xE824', 'unknown_profile_fault', COUNT(*)
+    FROM policy_constraints
+    WHERE operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.9'
+      AND val NOT IN ('urn:oid:1.3.6.1.4.1.0.20.1', 'urn:oid:1.3.6.1.4.1.0.20.2')
+
+    UNION ALL
+    -- 5. Exact integer RPO/RTO bounds per allowed mode (0xE812)
     SELECT '0xE812', 'rpo_rto_bound_fault', COUNT(*)
     FROM (
         SELECT
@@ -99,23 +140,31 @@ checks AS (
          AND rto.operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.3'
         WHERE m.operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.1'
     ) b
-    WHERE (b.mode = 'MODE_A_SYNC_WITNESS' AND (b.rpo_ms <> 0 OR b.rto_ms <= 0 OR b.rto_ms > 30000))
+    WHERE b.mode NOT IN ('MODE_A_SYNC_WITNESS', 'MODE_B_ASYNC_WORM', 'MODE_C_WARM_STANDBY')
+       OR (b.mode = 'MODE_A_SYNC_WITNESS' AND (b.rpo_ms <> 0 OR b.rto_ms <= 0 OR b.rto_ms > 30000))
        OR (b.mode = 'MODE_B_ASYNC_WORM'   AND (b.rpo_ms < 0 OR b.rpo_ms > 60000 OR b.rto_ms <= 0 OR b.rto_ms > 300000))
        OR (b.mode = 'MODE_C_WARM_STANDBY' AND (b.rpo_ms < 0 OR b.rto_ms <= 0))
 
     UNION ALL
-    -- 6. Retention >= 365 days and WAL tail cap within 1..67108864 bytes (0xE812 / 0xE507)
-    SELECT '0xE812', 'retention_or_wal_bound_fault', COUNT(*)
+    -- 6a. Retention >= 365 days (0xE812)
+    SELECT '0xE812', 'retention_bound_fault', COUNT(*)
     FROM policy_constraints
-    WHERE (operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.4' AND CAST(val AS BIGINT) < 365)
-       OR (operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.8'
-           AND (CAST(val AS BIGINT) <= 0 OR CAST(val AS BIGINT) > 67108864))
+    WHERE operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.4'
+      AND CAST(val AS BIGINT) < 365
 
     UNION ALL
-    -- 7. Dual-auth delete requires >= 2 signers (0xE550)
+    -- 6b. WAL tail cap within 1..67108864 bytes (0xE507)
+    SELECT '0xE507', 'wal_tail_bound_fault', COUNT(*)
+    FROM policy_constraints
+    WHERE operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.8'
+      AND (CAST(val AS BIGINT) <= 0 OR CAST(val AS BIGINT) > 67108864)
+
+    UNION ALL
+    -- 7. Dual-auth delete duty requires >= 2 signers (0xE550)
     SELECT '0xE550', 'dual_auth_signer_fault', COUNT(*)
     FROM policy_constraints
-    WHERE operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.12'
+    WHERE rule_kind = 'http://www.w3.org/ns/odrl/2/duty'
+      AND operand_oid = 'urn:oid:1.3.6.1.4.1.0.20.4.12'
       AND CAST(val AS BIGINT) < 2
 
     UNION ALL
@@ -150,8 +199,8 @@ WHERE bad_count > 0;
 
 -- Companion standing summary
 SELECT
-    SUM(CASE WHEN o = 'http://www.w3.org/ns/earl#passed'   THEN 1 ELSE 0 END) AS earl_passed,
-    SUM(CASE WHEN o = 'http://www.w3.org/ns/earl#failed'   THEN 1 ELSE 0 END) AS earl_failed,
-    SUM(CASE WHEN o = 'http://www.w3.org/ns/earl#untested' THEN 1 ELSE 0 END) AS earl_untested
+    COALESCE(SUM(CASE WHEN o = 'http://www.w3.org/ns/earl#passed'   THEN 1 ELSE 0 END), 0) AS earl_passed,
+    COALESCE(SUM(CASE WHEN o = 'http://www.w3.org/ns/earl#failed'   THEN 1 ELSE 0 END), 0) AS earl_failed,
+    COALESCE(SUM(CASE WHEN o = 'http://www.w3.org/ns/earl#untested' THEN 1 ELSE 0 END), 0) AS earl_untested
 FROM rdf_quads
 WHERE p = 'http://www.w3.org/ns/earl#outcome';

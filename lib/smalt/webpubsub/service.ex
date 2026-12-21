@@ -335,6 +335,7 @@ defmodule Smalt.WebPubSub.Events do
   """
 
   @max_webhook_tasks 256
+  @max_mailbox_len 8_192
 
   @spec connect(binary, binary, binary) :: :ok
   def connect(hub, conn_id, user_id), do: emit(hub, conn_id, user_id, "azure.webpubsub.sys.connect")
@@ -375,21 +376,18 @@ defmodule Smalt.WebPubSub.Events do
     }
 
     # Witness buffer (in-process) -- always, HTTP-independent.
-    GenServer.cast(Smalt.WebPubSub, {:record_event, event})
+    bounded_cast({:record_event, event})
 
     case handler_url() do
       nil ->
-        GenServer.cast(Smalt.WebPubSub, {:delivery_result, event["id"], false, "no_handler"})
+        bounded_cast({:delivery_result, event["id"], false, "no_handler"})
         :ok
 
       url ->
         # Delivery stays async (module contract), but the result of the
         # real POST is checked and the witness buffer is told the truth.
         if webhook_tasks_overloaded?() do
-          GenServer.cast(
-            Smalt.WebPubSub,
-            {:delivery_result, event["id"], false, "refused:overloaded"}
-          )
+          bounded_cast({:delivery_result, event["id"], false, "refused:overloaded"})
 
           :ok
         else
@@ -402,18 +400,12 @@ defmodule Smalt.WebPubSub.Events do
               :ok
 
             {:error, :max_children} ->
-              GenServer.cast(
-                Smalt.WebPubSub,
-                {:delivery_result, event["id"], false, "refused:overloaded"}
-              )
+              bounded_cast({:delivery_result, event["id"], false, "refused:overloaded"})
 
               :ok
 
             {:error, reason} ->
-              GenServer.cast(
-                Smalt.WebPubSub,
-                {:delivery_result, event["id"], false, "refused:#{inspect(reason)}"}
-              )
+              bounded_cast({:delivery_result, event["id"], false, "refused:#{inspect(reason)}"})
 
               :ok
           end
@@ -471,7 +463,23 @@ defmodule Smalt.WebPubSub.Events do
           {false, "refused:#{inspect(reason)}"}
       end
 
-    GenServer.cast(Smalt.WebPubSub, {:delivery_result, event["id"], delivered?, status})
+    bounded_cast({:delivery_result, event["id"], delivered?, status})
+  end
+
+  defp bounded_cast(msg) do
+    case Process.whereis(Smalt.WebPubSub) do
+      nil ->
+        :ok
+
+      pid ->
+        case Process.info(pid, :message_queue_len) do
+          {:message_queue_len, len} when len < @max_mailbox_len ->
+            GenServer.cast(pid, msg)
+
+          _ ->
+            :ok
+        end
+    end
   end
 
   defp event_id do

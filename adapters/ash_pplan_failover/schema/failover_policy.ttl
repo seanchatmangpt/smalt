@@ -100,7 +100,7 @@
     rdf:type odrl:Prohibition ;
     rdfs:label "Forbid Single-Actor Archive Deletion" ;
     odrl:action odrl:delete ;
-    odrl:constraint <urn:uuid:0193c8a0-f001-7000-8000-00000000002e> .
+    odrl:constraint <urn:uuid:0193c8a0-f001-7000-8000-000000000033> .
 
 # ── Typed ODRL Constraints ────────────────────────────────────────────────────
 <urn:uuid:0193c8a0-f001-7000-8000-000000000020>
@@ -220,6 +220,12 @@
     odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.21> ;
     odrl:operator odrl:eq ;
     odrl:rightOperand true .
+
+<urn:uuid:0193c8a0-f001-7000-8000-000000000033>
+    rdf:type odrl:Constraint ;
+    odrl:leftOperand <urn:oid:1.3.6.1.4.1.0.20.4.12> ;
+    odrl:operator odrl:lt ;
+    odrl:rightOperand 2 .
 
 # ── Recovery Plan & Target Sink (for Datalog reachability checks) ─────────────
 <urn:uuid:0193c8a0-f001-7000-8000-000000000040>
