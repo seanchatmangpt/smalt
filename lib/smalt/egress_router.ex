@@ -226,7 +226,10 @@ defmodule Smalt.EgressRouter do
   # claims the request for Service Bus, a `SharedKey` face (or absence) falls
   # through UNCHANGED.
   # ---------------------------------------------------------------------------
-  plug(Smalt.Egress.ServiceBusRestRoutes)
+  # Runtime atom plug (same idiom as :apim_gateway_plane / :w6r_fallthrough)
+  # so plug/1 does not call ServiceBusRestRoutes.init/1 at compile time
+  # (which deadlocks/undefs against messaging_routes.ex).
+  plug(:service_bus_rest_plane)
 
   plug(:queue_storage_plane)
 
@@ -270,6 +273,10 @@ defmodule Smalt.EgressRouter do
 
         conn
     end
+  end
+
+  defp service_bus_rest_plane(conn, _opts) do
+    Smalt.Egress.ServiceBusRestRoutes.call(conn, [])
   end
 
   defp apim_gateway_plane(conn, _opts) do
