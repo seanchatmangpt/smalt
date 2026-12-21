@@ -89,18 +89,15 @@ defmodule Smalt.Aoq.Flags do
     else
       {:error, :enoent} ->
         raise RuntimeError,
-              "SMALT_AOQ_FLAGS=1 but the VM args file is missing (#{path}); " <>
-                "the AoQ scheduling posture cannot be confirmed"
+              "SMALT_AOQ_FLAGS=1 but the VM args file is missing (#{path}); the AoQ scheduling posture cannot be confirmed"
 
       {:error, reason} ->
         raise RuntimeError,
-              "SMALT_AOQ_FLAGS=1 but the VM args file is unreadable (#{path}): " <>
-                inspect(reason)
+              "SMALT_AOQ_FLAGS=1 but the VM args file is unreadable (#{path}): #{inspect(reason)}"
 
       {:missing, missing} ->
         raise RuntimeError,
-              "SMALT_AOQ_FLAGS=1 but VM args are missing required AoQ flags " <>
-                "#{inspect(missing)} in #{path}"
+              "SMALT_AOQ_FLAGS=1 but VM args are missing required AoQ flags #{inspect(missing)} in #{path}"
     end
   end
 

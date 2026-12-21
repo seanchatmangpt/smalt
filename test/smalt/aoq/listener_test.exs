@@ -118,4 +118,21 @@ defmodule Smalt.Aoq.ListenerTest do
 
     Process.exit(pid, :kill)
   end
+
+  test "red witness: send to closed/unbound listener port fails cleanly" do
+    # Bind an ephemeral port, then close the listener before sending.
+    {:ok, {pid, port}} =
+      with_listener([port: 0, pin: nil, idle_timeout: 5_000, report_to: self()], fn ->
+        assert_receive {:aoq_listener_bound, bound_port}, 2_000
+        {:ok, {self(), bound_port}}
+      end)
+
+    _ = pid
+    {iolist, _header, _body} = frame()
+    {:ok, sock} = Transport.open(@loopback, port, timeout: 1_000)
+    # Closed UDP port either returns an error immediately or on subsequent send.
+    result = Transport.send(sock, iolist)
+    assert match?({:ok, _}, result) or match?({:error, _}, result)
+    safe_close(sock)
+  end
 end

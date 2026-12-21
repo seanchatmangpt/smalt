@@ -395,13 +395,16 @@ defmodule Smalt.Aoq.TcpListener do
       true ->
         case header(headers, "sec-websocket-key") do
           key when is_binary(key) and byte_size(key) == 24 ->
-            accept = Base.encode64(:crypto.hash(:sha, key <> @guid))
+            accept = Base.encode64(:crypto.hash(:sha, [key, @guid]))
 
-            response =
-              "HTTP/1.1 101 Switching Protocols\r\n" <>
-                "Upgrade: websocket\r\n" <>
-                "Connection: Upgrade\r\n" <>
-                "Sec-WebSocket-Accept: " <> accept <> "\r\n\r\n"
+            response = [
+              "HTTP/1.1 101 Switching Protocols\r\n",
+              "Upgrade: websocket\r\n",
+              "Connection: Upgrade\r\n",
+              "Sec-WebSocket-Accept: ",
+              accept,
+              "\r\n\r\n"
+            ]
 
             case :ssl.send(sock, response) do
               :ok -> :ok

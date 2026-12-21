@@ -314,28 +314,26 @@ kaf_recv_ack(KS, Corr) ->
     true = Base >= 0,
     {ok, Err, Base}.
 
-%% AOQ round: N sendmsg ops, completion = pool seq atomic >= target.
-aoq_round(AS, APort, N) ->
+%% AOQ round: N send ops (connected UDP + iodata), completion = pool seq atomic >= target.
+aoq_round(AS, _APort, N) ->
     {_, _D, Seq} = dispatch(),
     Start = atomics:get(Seq, 1),
     Target = Start + N,
     T0 = erlang:monotonic_time(native),
-    ok = aoq_loop(AS, APort, N),
+    ok = aoq_loop(AS, Seq, N),
     ok = wait_drain(Seq, Target, ?DRAIN_TIMEOUT),
     {N, erlang:monotonic_time(native) - T0}.
 
-aoq_loop(_AS, _APort, 0) -> ok;
-aoq_loop(AS, APort, K) ->
-    {ok, _, _} = aoq_op(AS, APort),
-    aoq_loop(AS, APort, K - 1).
+aoq_loop(_AS, _Seq, 0) -> ok;
+aoq_loop(AS, Seq, K) ->
+    ok = socket:send(AS, frame_iolist(atomics:get(Seq, 1))),
+    aoq_loop(AS, Seq, K - 1).
 
-aoq_op(AS, APort) ->
+aoq_op(AS, _APort) ->
     {Count, _D, Seq} = dispatch(),
-    FrameBin = iolist_to_binary(frame_iolist(atomics:get(Seq, 1))),
-    ok = socket:sendmsg(AS, #{iov => [FrameBin],
-                              addr => #{family => inet, port => APort,
-                                        addr => {127, 0, 0, 1}}}),
-    {ok, Count, atomics:get(Seq, 1)}.
+    CurSeq = atomics:get(Seq, 1),
+    ok = socket:send(AS, frame_iolist(CurSeq)),
+    {ok, Count, CurSeq}.
 
 wait_drain(Seq, Target, BudgetMs) ->
     Deadline = erlang:monotonic_time(millisecond) + BudgetMs,
@@ -368,10 +366,12 @@ ensure_kaf(KPort) ->
         S -> {ok, S, cached}
     end.
 
-ensure_aoq(_APort) ->
+ensure_aoq(APort) ->
     case get(asock) of
         undefined ->
             {ok, S} = socket:open(inet, dgram, udp),
+            ok = socket:connect(S, #{family => inet, port => APort,
+                                     addr => {127, 0, 0, 1}}),
             put(asock, S),
             {ok, S};
         S -> {ok, S}
