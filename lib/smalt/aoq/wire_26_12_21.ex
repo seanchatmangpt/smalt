@@ -1,0 +1,151 @@
+defmodule Smalt.Aoq.Wire261221 do
+  @moduledoc """
+  Pure Elixir byte-for-byte decoder/encoder for the 192-byte (384 hex char)
+  AoQ 26.12.21 wire header (`test/data/aoq_26_12_21_golden.hex`).
+
+  Also emits the canonical `0xE606` refusal tuple for `PccfV2` 768 B size
+  mismatches (leaving `0xE501` untouched).
+  """
+
+  @magic <<0x41, 0x4F, 0x51, 0x00>>
+  @version <<0x26, 0x12, 0x21, 0x00>>
+  @header_bytes 192
+  @pccf_v2_bytes 768
+  @refusal_pccf_v2_mismatch 0xE606
+
+  @type t :: %__MODULE__{
+          magic: binary(),
+          version: binary(),
+          sequence: non_neg_integer(),
+          timestamp: non_neg_integer(),
+          flags: non_neg_integer(),
+          kind: non_neg_integer(),
+          payload_len: non_neg_integer(),
+          tag: binary(),
+          nonce: binary(),
+          session_id: binary(),
+          sig_block: binary(),
+          digest_a: binary(),
+          digest_b: binary()
+        }
+
+  defstruct [
+    :magic,
+    :version,
+    :sequence,
+    :timestamp,
+    :flags,
+    :kind,
+    :payload_len,
+    :tag,
+    :nonce,
+    :session_id,
+    :sig_block,
+    :digest_a,
+    :digest_b
+  ]
+
+  @spec magic() :: binary()
+  def magic, do: @magic
+
+  @spec version() :: binary()
+  def version, do: @version
+
+  @spec header_bytes() :: pos_integer()
+  def header_bytes, do: @header_bytes
+
+  @spec pccf_v2_bytes() :: pos_integer()
+  def pccf_v2_bytes, do: @pccf_v2_bytes
+
+  @spec refusal_code_pccf_v2_mismatch() :: non_neg_integer()
+  def refusal_code_pccf_v2_mismatch, do: @refusal_pccf_v2_mismatch
+
+  @spec decode_hex(String.t()) :: {:ok, t()} | {:error, atom()}
+  def decode_hex(hex) when is_binary(hex) do
+    trimmed = String.trim(hex)
+
+    case Base.decode16(trimmed, case: :mixed) do
+      {:ok, bin} -> decode(bin)
+      :error -> {:error, :invalid_hex}
+    end
+  end
+
+  @spec decode(binary()) :: {:ok, t()} | {:error, atom()}
+  def decode(bin) when is_binary(bin) and byte_size(bin) != @header_bytes do
+    {:error, :invalid_length}
+  end
+
+  def decode(<<
+        magic::binary-size(4),
+        version::binary-size(4),
+        sequence::big-unsigned-integer-size(64),
+        timestamp::big-unsigned-integer-size(64),
+        flags::big-unsigned-integer-size(16),
+        kind::big-unsigned-integer-size(16),
+        payload_len::big-unsigned-integer-size(32),
+        tag::binary-size(4),
+        nonce::binary-size(12),
+        session_id::binary-size(16),
+        sig_block::binary-size(64),
+        digest_a::binary-size(32),
+        digest_b::binary-size(32)
+      >>) do
+    cond do
+      magic != @magic ->
+        {:error, :invalid_magic}
+
+      version != @version ->
+        {:error, :invalid_version}
+
+      true ->
+        {:ok,
+         %__MODULE__{
+           magic: magic,
+           version: version,
+           sequence: sequence,
+           timestamp: timestamp,
+           flags: flags,
+           kind: kind,
+           payload_len: payload_len,
+           tag: tag,
+           nonce: nonce,
+           session_id: session_id,
+           sig_block: sig_block,
+           digest_a: digest_a,
+           digest_b: digest_b
+         }}
+    end
+  end
+
+  @spec encode(t()) :: binary()
+  def encode(%__MODULE__{} = h) do
+    <<
+      h.magic::binary-size(4),
+      h.version::binary-size(4),
+      h.sequence::big-unsigned-integer-size(64),
+      h.timestamp::big-unsigned-integer-size(64),
+      h.flags::big-unsigned-integer-size(16),
+      h.kind::big-unsigned-integer-size(16),
+      h.payload_len::big-unsigned-integer-size(32),
+      h.tag::binary-size(4),
+      h.nonce::binary-size(12),
+      h.session_id::binary-size(16),
+      h.sig_block::binary-size(64),
+      h.digest_a::binary-size(32),
+      h.digest_b::binary-size(32)
+    >>
+  end
+
+  @doc """
+  Validate a `PccfV2` payload length, returning `{:error, {:refusal, 0xE606, :pccf_v2_length_mismatch}}`
+  when `byte_size(bin) != 768`.
+  """
+  @spec check_pccf_v2(binary()) :: :ok | {:error, {:refusal, non_neg_integer(), atom()}}
+  def check_pccf_v2(bin) when is_binary(bin) do
+    if byte_size(bin) == @pccf_v2_bytes do
+      :ok
+    else
+      {:error, {:refusal, @refusal_pccf_v2_mismatch, :pccf_v2_length_mismatch}}
+    end
+  end
+end
