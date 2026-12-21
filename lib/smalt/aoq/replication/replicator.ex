@@ -120,8 +120,8 @@ defmodule Smalt.Aoq.Replication.Replicator do
                         frame_ordinal: seq,
                         seq: seq
                       },
-                      <<0>> <> seg
-                    ) # AOQ-FENCE-OK: stream-prefix <> segment (egress law)
+                      <<0, seg::binary>>
+                    )
 
                   {fs ++ [frame], segs ++ [seg],
                    Chain.link(prev, seq, Chain.data_hash(body), source_id), seq}
