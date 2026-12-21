@@ -361,10 +361,51 @@ ensure_kaf(KPort) ->
                                       [binary, {active, false}, {nodelay, true},
                                        {send_timeout, 5000}],
                                       5000),
+            ok = kaf_sasl_auth(S),
             put(ksock, S),
             {ok, S, fresh};
         S -> {ok, S, cached}
     end.
+
+%% Negotiate real local SASL PLAIN (SaslHandshake key 17 + SaslAuthenticate
+%% key 36) using the broker's configured sasl_credentials. Never disables
+%% SASL on the broker; fails closed if no credentials are configured.
+kaf_sasl_auth(S) ->
+    {User, Pass} = sasl_creds(),
+    Mech = <<"PLAIN">>,
+    %% SaslHandshake v0 (api_key=17, api_version=0)
+    HsBody = <<(byte_size(Mech)):16, Mech/binary>>,
+    HsReq = iolist_to_binary([<<(10 + byte_size(HsBody)):32,
+                                17:16, 0:16, 16#70000001:32, 0:16>>, HsBody]),
+    ok = gen_tcp:send(S, HsReq),
+    {ok, <<HsLen:32>>} = gen_tcp:recv(S, 4, ?ACK_TIMEOUT),
+    {ok, <<16#70000001:32, 0:16, _HsRest/binary>>} = gen_tcp:recv(S, HsLen, ?ACK_TIMEOUT),
+    %% SaslAuthenticate v0 (api_key=36, api_version=0)
+    Token = <<0, User/binary, 0, Pass/binary>>,
+    AuthBody = <<(byte_size(Mech)):16, Mech/binary,
+                 (byte_size(Token)):32, Token/binary>>,
+    AuthReq = iolist_to_binary([<<(10 + byte_size(AuthBody)):32,
+                                  36:16, 0:16, 16#70000002:32, 0:16>>, AuthBody]),
+    ok = gen_tcp:send(S, AuthReq),
+    {ok, <<AuthLen:32>>} = gen_tcp:recv(S, 4, ?ACK_TIMEOUT),
+    {ok, <<16#70000002:32, 0:16, _AuthRest/binary>>} = gen_tcp:recv(S, AuthLen, ?ACK_TIMEOUT),
+    ok.
+
+sasl_creds() ->
+    Cfg = application:get_env(smalt, kafka, []),
+    case proplists:get_value(sasl_credentials, Cfg) of
+        M when is_map(M), map_size(M) > 0 ->
+            [{U, P} | _] = maps:to_list(M),
+            {to_bin(U), to_bin(P)};
+        [{U, P} | _] ->
+            {to_bin(U), to_bin(P)};
+        _ ->
+            erlang:error(no_sasl_credentials)
+    end.
+
+to_bin(B) when is_binary(B) -> B;
+to_bin(L) when is_list(L) -> list_to_binary(L);
+to_bin(A) when is_atom(A) -> atom_to_binary(A, utf8).
 
 ensure_aoq(APort) ->
     case get(asock) of
