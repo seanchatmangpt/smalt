@@ -53,7 +53,7 @@ run(Opts) when is_map(Opts) ->
         {ok, P} ->
             M = erlang:monitor(process, P),
             receive
-                {'DOWN', M, process, P, {completed, Receipt}} -> {ok, Receipt};
+                {'DOWN', M, process, P, {shutdown, {completed, Receipt}}} -> {ok, Receipt};
                 {'DOWN', M, process, P, Reason} -> {crash, Reason}
             after Timeout ->
                 erlang:demonitor(M, [flush]),
@@ -194,7 +194,7 @@ handle_event(internal, advance, seal, Data) ->
                   plan => [maps:get(id, S)
                            || S <- smalt_fond_plan:steps(maps:get(plan, Data))],
                   otp_release => otp_release_int()},
-            {stop, {completed, Receipt}};
+            {stop, {shutdown, {completed, Receipt}}};
         {refuse, Reason} ->
             %% Typed refusal: the fingerprint gate failed — no digest exists.
             erlang:error({seal_refused, Reason})
