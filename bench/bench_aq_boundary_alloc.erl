@@ -125,7 +125,7 @@ pterm_read() -> _ = 'Elixir.Smalt.Aoq.Tables':frame_types(), ok.
 %% ratio fence at every size.
 shim_fun(Op, S) ->
     SeqCopy = fun() ->
-                  _ = lists:seq(1, S),
+                  _ = erlang:make_tuple(S, 0),
                   {_, Payloads, _, _} = fixtures(),
                   _ = binary:copy(maps:get(S, Payloads)),
                   ok
@@ -158,7 +158,7 @@ run() ->
     %% burn-in: warm code paths, literal pools, refc binary allocators
     burn_in(),
 
-    Rows = [measure(Op, S) || Op <- ?OPS, S <- ?SIZES],
+    Rows = with_tprof(fun() -> [measure(Op, S) || Op <- ?OPS, S <- ?SIZES] end),
 
     %% CALIBRATION (unfenced-informational): derive the ratio band from
     %% the measured real rows BEFORE any verdict is applied.
@@ -186,7 +186,7 @@ run() ->
                          RowsJson),
 
     %% Falsifier: same fences under word-proportional shims.
-    ShimRows = [measure_with(Op, S, shim_fun(Op, S)) || Op <- ?OPS, S <- ?SIZES],
+    ShimRows = with_tprof(fun() -> [measure_with(Op, S, shim_fun(Op, S)) || Op <- ?OPS, S <- ?SIZES] end),
     ShimSizeDeltas = [begin
                           WsAll = [maps:get(alloc_words_per_op, R)
                                    || R <- ShimRows, maps:get(op, R) =:= Op],
@@ -305,15 +305,43 @@ alloc_words_per_op(Fun, N) ->
     Loop = fun() -> do_n(Fun, N) end,
     profile_words(Loop) / N.
 
+%% Reuse a single scoped tprof session across calls to avoid ~1.3s/call
+%% tprof:profile startup+full-module-scan overhead while preserving exact
+%% call_memory attribution on the bench and AOQ target modules.
+with_tprof(Fun) ->
+    {ok, _} = tprof:start(#{type => call_memory}),
+    Mods = [?MODULE,
+            'Elixir.Smalt.Aoq.Frame',
+            'Elixir.Smalt.Aoq.Tables',
+            'Elixir.Smalt.Aoq.Cursor'],
+    _ = [tprof:set_pattern(M, '_', '_') || M <- Mods],
+    _ = tprof:enable_trace([self()]),
+    try
+        Fun()
+    after
+        _ = tprof:disable_trace([self()]),
+        _ = tprof:stop()
+    end.
+
 %% tprof call_memory: profile returns {Result, Profile} (report => return);
-%% tolerate either order and sum allocated bytes.
+%% tolerate either order and sum allocated bytes. When a scoped tprof server
+%% is already active (inside run/0), reuse it via restart/collect.
 profile_words(Loop) ->
-    {Profile, _} = case tprof:profile(Loop, #{type => call_memory,
-                                              report => return,
-                                              processes => [self()]}) of
-                       {A, B} when is_map(A) -> {A, B};
-                       {A, B} -> {B, A}
-                   end,
+    Profile =
+        case whereis(tprof) of
+            undefined ->
+                {P, _} = case tprof:profile(Loop, #{type => call_memory,
+                                                    report => return,
+                                                    processes => [self()]}) of
+                             {A, B} when is_map(A) -> {A, B};
+                             {A, B} -> {B, A}
+                         end,
+                P;
+            _Pid ->
+                _ = tprof:restart(),
+                _ = Loop(),
+                tprof:collect()
+        end,
     Words =
         case Profile of
             {call_memory, Entries} ->
@@ -387,7 +415,7 @@ min_of_n(Fun) ->
 %% contract; repaired this session, disclosed in the receipt.
 twin_fun(_Op, S) ->
     fun() ->
-        _ = lists:seq(1, S),
+        _ = erlang:make_tuple(S, 0),
         {_, Payloads, _, _} = fixtures(),
         _ = binary:copy(maps:get(S, Payloads)),
         ok
