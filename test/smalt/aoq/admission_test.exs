@@ -85,6 +85,13 @@ defmodule Smalt.Aoq.AdmissionTest do
              Admission.admit_batch(:nope)
   end
 
+  test "admit_batch of 33 items refuses with :smalt_aoq_batch_oversize prior to encode_fold/1" do
+    frames = List.duplicate(@conforming, 33)
+
+    assert {:refused, :smalt_aoq_batch_oversize, %{count: 33, max: 32}} =
+             Admission.admit_batch(frames, engine_opts: engine_opts())
+  end
+
   # -- conformance corpus (fixtures + manifest) -------------------------------
 
   test "conformance corpus: per-file verdict matches the manifest" do

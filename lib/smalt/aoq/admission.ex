@@ -142,8 +142,15 @@ defmodule Smalt.Aoq.Admission do
         end
 
       {:refused, :smalt_shacl_violation, details} ->
-        violating = bisect(frames, opts)
-        refused = {:refused, :smalt_shacl_violation, Map.put(details, :violating_frames, violating)}
+        refused =
+          case bisect(frames, opts) do
+            {:ok, violating} ->
+              {:refused, :smalt_shacl_violation, Map.put(details, :violating_frames, violating)}
+
+            {:refused, _, _} = bisect_refused ->
+              bisect_refused
+          end
+
         refused_event(refused, length(frames))
 
       {:refused, _, _} = refused ->
@@ -171,29 +178,37 @@ defmodule Smalt.Aoq.Admission do
   # is attributed by its batch index. Worst case log2(N) engine calls per
   # violating frame; a conforming whole (already excluded by the caller)
   # would be zero.
-  @spec bisect([binary()], keyword()) :: [non_neg_integer()]
-  defp bisect(frames, opts), do: bisect_range(frames, 0, opts, []) |> Enum.sort()
+  @spec bisect([binary()], keyword()) ::
+          {:ok, [{non_neg_integer(), binary()}]} | {:refused, atom(), map()}
+  defp bisect(frames, opts) do
+    case bisect_range(frames, 0, opts, []) do
+      {:ok, acc} -> {:ok, Enum.sort(acc)}
+      {:refused, _, _} = refused -> refused
+    end
+  end
 
-  defp bisect_range([], _base, _opts, acc), do: acc
+  defp bisect_range([], _base, _opts, acc), do: {:ok, acc}
 
   defp bisect_range(frames, base, opts, acc) do
     case ShaclAdmission.admit(encode_fold(frames), [shape_iri: @shape_iri, data_fold: true] ++ opts) do
       {:ok, _} ->
-        acc
+        {:ok, acc}
 
       {:refused, :smalt_shacl_violation, _} ->
         case frames do
           [one] ->
-            [{base, one} | acc]
+            {:ok, [{base, one} | acc]}
 
           frames ->
             {left, right} = Enum.split(frames, div(length(frames), 2))
-            acc1 = bisect_range(left, base, opts, acc)
-            bisect_range(right, base + length(left), opts, acc1)
+
+            with {:ok, acc1} <- bisect_range(left, base, opts, acc) do
+              bisect_range(right, base + length(left), opts, acc1)
+            end
         end
 
       {:refused, _, _} = refused ->
-        raise ArgumentError, "bisect hit non-violation refusal: " <> inspect(refused)  # AOQ-FENCE-OK: prose/Turtle text build, not AoQ frame egress
+        refused
     end
   end
 
