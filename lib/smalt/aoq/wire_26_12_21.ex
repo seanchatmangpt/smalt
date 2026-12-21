@@ -10,6 +10,10 @@ defmodule Smalt.Aoq.Wire261221 do
   @magic <<0x41, 0x4F, 0x51, 0x00>>
   @version <<0x26, 0x12, 0x21, 0x00>>
   @header_bytes 192
+  @max_payload 65_536
+  @profile_cnsa2_nss 0x0014
+  @profile_eu_nato_hybrid 0x0015
+  @flag_known_mask 0x000F
   @pccf_v2_bytes 768
   @refusal_pccf_v2_mismatch 0xE606
 
@@ -97,6 +101,18 @@ defmodule Smalt.Aoq.Wire261221 do
       version != @version ->
         {:error, :invalid_version}
 
+      flags != @profile_cnsa2_nss and flags != @profile_eu_nato_hybrid ->
+        {:error, :bad_profile}
+
+      Bitwise.band(kind, Bitwise.bnot(@flag_known_mask)) != 0 ->
+        {:error, :unknown_flags}
+
+      payload_len > @max_payload ->
+        {:error, :payload_too_large}
+
+      not valid_gleif_elf?(tag) ->
+        {:error, :bad_gleif_elf}
+
       true ->
         {:ok,
          %__MODULE__{
@@ -116,6 +132,12 @@ defmodule Smalt.Aoq.Wire261221 do
          }}
     end
   end
+
+  defp valid_gleif_elf?(<<a, b, c, d>>) do
+    gleif_char?(a) and gleif_char?(b) and gleif_char?(c) and gleif_char?(d)
+  end
+
+  defp gleif_char?(b), do: b in ?A..?Z or b in ?0..?9
 
   @spec encode(t()) :: binary()
   def encode(%__MODULE__{} = h) do
