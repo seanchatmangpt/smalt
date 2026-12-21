@@ -1,10 +1,12 @@
 defmodule Smalt.Aoq.Replication.ReplicatorTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Smalt.Aoq.Frame
   alias Smalt.Aoq.Replication.Replicator
+  alias Smalt.Aoq.Tables
 
   setup do
+    :ok = Tables.boot()
     dir = Path.join(System.tmp_dir!(), "smalt_w01_#{:erlang.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf(dir) end)
