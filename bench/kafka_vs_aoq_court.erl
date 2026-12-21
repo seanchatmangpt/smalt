@@ -428,7 +428,8 @@ frame_iolist(Seq) ->
     Payload = payload(),
     {ok, Io} = 'Elixir.Smalt.Aoq.Frame':encode_frame(
                  #{'__struct__' => 'Elixir.Smalt.Aoq.Frame',
-                   epoch => 0, seq => Seq, type => 1, flags => 0,
+                   epoch => 0, key_id => 0, frame_ordinal => 0,
+                   seq => Seq, type => 1, flags => 0,
                    payload_len => byte_size(Payload)},
                  Payload),
     Io.
@@ -445,7 +446,8 @@ payload() ->
 produce_req(Corr, Batch) ->
     BatchBin = iolist_to_binary(Batch),
     Rs = <<-1:64/signed, (byte_size(BatchBin)):32, BatchBin/binary>>,
-    Body = [<<1:16,                          %% acks=1
+    Body = [<<-1:16/signed,                  %% null transactional_id (v3)
+              -1:16/signed,                  %% acks=all
               5000:32,                       %% timeout_ms
               1:32,                          %% 1 topic
               5:16, ?TOPIC/binary,           %% topic "kafka"
