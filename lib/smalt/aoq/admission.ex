@@ -103,10 +103,13 @@ defmodule Smalt.Aoq.Admission do
   ## -- internal -------------------------------------------------------------
 
   defp do_admit_batch(frames, opts) do
-    fold = encode_fold(frames)
-    shacl_opts = [shape_iri: @shape_iri, data_fold: true] ++ opts
+    if length(frames) > @batch_max do
+      {:refused, :smalt_aoq_batch_oversize, %{count: length(frames), max: @batch_max}}
+    else
+      fold = encode_fold(frames)
+      shacl_opts = [shape_iri: @shape_iri, data_fold: true] ++ opts
 
-    case ShaclAdmission.admit(fold, shacl_opts) do
+      case ShaclAdmission.admit(fold, shacl_opts) do
       {:ok, _folded_run_receipt} ->
         # The folded run's internal receipt is never reused: the batch
         # receipt is minted fresh over (digest, shape_iri, per-frame hashes).
@@ -145,6 +148,7 @@ defmodule Smalt.Aoq.Admission do
 
       {:refused, _, _} = refused ->
         refused_event(refused, length(frames))
+    end
     end
   end
 

@@ -48,8 +48,12 @@ defmodule Smalt.Aoq.Transport do
       sockaddr = %{family: :inet, addr: addr, port: port}
 
       case connect_bounded(sock, sockaddr, deadline(timeout)) do
-        :ok -> {:ok, sock}
-        {:error, _} = refusal -> refusal
+        :ok ->
+          {:ok, sock}
+
+        {:error, _} = refusal ->
+          _ = :socket.close(sock)
+          refusal
       end
     else
       {:error, reason} -> refuse(reason)

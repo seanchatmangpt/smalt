@@ -143,7 +143,10 @@ defmodule Smalt.Aoq.Worker do
   def via(idx, count), do: registered(rem(idx, count))
 
   @doc false
-  def loop(index), do: loop(index, [])
+  def loop(index) do
+    Process.flag(:trap_exit, true)
+    loop(index, [])
+  end
 
   # L9 cross-lane attach (disclosed per both-receipt law): the parse-discard
   # arm became a micro-batch admission accumulate/dispatch. The cap is
@@ -164,6 +167,12 @@ defmodule Smalt.Aoq.Worker do
           :stop ->
             # Drain the tail batch before stopping (refusals are dead-lettered
             # inside admit_batch, never dropped silently here).
+            case :lists.reverse(pending) do
+              [] -> :ok
+              batch -> Smalt.Aoq.Admission.admit_batch(batch)
+            end
+
+          {:EXIT, _from, _reason} ->
             case :lists.reverse(pending) do
               [] -> :ok
               batch -> Smalt.Aoq.Admission.admit_batch(batch)

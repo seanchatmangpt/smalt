@@ -35,10 +35,15 @@ defmodule Smalt.Aoq.Replication.Replicator do
     source_id = Keyword.get(opts, :source_id, "s21.src.node-a")
 
     with {:ok, stream} <- build_stream(entries, source_id),
-         {:ok, sock} <- :gen_udp.open(0, [:binary]),
-         :ok <- push_stream(sock, stream.frames, hp) do
-      :gen_udp.close(sock)
-      {:ok, %{source_id: source_id, sent: length(entries), head: stream.head}}
+         {:ok, sock} <- :gen_udp.open(0, [:binary]) do
+      try do
+        case push_stream(sock, stream.frames, hp) do
+          :ok -> {:ok, %{source_id: source_id, sent: length(entries), head: stream.head}}
+          err -> err
+        end
+      after
+        :gen_udp.close(sock)
+      end
     end
   end
 
