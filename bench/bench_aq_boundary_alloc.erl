@@ -309,7 +309,8 @@ alloc_words_per_op(Fun, N) ->
 %% tolerate either order and sum allocated bytes.
 profile_words(Loop) ->
     {Profile, _} = case tprof:profile(Loop, #{type => call_memory,
-                                              report => return}) of
+                                              report => return,
+                                              processes => [self()]}) of
                        {A, B} when is_map(A) -> {A, B};
                        {A, B} -> {B, A}
                    end,
