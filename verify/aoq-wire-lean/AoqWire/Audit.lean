@@ -4,6 +4,7 @@ import AoqWire.CalVer
 import AoqWire.Profile
 import AoqWire.Nonce
 import AoqWire.Envelope
+import AoqWire.Bounds
 
 namespace AoqWire.Audit
 
@@ -52,6 +53,12 @@ theorem collectAxiomsFuel_zero_nonempty
 #print axioms AoqWire.Profile.profiles_disjoint
 #print axioms AoqWire.Nonce.coldRestart_strict_mono
 #print axioms AoqWire.Envelope.pccfV2_eq_768
+#print axioms AoqWire.Bounds.deferred_cold_flight_le_initcwnd10
+#print axioms AoqWire.Bounds.ws4_payload_eq_16mib
+#print axioms AoqWire.Bounds.ws4_header_overhead_eq
+#print axioms AoqWire.Bounds.u64AddChecked_overflow_none
+#print axioms AoqWire.Bounds.u64AddChecked_max_succ_none
+#print axioms AoqWire.Bounds.u64AddChecked_sound
 #print axioms AoqWire.Audit.collectAxiomsFuel_zero_nonempty
 
 end AoqWire.Audit

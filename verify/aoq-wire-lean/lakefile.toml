@@ -12,5 +12,6 @@ roots = [
   "AoqWire.Profile",
   "AoqWire.Nonce",
   "AoqWire.Envelope",
+  "AoqWire.Bounds",
   "AoqWire.Audit",
 ]
