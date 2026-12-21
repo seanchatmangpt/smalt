@@ -116,4 +116,20 @@ defmodule Smalt.Aoq.TransportTest do
     # force a typed-failure path instead: bad host resolution.
     assert {:error, {:transport_refusal, _}} = Transport.open("not-a-host.invalid", 9000)
   end
+
+  test "100 refused connect_bounded/3 calls leak zero file descriptors" do
+    # Warm up before taking baseline snapshot.
+    assert {:error, {:transport_refusal, _}} =
+             Transport.open({0, 0, 0, 0, 0, 0, 0, 1}, 9000, timeout: 50)
+
+    fd_before = length(File.ls!("/dev/fd"))
+
+    for _ <- 1..100 do
+      assert {:error, {:transport_refusal, _}} =
+               Transport.open({0, 0, 0, 0, 0, 0, 0, 1}, 9000, timeout: 50)
+    end
+
+    fd_after = length(File.ls!("/dev/fd"))
+    assert fd_after - fd_before == 0
+  end
 end

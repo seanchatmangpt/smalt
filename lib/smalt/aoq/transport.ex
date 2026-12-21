@@ -51,9 +51,16 @@ defmodule Smalt.Aoq.Transport do
         :ok ->
           {:ok, sock}
 
+        {:ok, _} ->
+          {:ok, sock}
+
         {:error, _} = refusal ->
           _ = :socket.close(sock)
           refusal
+
+        other ->
+          _ = :socket.close(sock)
+          refuse(other)
       end
     else
       {:error, reason} -> refuse(reason)
@@ -310,14 +317,26 @@ defmodule Smalt.Aoq.Listener do
   defp bind(cfg) do
     port = Keyword.fetch!(cfg, :port)
 
-    with {:ok, sock} <- :socket.open(:inet, :dgram, :udp),
-         :ok <- :socket.bind(sock, %{family: :inet, addr: {127, 0, 0, 1}, port: port}) do
-      case :socket.sockname(sock) do
-        {:ok, %{port: bound}} -> {:ok, sock, bound}
-        other -> {:error, other}
-      end
-    else
-      {:error, reason} -> {:error, reason}
+    case :socket.open(:inet, :dgram, :udp) do
+      {:ok, sock} ->
+        case :socket.bind(sock, %{family: :inet, addr: {127, 0, 0, 1}, port: port}) do
+          :ok ->
+            case :socket.sockname(sock) do
+              {:ok, %{port: bound}} ->
+                {:ok, sock, bound}
+
+              other ->
+                _ = :socket.close(sock)
+                {:error, other}
+            end
+
+          {:error, reason} ->
+            _ = :socket.close(sock)
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
