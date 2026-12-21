@@ -3,7 +3,7 @@ defmodule Smalt.Aoq.Wire261221 do
   Pure Elixir byte-for-byte decoder/encoder for the 192-byte (384 hex char)
   AoQ 26.12.21 wire header (`test/data/aoq_26_12_21_golden.hex`).
 
-  Also emits the canonical `0xE606` refusal tuple for `PccfV2` 768 B size
+  Also emits the canonical `0xE607` refusal tuple for `PccfV2` 768 B size
   mismatches (leaving `0xE501` untouched).
   """
 
@@ -15,7 +15,7 @@ defmodule Smalt.Aoq.Wire261221 do
   @profile_eu_nato_hybrid 0x0015
   @flag_known_mask 0x000F
   @pccf_v2_bytes 768
-  @refusal_pccf_v2_mismatch 0xE606
+  @refusal_pccf_v2_mismatch 0xE607
 
   @type t :: %__MODULE__{
           magic: binary(),
@@ -159,7 +159,7 @@ defmodule Smalt.Aoq.Wire261221 do
   end
 
   @doc """
-  Validate a `PccfV2` payload length, returning `{:error, {:refusal, 0xE606, :pccf_v2_length_mismatch}}`
+  Validate a `PccfV2` payload length, returning `{:error, {:refusal, 0xE607, :pccf_v2_length_mismatch}}`
   when `byte_size(bin) != 768`.
   """
   @spec check_pccf_v2(binary()) :: :ok | {:error, {:refusal, non_neg_integer(), atom()}}

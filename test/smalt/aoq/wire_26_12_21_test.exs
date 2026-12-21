@@ -33,10 +33,10 @@ defmodule Smalt.Aoq.Wire261221Test do
     assert {:error, :invalid_length} = Wire261221.decode(binary_part(raw, 0, 191))
   end
 
-  test "emits 0xE606 refusal on PccfV2 768 B mismatch" do
+  test "emits 0xE607 refusal on PccfV2 768 B mismatch" do
     assert :ok = Wire261221.check_pccf_v2(:binary.copy(<<0>>, 768))
 
-    assert {:error, {:refusal, 0xE606, :pccf_v2_length_mismatch}} =
+    assert {:error, {:refusal, 0xE607, :pccf_v2_length_mismatch}} =
              Wire261221.check_pccf_v2(:binary.copy(<<0>>, 767))
   end
 end
