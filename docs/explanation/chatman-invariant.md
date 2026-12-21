@@ -64,7 +64,7 @@ identity proof: `docs/jira/v26.10.16/sdk-results/nfr4-identity-proof.md`.
 ## Why an affidavit
 
 The seal converts each admissible transition into a tamper-evident
-record (352-byte CTRT binding blake3(delta), tariff basis, deontic
+record (352-byte CTRT binding SHA-512(delta), tariff basis, deontic
 modality). That is the invariant's *memory*: once transitions are
 sealed, "the invariant held" is a checkable claim about the past, not a
 per-run assertion. The full mechanism-by-mechanism register, including

@@ -4,7 +4,7 @@ defmodule Smalt.Aoq.Arrow.Loader do
 
   `load/1` reads the schema bundle (`Smalt.Aoq.Arrow.Bundle.decode/1`),
   runs every schema through the four-tier court
-  (`Smalt.Aoq.Arrow.Court`), and re-derives the BLAKE3 digest — the
+  (`Smalt.Aoq.Arrow.Court`), and re-derives the SHA-512 digest — the
   bundled digest is a pinned claim, never trusted as truth. On any
   refusal the load fails closed with the court verdict.
 

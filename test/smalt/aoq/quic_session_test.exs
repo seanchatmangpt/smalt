@@ -86,7 +86,19 @@ defmodule Smalt.Aoq.QuicSessionTest do
     {:ok, conn} =
       eventually_value(fn -> Quic.connect(cli, "127.0.0.1:#{ctx.port}", "localhost") end)
 
-    {:ok, stream} = Quic.stream_open(conn)
+    {:ok, stream} =
+      eventually_value(fn ->
+        case Quic.stream_open(conn) do
+          {:ok, _} = ok ->
+            ok
+
+          {:error, {:quic_refusal, {:nif_stream_open_failed, _}}} = retry ->
+            retry
+
+          {:error, _} = fatal ->
+            {:halt, fatal}
+        end
+      end)
     :ok = Quic.stream_send(stream, payload)
     assert {:ok, ^payload} = Quic.stream_recv(stream, 10_000)
     stream
@@ -101,6 +113,9 @@ defmodule Smalt.Aoq.QuicSessionTest do
     case fun.() do
       {:ok, _} = ok ->
         ok
+
+      {:halt, value} ->
+        value
 
       other ->
         if System.monotonic_time(:millisecond) >= deadline do

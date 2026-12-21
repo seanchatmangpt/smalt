@@ -117,8 +117,8 @@ defmodule Smalt.Integration.GraphlawShaclAdmissionTest do
     assert {:ok, receipt} = ShaclAdmission.admit(@conforming, opts ++ [shapes: @object_storage_shapes, shape_iri: "tosca:ObjectStorageShape"])
     assert receipt.admitted
     assert receipt.engine_digest == ShaclAdmission.pinned_digest()
-    assert byte_size(receipt.receipt_sha256) == 64
-    assert Regex.match?(~r/^[0-9a-f]{64}$/, receipt.receipt_sha256)
+    assert byte_size(receipt.receipt_sha512) == 128
+    assert Regex.match?(~r/^[0-9a-f]{128}$/, receipt.receipt_sha512)
 
     assert {:ok, envelope} = ShaclAdmission.admit_envelope(@conforming, opts ++ [shapes: @object_storage_shapes])
 

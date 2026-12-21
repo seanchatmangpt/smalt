@@ -223,8 +223,8 @@ defmodule Smalt.Aoq.RdfProjector do
 
     frame_triples =
       for rec <- records do
-        f = String.to_atom(frame_label(rec))
-        s = String.to_atom(Map.fetch!(src_ix, rec.guid))
+        f = frame_label(rec)
+        s = Map.fetch!(src_ix, rec.guid)
 
         base = [
           {f, :rdf_type, :prov_activity},
@@ -248,11 +248,10 @@ defmodule Smalt.Aoq.RdfProjector do
 
     source_triples =
       for {guid, label} <- src_ix,
-          atom = String.to_atom(label),
           t <- [
-            {atom, :rdf_type, :cimi_stream_source},
-            {atom, :dcterms_identifier, guid},
-            {atom, :dcterms_title, guid}
+            {label, :rdf_type, :cimi_stream_source},
+            {label, :dcterms_identifier, guid},
+            {label, :dcterms_title, guid}
           ] do
         t
       end

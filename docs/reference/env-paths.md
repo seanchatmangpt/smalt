@@ -56,9 +56,8 @@ typed skips (exit 3 in scripts), never fake passes.
 
 - Default: none
 - Effect: Documentation-only reference in test headers naming the Go membrane source of ported
-  laws (`internal/dialect/azure/*`, blake3 vectors)
-- Where read: `test/integration/blob_xml_error_test.exs`, `blob_sharedkey_test.exs`,
-  `test/smalt/posh/blake3_vectors_test.exs` (comments)
+  laws (`internal/dialect/azure/*`; legacy hash vectors retired in favor of SHA-512 ABI v2)
+- Where read: `test/integration/blob_xml_error_test.exs`, `blob_sharedkey_test.exs` (comments)
 
 ### `COURTROOM_CONSUMER`
 

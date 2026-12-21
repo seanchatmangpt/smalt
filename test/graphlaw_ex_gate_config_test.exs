@@ -22,14 +22,14 @@ defmodule Smalt.GraphlawEx.GateConfigTest do
   alias Smalt.GraphlawEx.AdmissionGate
 
   @engine "gl-engine-digest-config"
-  @receipt String.duplicate("f", 64)
+  @receipt String.duplicate("f", 128)
   @body "config-court-body"
 
   defp env(overrides \\ []) do
     Enum.into(overrides, %{
       admitted_mutation: true,
       payload_bytes: @body,
-      receipt_blake3: @receipt,
+      receipt_sha512: @receipt,
       engine_digest: @engine,
       ocel_frame: %{event_class: :mutation_admitted}
     })
@@ -64,7 +64,7 @@ defmodule Smalt.GraphlawEx.GateConfigTest do
     # malformed receipt, nil envelope — all pass through when disabled.
     assert AdmissionGate.gate("PUT", env(payload_bytes: "tampered"), opts()) == :ok
 
-    assert AdmissionGate.gate("PUT", env(receipt_blake3: "nothex"), opts()) == :ok
+    assert AdmissionGate.gate("PUT", env(receipt_sha512: "nothex"), opts()) == :ok
     assert AdmissionGate.gate("PUT", nil, opts()) == :ok
   end
 

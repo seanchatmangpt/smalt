@@ -283,10 +283,10 @@ defmodule Smalt.Aoq.Listener do
     :persistent_term.get({__MODULE__, :refusal}, nil)
   end
 
-  @doc "Stop the listener process."
+  @doc "Stop the listener process gracefully."
   @spec stop(pid) :: :ok
-  def stop(pid) do
-    Process.exit(pid, :kill)
+  def stop(pid) when is_pid(pid) do
+    send(pid, :stop)
     :ok
   end
 
@@ -352,24 +352,31 @@ defmodule Smalt.Aoq.Listener do
   # timeout; `:timeout` re-arms until the monotonic idle deadline lapses,
   # then refuses typed (SLEEP-CLASS: POLL-STEP — the runtime owns the wait).
   defp loop(sock, sink, idle_ms, deadline) do
-    case :socket.recvmsg(sock, @buf_size, 0, @poll_interval) do
-      {:ok, %{iov: iovec}} ->
-        payload = iovec |> List.wrap() |> :erlang.iolist_to_binary()
-        handoff(sink, payload)
-        loop(sock, sink, idle_ms, deadline(idle_ms))
+    receive do
+      :stop ->
+        _ = :socket.close(sock)
+        :ok
+    after
+      0 ->
+        case :socket.recvmsg(sock, @buf_size, 0, @poll_interval) do
+          {:ok, %{iov: iovec}} ->
+            payload = iovec |> List.wrap() |> :erlang.iolist_to_binary()
+            handoff(sink, payload)
+            loop(sock, sink, idle_ms, deadline(idle_ms))
 
-      {:error, :timeout} ->
-        if System.monotonic_time(:millisecond) >= deadline do
-          give_up(sock, :recv_timeout)
-        else
-          loop(sock, sink, idle_ms, deadline)
+          {:error, :timeout} ->
+            if System.monotonic_time(:millisecond) >= deadline do
+              give_up(sock, :recv_timeout)
+            else
+              loop(sock, sink, idle_ms, deadline)
+            end
+
+          {:error, reason} ->
+            give_up(sock, reason)
+
+          other ->
+            give_up(sock, other)
         end
-
-      {:error, reason} ->
-        give_up(sock, reason)
-
-      other ->
-        give_up(sock, other)
     end
   end
 
@@ -460,10 +467,10 @@ defmodule Smalt.Aoq.Session do
           :ok | {:error, Smalt.Aoq.Session.Lease.Fence.refusal()}
   def fence(lease, lease_id, frame), do: Smalt.Aoq.Session.Lease.Fence.check(lease, lease_id, frame)
 
-  @doc "Stop the session process."
+  @doc "Stop the session process gracefully."
   @spec stop(pid) :: :ok
-  def stop(pid) do
-    Process.exit(pid, :kill)
+  def stop(pid) when is_pid(pid) do
+    send(pid, :stop)
     :ok
   end
 
@@ -492,24 +499,31 @@ defmodule Smalt.Aoq.Session do
   # monotonic idle deadline lapses, then refuses typed
   # (SLEEP-CLASS: POLL-STEP — the runtime owns the wait).
   defp loop(sock, owner, handler, idle_ms, deadline) do
-    case :socket.recvmsg(sock, @buf_size, 0, @poll_interval) do
-      {:ok, %{iov: iovec}} ->
-        payload = iovec |> List.wrap() |> :erlang.iolist_to_binary()
-        handler.(payload)
-        loop(sock, owner, handler, idle_ms, deadline(idle_ms))
+    receive do
+      :stop ->
+        _ = :socket.close(sock)
+        :ok
+    after
+      0 ->
+        case :socket.recvmsg(sock, @buf_size, 0, @poll_interval) do
+          {:ok, %{iov: iovec}} ->
+            payload = iovec |> List.wrap() |> :erlang.iolist_to_binary()
+            handler.(payload)
+            loop(sock, owner, handler, idle_ms, deadline(idle_ms))
 
-      {:error, :timeout} ->
-        if System.monotonic_time(:millisecond) >= deadline do
-          done(sock, owner, {:transport_refusal, :recv_timeout})
-        else
-          loop(sock, owner, handler, idle_ms, deadline)
+          {:error, :timeout} ->
+            if System.monotonic_time(:millisecond) >= deadline do
+              done(sock, owner, {:transport_refusal, :recv_timeout})
+            else
+              loop(sock, owner, handler, idle_ms, deadline)
+            end
+
+          {:error, reason} ->
+            done(sock, owner, {:transport_refusal, reason})
+
+          other ->
+            done(sock, owner, {:transport_refusal, other})
         end
-
-      {:error, reason} ->
-        done(sock, owner, {:transport_refusal, reason})
-
-      other ->
-        done(sock, owner, {:transport_refusal, other})
     end
   end
 

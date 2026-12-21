@@ -34,7 +34,7 @@ defmodule Smalt.Aoq.Admission do
 
   ## Receipt
 
-  The batch receipt is a FRESH sha256 over (engine_digest, shape_iri,
+  The batch receipt is a FRESH sha512 over (engine_digest, shape_iri,
   per-frame hash list in order) - the folded run's internal ShaclAdmission
   receipt (minted over the expanded text) is NEVER reused: one receipt per
   admitted surface, and the batch receipt pins the exact frame list that
@@ -66,9 +66,9 @@ defmodule Smalt.Aoq.Admission do
   @doc """
   Admit a list of frame documents (binaries) as ONE batch.
 
-  Returns `{:ok, receipt}` with keys `:admitted`, `:receipt_sha256` (64-char
+  Returns `{:ok, receipt}` with keys `:admitted`, `:receipt_sha512` (128-char
   lowercase hex), `:engine_digest`, `:frame_count`, `:frame_hashes`
-  (per-frame sha256 hex in order), `:violating_frames` (empty list on the
+  (per-frame sha512 hex in order), `:violating_frames` (empty list on the
   admit path) — or `{:refused, code, details}`.
 
   Refusal codes (append-only): `:smalt_shacl_violation` (details carry
@@ -119,7 +119,7 @@ defmodule Smalt.Aoq.Admission do
         envelope = %{
           admitted_mutation: true,
           payload_bytes: fold,
-          receipt_blake3: receipt,
+          receipt_sha512: receipt,
           engine_digest: digest,
           ocel_frame: %{shape: @shape_iri, data_bytes: byte_size(fold)}
         }
@@ -131,7 +131,7 @@ defmodule Smalt.Aoq.Admission do
           {:ok,
            %{
              admitted: true,
-             receipt_sha256: receipt,
+             receipt_sha512: receipt,
              engine_digest: digest,
              frame_count: length(frames),
              frame_hashes: hashes,
@@ -166,11 +166,11 @@ defmodule Smalt.Aoq.Admission do
     end
   end
 
-  defp frame_hash(frame), do: Base.encode16(:crypto.hash(:sha256, frame), case: :lower)
+  defp frame_hash(frame), do: Base.encode16(:crypto.hash(:sha512, frame), case: :lower)
 
   defp batch_receipt(digest, hashes) do
     payload = "#{digest}|#{@shape_iri}|#{Enum.join(hashes, ",")}"
-    Base.encode16(:crypto.hash(:sha256, payload), case: :lower)
+    Base.encode16(:crypto.hash(:sha512, payload), case: :lower)
   end
 
   # Bisect attribution: re-admit halves on the SAME seam; a conforming half
@@ -224,7 +224,7 @@ defmodule Smalt.Aoq.Admission do
           :ets.delete(table, receipt)
           :ok
         else
-          {:refused, :smalt_receipt_replay_fail, %{receipt_blake3: receipt}}
+          {:refused, :smalt_receipt_replay_fail, %{receipt_sha512: receipt}}
         end
     end
   end

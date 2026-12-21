@@ -18,7 +18,7 @@ fi
 # Scoped allowlist: only exclude archive/ (immutable historical records) and .git/.
 # Active code and schemas under TARGET_DIR are scanned fail-closed.
 # Tight per-file/per-line allowlist for immutable wire-magic constants and generated files:
-ALLOWLIST_RE='^(.*)?(rdf_projector\.ex:(21|39|208):|generated_aoq_header_layout\.ex:(5|52|58|62):|frame\.ex:(15|60|73):)'
+ALLOWLIST_RE='^(\./)?lib/smalt/aoq/(rdf_projector\.ex:(21|39|208):|generated_aoq_header_layout\.ex:(5|52|58|62):|frame\.ex:(15|60|73):)'
 # Rationale:
 # - rdf_projector.ex:21,39,208 — canonical v3 wire magic literal "AOQ1" for cimi:frame.magic SHACL contract
 # - generated_aoq_header_layout.ex:5,52,58,62 — ggen-generated twin of ontology.ttl (DO NOT EDIT)

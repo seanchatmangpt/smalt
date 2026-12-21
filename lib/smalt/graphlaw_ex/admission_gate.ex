@@ -3,7 +3,7 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
   GL28-2 — Smalt ingress commit gate (pure decision logic).
 
   A mutation (PUT/POST/DELETE) may commit only on an in-hand
-  `{:admitted_mutation, payload_bytes, receipt_blake3, engine_digest,
+  `{:admitted_mutation, payload_bytes, receipt_sha512, engine_digest,
   ocel_frame}` envelope minted by graphlaw_ex. The proof of admission is the
   receipt, not a boolean (GL28-2-SMALT-WIRE-SPEC §1-§3).
 
@@ -27,7 +27,7 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
     4. Engine — `envelope.engine_digest` must equal `opts[:engine_digest]`
        (the caller's view of the `:gl_engine_digest` `:persistent_term`),
        else `:smalt_engine_drift` (fail-closed on a nil digest).
-    5. Receipt — `receipt_blake3` must be 64 lowercase hex chars, else
+    5. Receipt — `receipt_sha512` must be 128 lowercase hex chars, else
        `:smalt_receipt_invalid`.
     6. Replay — when `opts[:seen_receipts]` (a MapSet) already contains the
        receipt, `:smalt_receipt_replay_fail`; an absent ledger skips the
@@ -63,14 +63,14 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
 
   require Logger
 
-  @envelope_keys ~w(admitted_mutation payload_bytes receipt_blake3 engine_digest ocel_frame)a
+  @envelope_keys ~w(admitted_mutation payload_bytes receipt_sha512 engine_digest ocel_frame)a
   @max_payload 16 * 1024 * 1024
 
   @gated_methods ~w(PUT POST DELETE)
   @ungated_methods ~w(GET HEAD OPTIONS)
 
-  @hex64_source "^[0-9a-f]{64}$"
-  @hex64_regex Regex.compile!(@hex64_source)
+  @hex128_source "^[0-9a-f]{128}$"
+  @hex128_regex Regex.compile!(@hex128_source)
   @type refused :: {:refused, code :: atom(), details :: map()}
   @type envelope :: map()
   @type opts :: keyword()
@@ -149,7 +149,7 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
   ## ── validation chain (first failure wins) ──────────────────────────────
 
   # Order pinned by the shared contract: envelope keys -> payload ->
-  # engine_digest -> receipt_blake3 well-formedness -> replay.
+  # engine_digest -> receipt_sha512 well-formedness -> replay.
   @spec validate(envelope() | nil, opts(), keyword()) :: :ok | refused()
   defp validate(envelope, opts, cfg) do
     with :ok <- envelope_check(envelope),
@@ -263,17 +263,17 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
     end
   end
 
-  # Step 5 — receipt well-formedness: 64 lowercase hex chars (BLAKE3 hex
+  # Step 5 — receipt well-formedness: 128 lowercase hex chars (SHA-512 hex
   # encoding of the canonical receipt document, spec §2.2). Deliberately
   # local and pure — the gate stays decidable without the engine up (spec §2.4).
   @spec receipt_check(envelope()) :: :ok | refused()
   defp receipt_check(envelope) do
-    receipt = Map.fetch!(envelope, :receipt_blake3)
+    receipt = Map.fetch!(envelope, :receipt_sha512)
 
-    if is_binary(receipt) and Regex.match?(hex64(), receipt) do
+    if is_binary(receipt) and Regex.match?(hex128(), receipt) do
       :ok
     else
-      {:refused, :smalt_receipt_invalid, %{receipt_blake3_class: value_class(receipt)}}
+      {:refused, :smalt_receipt_invalid, %{receipt_sha512_class: value_class(receipt)}}
     end
   end
 
@@ -282,7 +282,7 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
   # fails loud (FunctionClauseError) rather than coercing silently.
   @spec replay_check(envelope(), opts()) :: :ok | refused()
   defp replay_check(envelope, opts) do
-    receipt = Map.fetch!(envelope, :receipt_blake3)
+    receipt = Map.fetch!(envelope, :receipt_sha512)
 
     case opts[:seen_receipts] do
       nil ->
@@ -290,7 +290,7 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
 
       %MapSet{} = seen ->
         if MapSet.member?(seen, receipt) do
-          {:refused, :smalt_receipt_replay_fail, %{receipt_blake3: receipt}}
+          {:refused, :smalt_receipt_replay_fail, %{receipt_sha512: receipt}}
         else
           :ok
         end
@@ -307,7 +307,7 @@ defmodule Smalt.GraphlawEx.AdmissionGate do
   # attribute) so the read types as %Regex{} for the compiler — a sigil in a
   # module attribute types as binary and trips warnings-as-errors on
   # Regex.match?/2.
-  defp hex64, do: @hex64_regex
+  defp hex128, do: @hex128_regex
 
   defp blank?(nil), do: true
   defp blank?(false), do: true

@@ -18,14 +18,14 @@ defmodule Smalt.CommitGateTest do
   alias Smalt.GraphlawEx.AdmissionGate
 
   @engine "gl-engine-digest-aaaa"
-  @receipt String.duplicate("a", 64)
+  @receipt String.duplicate("a", 128)
   @body "mutation-body-bytes"
 
   defp env(overrides \\ []) do
     Enum.into(overrides, %{
       admitted_mutation: true,
       payload_bytes: @body,
-      receipt_blake3: @receipt,
+      receipt_sha512: @receipt,
       engine_digest: @engine,
       ocel_frame: %{event_class: :mutation_admitted}
     })
@@ -98,7 +98,7 @@ defmodule Smalt.CommitGateTest do
           admitted_mutation: false,
           admitted_mutation: nil,
           payload_bytes: nil,
-          receipt_blake3: nil,
+          receipt_sha512: nil,
           engine_digest: nil,
           ocel_frame: nil
         ] do
@@ -163,31 +163,31 @@ defmodule Smalt.CommitGateTest do
 
   test "malformed receipt hashes refuse :smalt_receipt_invalid" do
     bad_binary_receipts = [
-      String.duplicate("a", 63),
-      String.duplicate("a", 65),
-      String.duplicate("a", 63) <> "g",
-      String.upcase(String.duplicate("ab", 32))
+      String.duplicate("a", 127),
+      String.duplicate("a", 129),
+      String.duplicate("a", 127) <> "g",
+      String.upcase(String.duplicate("ab", 64))
     ]
 
     for bad <- bad_binary_receipts do
-      {:refused, :smalt_receipt_invalid, %{receipt_blake3_class: :binary}} =
-        AdmissionGate.gate("PUT", env(receipt_blake3: bad), opts())
+      {:refused, :smalt_receipt_invalid, %{receipt_sha512_class: :binary}} =
+        AdmissionGate.gate("PUT", env(receipt_sha512: bad), opts())
     end
 
-    {:refused, :smalt_receipt_invalid, %{receipt_blake3_class: :integer}} =
-      AdmissionGate.gate("PUT", env(receipt_blake3: 12_345), opts())
+    {:refused, :smalt_receipt_invalid, %{receipt_sha512_class: :integer}} =
+      AdmissionGate.gate("PUT", env(receipt_sha512: 12_345), opts())
 
-    {:refused, :smalt_receipt_invalid, %{receipt_blake3_class: :map}} =
-      AdmissionGate.gate("PUT", env(receipt_blake3: %{hash: @receipt}), opts())
+    {:refused, :smalt_receipt_invalid, %{receipt_sha512_class: :map}} =
+      AdmissionGate.gate("PUT", env(receipt_sha512: %{hash: @receipt}), opts())
   end
 
-  test "receipt hash is 64 lowercase hex: mixed-case boundary is invalid, hex digits valid" do
-    assert AdmissionGate.gate("PUT", env(receipt_blake3: String.duplicate("0", 64)), opts()) == :ok
+  test "receipt hash is 128 lowercase hex: mixed-case boundary is invalid, hex digits valid" do
+    assert AdmissionGate.gate("PUT", env(receipt_sha512: String.duplicate("0", 128)), opts()) == :ok
 
     assert code(
              AdmissionGate.gate(
                "PUT",
-               env(receipt_blake3: String.duplicate("a", 63) <> "A"),
+               env(receipt_sha512: String.duplicate("a", 127) <> "A"),
                opts()
              )
            ) == :smalt_receipt_invalid
@@ -198,12 +198,12 @@ defmodule Smalt.CommitGateTest do
   test "receipt already in the ledger refuses :smalt_receipt_replay_fail" do
     seen = MapSet.new([@receipt])
 
-    assert {:refused, :smalt_receipt_replay_fail, %{receipt_blake3: @receipt}} =
+    assert {:refused, :smalt_receipt_replay_fail, %{receipt_sha512: @receipt}} =
              AdmissionGate.gate("PUT", env(), opts(seen_receipts: seen))
   end
 
   test "fresh receipt against a populated ledger commits" do
-    seen = MapSet.new([String.duplicate("b", 64)])
+    seen = MapSet.new([String.duplicate("b", 128)])
 
     assert AdmissionGate.gate("PUT", env(), opts(seen_receipts: seen)) == :ok
   end
@@ -233,7 +233,7 @@ defmodule Smalt.CommitGateTest do
     {:refused, :smalt_engine_drift, _} =
       AdmissionGate.gate(
         "PUT",
-        env(engine_digest: "engine-B", receipt_blake3: "short"),
+        env(engine_digest: "engine-B", receipt_sha512: "short"),
         opts(engine_digest: "engine-A")
       )
   end
@@ -242,7 +242,7 @@ defmodule Smalt.CommitGateTest do
     seen = MapSet.new(["short"])
 
     {:refused, :smalt_receipt_invalid, _} =
-      AdmissionGate.gate("PUT", env(receipt_blake3: "short"), opts(seen_receipts: seen))
+      AdmissionGate.gate("PUT", env(receipt_sha512: "short"), opts(seen_receipts: seen))
   end
 
   ## ── zero state mutation on refusal and commit ───────────────────────────

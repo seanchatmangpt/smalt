@@ -159,11 +159,21 @@ defmodule Smalt.Aoq.Transport.Selector do
   end
 
   defp validate_ca(ca_der) do
-    _ = :public_key.pkix_decode_cert(ca_der, :otp)
-    :ok
+    case :public_key.pkix_decode_cert(ca_der, :otp) do
+      {:OTPCertificate, _, _, _} -> :ok
+      _other -> {:error, {:selector_refusal, {:bad_ca, :unexpected_cert_format}}}
+    end
   rescue
-    e -> {:error, {:selector_refusal, {:bad_ca, e.__struct__}}}
+    e in [ErlangError, ArgumentError] ->
+      {:error, {:selector_refusal, {:bad_ca, e.__struct__}}}
   catch
-    kind, _ -> {:error, {:selector_refusal, {:bad_ca, kind}}}
+    :error, {:asn1, _} = reason ->
+      {:error, {:selector_refusal, {:bad_ca, reason}}}
+
+    :error, :badarg ->
+      {:error, {:selector_refusal, {:bad_ca, :badarg}}}
+
+    :exit, {:asn1, _} = reason ->
+      {:error, {:selector_refusal, {:bad_ca, reason}}}
   end
 end

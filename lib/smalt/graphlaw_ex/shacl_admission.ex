@@ -186,7 +186,7 @@ defmodule Smalt.GraphlawEx.ShaclAdmission do
        %{
          admitted_mutation: true,
          payload_bytes: data,
-         receipt_blake3: receipt.receipt_sha256,
+         receipt_sha512: receipt.receipt_sha512,
          engine_digest: receipt.engine_digest,
          ocel_frame: %{shape: receipt.shape_iri, data_bytes: receipt.data_bytes}
        }}
@@ -261,15 +261,15 @@ defmodule Smalt.GraphlawEx.ShaclAdmission do
     shape_iri = opts[:shape_iri] || "tosca:ObjectStorageShape"
     payload = "#{digest}|#{shape_iri}|#{data}"
 
-    <<receipt::binary-size(64)>> =
-      :crypto.hash(:sha256, payload) |> Base.encode16(case: :lower)
+    <<receipt::binary-size(128)>> =
+      :crypto.hash(:sha512, payload) |> Base.encode16(case: :lower)
 
     %{
       admitted: true,
       engine_digest: digest,
       shape_iri: shape_iri,
       data_bytes: byte_size(data),
-      receipt_sha256: receipt
+      receipt_sha512: receipt
     }
   end
 

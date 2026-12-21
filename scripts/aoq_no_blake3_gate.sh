@@ -9,25 +9,41 @@ if [[ "${1:-}" == "--dir" ]]; then
 fi
 
 PATTERN='blake3|b3sum'
-# Tight allowlist: formal ban/refusal rule files and the gate itself.
-ALLOWLIST_REGEX='(verify/aoq-wire-lean/AoqWire/Profile\.lean|scripts/aoq_no_blake3_gate\.sh)'
+# Tight allowlist: formal ban/refusal rule files, Audit.lean:68 negative-control ban rule, and the gate itself.
+ALLOWLIST_REGEX='(verify/aoq-wire-lean/AoqWire/Profile\.lean|verify/aoq-wire-lean/AoqWire/Audit\.lean:68:|scripts/aoq_no_blake3_gate\.sh)'
 
 if [[ -n "$CUSTOM_DIR" ]]; then
-  if [[ ! -e "$CUSTOM_DIR" ]]; then
-    echo "REQ-NO-BLAKE3: target path not found: $CUSTOM_DIR" >&2
-    exit 2
-  fi
   TARGETS=("$CUSTOM_DIR")
 else
   TARGETS=("crates/aoq-wire" "lib/smalt/aoq" "verify/aoq-wire-lean")
 fi
 
-HITS="$(grep -rniE \
+for target in "${TARGETS[@]}"; do
+  if [[ ! -e "$target" ]]; then
+    echo "REQ-NO-BLAKE3: target path not found: $target" >&2
+    exit 2
+  fi
+done
+
+set +e
+RAW_HITS="$(grep -rniE \
   --exclude-dir=.git \
   --exclude-dir=.lake \
   --exclude-dir=target \
-  -- "$PATTERN" "${TARGETS[@]}" 2>/dev/null \
-  | grep -vE "$ALLOWLIST_REGEX" || true)"
+  -- "$PATTERN" "${TARGETS[@]}")"
+GREP_RC=$?
+set -e
+
+if [[ "$GREP_RC" -ge 2 ]]; then
+  echo "REQ-NO-BLAKE3 ERROR: grep failed with exit code $GREP_RC" >&2
+  exit "$GREP_RC"
+fi
+
+if [[ -n "$RAW_HITS" ]]; then
+  HITS="$(printf '%s\n' "$RAW_HITS" | grep -vE "$ALLOWLIST_REGEX" || true)"
+else
+  HITS=""
+fi
 
 if [[ -n "$HITS" ]]; then
   echo "REQ-NO-BLAKE3 FAIL [0xE820]: forbidden BLAKE3 reference(s) found:" >&2

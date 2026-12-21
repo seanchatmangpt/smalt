@@ -12,7 +12,7 @@ DELIBERATE-DIFFERENCE; tx/protocol NOT-APPLICABLE (Rust-only wire surfaces).
 ## strata-hash-pack
 
 - **Contract extracted**: digest width 32 bytes for every projected algorithm
-  {BLAKE3-256, SHA_256} (`hash_consts.rs`); SHA-256 per FIPS 180-4 (§4.2.2 K
+  {SHA-512, SHA_256} (`hash_consts.rs`); SHA-256 per FIPS 180-4 (§4.2.2 K
   constants, §4.1.2 H0, §5.1.1 padding, §6.2.2 rounds) with published ""/"abc"
   vectors (`hash_merkle.rs`); Strata Merkle rule: leaf = SHA-256(0x00‖leaf),
   node = SHA-256(0x01‖left‖right), single SHA-256 per level (family convention,
@@ -106,7 +106,7 @@ DELIBERATE-DIFFERENCE; tx/protocol NOT-APPLICABLE (Rust-only wire surfaces).
 - **Contract extracted**: fixed 56-byte STX1 framed header (`tx_consts.rs`):
   MAGIC 0x53545831 ("STX1", big-endian) @0; VERSION 0x01 @4; RESERVED 3 B @5
   (must be zero); NONCE u64 @8 (replay guard); INPUT_COUNT u32 @16;
-  OUTPUT_COUNT u32 @20; PAYLOAD_DIGEST 32 B @24 (BLAKE3-256 over the full
+  OUTPUT_COUNT u32 @20; PAYLOAD_DIGEST 32 B @24 (SHA-512 over the full
   canonical serialization, digest slot zeroed); body widths TX_INPUT_LEN 36
   (32 B prev TxId + u32 output index), TX_OUTPUT_LEN 9 (u64 value + u8 unit
   tag); offset abutment chain law (fields tile [0, 56)).

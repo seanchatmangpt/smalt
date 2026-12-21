@@ -4,6 +4,10 @@ version = "26.12.21"
 edition = "2021"
 license = "Apache-2.0 OR MIT"
 description = "Canonical #![no_std], zero-heap, crypto-free 192 B wire-framing leaf crate for AoQ v26.12.21"
+readme = "README.md"
+repository = "https://github.com/seanchatmangpt/smalt"
+keywords = ["no-std", "wire-protocol", "framing", "aoq", "zero-alloc"]
+categories = ["no-std", "network-programming", "encoding"]
 
 [lib]
 path = "src/lib.rs"

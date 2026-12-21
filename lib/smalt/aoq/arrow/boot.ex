@@ -4,7 +4,7 @@ defmodule Smalt.Aoq.Arrow.Boot do
   `docs/jira/v26.11.5/aq-architecture-spec.md`, LANE-52).
 
   Loads the schema bundle through `Smalt.Aoq.Arrow.Loader.load/1`
-  (decode → four-tier court → BLAKE3 digest re-derivation) and returns
+  (decode → four-tier court → SHA-512 digest re-derivation) and returns
   the verified registry map for `Smalt.Aoq.Tables.boot/1`'s
   `:arrow_schemas` opt — the ONLY lawful write path for the registry
   (`Smalt.Aoq.Tables` seals its tables at boot; post-boot writes refuse).

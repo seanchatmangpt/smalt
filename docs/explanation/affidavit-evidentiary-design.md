@@ -40,24 +40,28 @@ affidavit side), **VALIDATION-PENDING** (no transcript available).
   resource PUT and RG-delete cascade.
 - **Status:** WITNESSED (engine court; smalt mount live).
 
-## Mechanism 2 — Tamper-evident delta binding (blake3)
+## Mechanism 2 — Tamper-evident delta binding (SHA-512 ABI v2)
 
 - **Corporate move:** make post-hoc alteration of a sealed record
   detectable, supporting an affirmative spoliation defense narrative.
-- **Mechanism:** CTRT binds `blake3(delta)` at offset [70..102] and a
-  nullifier `blake3(delta_hash)` at [176..208]; the host re-derives the
-  blake3 leg when `b3sum` is installed and reports the leg as
-  `pqc_receipt: unverified_blake3_host` otherwise.
+- **Mechanism:** Under SHA-512 ABI v2, tamper-evident delta binding uses
+  full 64-byte (128 lowercase hex) `sha512:` digests (`*_sha512`);
+  truncated 64-hex digests and legacy non-SHA-512 digest prefixes are
+  rejected fail-closed (`0xE820`). Historically, the pre-ABI-v2 CTRT
+  layout stored a 32-byte delta digest at offset [70..102] and a
+  32-byte nullifier at [176..208] verified on the host when the legacy
+  digest CLI was installed, reporting the leg as unverified otherwise.
 - **Code anchor:** `lib/smalt/affidavit/wasm_engine.ex:225+`
   (layout gate and host re-derivation, :225-232).
 - **Cited authority:** FRCP 37(e); FRE 901(b)(1) (distinctive
   characteristics) as the design's reference for identification.
 - **smalt integration point:** layout gate runs on every
   `call_admit_and_seal/4` result the router sideband accepts.
-- **Status:** WITNESSED. (Note: the live nullifier formula on the
-  affidavit side is keyed-blake3 over the CTRT wire with an HMAC-sealed
-  snapshot; the commitment/seq/sig derivation in the engine docs is dead
-  code on that side.)
+- **Status:** WITNESSED. (Historical note: on the pre-ABI-v2 affidavit
+  side the live nullifier formula was a keyed legacy digest over the
+  CTRT wire with an HMAC-sealed snapshot; the commitment/seq/sig
+  derivation in the engine docs was dead code on that side. Current
+  ABI v2 contracts use `SHA-512` / `*_sha512` exclusively.)
 
 ## Mechanism 3 — Deontic modality byte
 

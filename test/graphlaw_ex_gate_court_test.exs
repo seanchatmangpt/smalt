@@ -4,17 +4,16 @@
 # Chicago: no mocks. The collaborator set is the real wasm artifact (the same
 # module whose digest the envelope's engine_digest pins), the real
 # canonical-N-Quads projection computed inside that module, real Ed25519
-# signing (:crypto), real BLAKE3 (b3sum — the same tool the repo's wasm courts
-# digest artifacts with), and the real Store ensemble. The receipt is minted
-# by signing the payload's canonical blake3 with the court's Ed25519 test key;
-# receipt_blake3 is BLAKE3 over the canonical receipt document (GL28-2-SMALT-
-# WIRE-SPEC §2.2).
+# signing (:crypto), real SHA-512 (:crypto), and the real Store ensemble.
+# The receipt is minted by signing the payload's canonical sha512 with the
+# court's Ed25519 test key; receipt_sha512 is SHA-512 over the canonical
+# receipt document (GL28-2-SMALT-WIRE-SPEC §2.2).
 #
 # Courts (GL28-2-SMALT-WIRE-SPEC §6, dispatch contract):
 #   1. valid envelope -> :ok and the resource PUT lands in Store
 #   2. one tampered payload byte -> :smalt_payload_mismatch, Store unchanged
 #   3. missing receipt/envelope -> :smalt_no_receipt
-#   4. replayed receipt_blake3 -> :smalt_receipt_replay_fail
+#   4. replayed receipt_sha512 -> :smalt_receipt_replay_fail
 #   5. oversize payload (16 MiB + 1) -> :smalt_oversize, no engine allocation
 #   6. anti-vacuity: the gate disabled (config kill-switch) lets the SAME
 #      tampered payload LAND — proving the gate was load-bearing
@@ -126,8 +125,8 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
 
     # Real readback: the record the caller PUT is the record in Store.
     assert {:ok, record} = Store.get(@table, key)
-    assert record["payload_blake3"] == blake3_hex(payload)
-    assert record["receipt_blake3"] == envelope.receipt_blake3
+    assert record["payload_sha512"] == sha512_hex(payload)
+    assert record["receipt_sha512"] == envelope.receipt_sha512
   end
 
   # ── Court 2: one tampered byte -> :smalt_payload_mismatch, zero mutation ─
@@ -175,11 +174,11 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
                engine_digest: ctx.engine_digest
              )
 
-    assert :receipt_blake3 in missing
+    assert :receipt_sha512 in missing
   end
 
   # ── Court 4: a replayed receipt refuses :smalt_receipt_replay_fail ──────
-  test "replayed receipt_blake3 is refused on the second presentation", ctx do
+  test "replayed receipt_sha512 is refused on the second presentation", ctx do
     key = resource_key("replay")
     on_exit(fn -> purge(key) end)
 
@@ -198,21 +197,21 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
              )
 
     Store.put(@table, key, committed_record(payload, envelope))
-    ledger = MapSet.put(ledger, envelope.receipt_blake3)
+    ledger = MapSet.put(ledger, envelope.receipt_sha512)
 
     # Second presentation of the SAME receipt: typed replay refusal.
-    assert {:refused, :smalt_receipt_replay_fail, %{receipt_blake3: replayed}} =
+    assert {:refused, :smalt_receipt_replay_fail, %{receipt_sha512: replayed}} =
              AdmissionGate.gate("PUT", envelope,
                body: payload,
                engine_digest: ctx.engine_digest,
                seen_receipts: ledger
              )
 
-    assert replayed == envelope.receipt_blake3
+    assert replayed == envelope.receipt_sha512
 
     # Zero mutation on the refusal: the committed v1 record is untouched.
     assert {:ok, record} = Store.get(@table, key)
-    assert record["receipt_blake3"] == envelope.receipt_blake3
+    assert record["receipt_sha512"] == envelope.receipt_sha512
     assert record["revision"] == "v1"
   end
 
@@ -231,7 +230,7 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
 
     receipt_doc =
       receipt_document(
-        payload_blake3: blake3_hex(payload),
+        payload_sha512: sha512_hex(payload),
         engine_sha256: ctx.engine_digest,
         key_id: @key_id,
         signature_hex: Base.encode16(signature, case: :lower)
@@ -240,7 +239,7 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
     envelope = %{
       admitted_mutation: true,
       payload_bytes: payload,
-      receipt_blake3: blake3_hex(receipt_doc),
+      receipt_sha512: sha512_hex(receipt_doc),
       engine_digest: ctx.engine_digest,
       ocel_frame: ocel_frame("oversize")
     }
@@ -292,7 +291,7 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
              )
 
     assert {:ok, record} = Store.get(@table, key)
-    assert record["payload_blake3"] == blake3_hex(tampered)
+    assert record["payload_sha512"] == sha512_hex(tampered)
   end
 
   ## ── caller flow (spec §3 law: gate -> commit -> record) ────────────────
@@ -320,9 +319,9 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
   ## ── envelope minting over the REAL bridge ──────────────────────────────
 
   # Mint a full admission envelope: project the payload through the REAL
-  # engine (canonical op), BLAKE3 the canonical N-Quads ("the payload's
-  # canonical blake3"), sign the digest with the court's Ed25519 test key,
-  # and fold the canonical receipt document into receipt_blake3 (spec §2.2).
+  # engine (canonical op), SHA-512 the canonical N-Quads ("the payload's
+  # canonical sha512"), sign the digest with the court's Ed25519 test key,
+  # and fold the canonical receipt document into receipt_sha512 (spec §2.2).
   # Every leg is real.
   defp mint!(payload, engine_digest, key) do
     {:ok, canonical} =
@@ -334,8 +333,8 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
     assert canonical.quads >= 1
     assert is_binary(canonical.nquads) and canonical.nquads != ""
 
-    payload_blake3 = blake3_hex(canonical.nquads)
-    raw = Base.decode16!(payload_blake3, case: :lower)
+    payload_sha512 = sha512_hex(canonical.nquads)
+    raw = Base.decode16!(payload_sha512, case: :lower)
 
     signature = :crypto.sign(:eddsa, :none, raw, [keypair_priv(), :ed25519])
 
@@ -344,7 +343,7 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
 
     receipt_doc =
       receipt_document(
-        payload_blake3: payload_blake3,
+        payload_sha512: payload_sha512,
         engine_sha256: engine_digest,
         key_id: @key_id,
         signature_hex: Base.encode16(signature, case: :lower)
@@ -353,7 +352,7 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
     envelope = %{
       admitted_mutation: true,
       payload_bytes: payload,
-      receipt_blake3: blake3_hex(receipt_doc),
+      receipt_sha512: sha512_hex(receipt_doc),
       engine_digest: engine_digest,
       ocel_frame: ocel_frame(key)
     }
@@ -366,12 +365,12 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
 
   # Canonical receipt document: deterministic text binding the payload
   # digest, engine identity, signing key and signature — the fold input for
-  # receipt_blake3 (spec §2.2 BLAKE3(Canon(receipt))).
+  # receipt_sha512 (spec §2.2 SHA-512(Canon(receipt))).
   defp receipt_document(opts) do
     Enum.join(
       [
         "graphlaw-ex.receipt/v1",
-        "payload_blake3:#{opts[:payload_blake3]}",
+        "payload_sha512:#{opts[:payload_sha512]}",
         "engine_sha256:#{opts[:engine_sha256]}",
         "key_id:#{opts[:key_id]}",
         "signature:#{opts[:signature_hex]}"
@@ -380,26 +379,11 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
     )
   end
 
-  defp raw_digest(payload), do: Base.decode16!(blake3_hex(payload), case: :lower)
+  defp raw_digest(payload), do: Base.decode16!(sha512_hex(payload), case: :lower)
 
-  # BLAKE3 over arbitrary bytes via the real b3sum tool (the same tool the
-  # repo's wasm courts use for artifact digests). Unique temp file per call,
-  # removed after the digest.
-  defp blake3_hex(bytes) do
-    path =
-      Path.join(
-        System.tmp_dir!(),
-        "gl282-court-blake3-#{:os.system_time(:native)}-#{:erlang.unique_integer([:positive])}"
-      )
-
-    File.write!(path, bytes)
-
-    try do
-      {out, 0} = System.cmd("b3sum", [path])
-      String.slice(out, 0, 64)
-    after
-      File.rm(path)
-    end
+  # SHA-512 over arbitrary bytes via :crypto (128 lowercase hex).
+  defp sha512_hex(bytes) do
+    :crypto.hash(:sha512, bytes) |> Base.encode16(case: :lower)
   end
 
   ## ── fixtures ────────────────────────────────────────────────────────────
@@ -417,8 +401,8 @@ defmodule Smalt.GraphlawEx.GateCourtTest do
 
   defp committed_record(payload, envelope) do
     %{
-      "payload_blake3" => blake3_hex(payload),
-      "receipt_blake3" => envelope.receipt_blake3,
+      "payload_sha512" => sha512_hex(payload),
+      "receipt_sha512" => envelope.receipt_sha512,
       "revision" => envelope.ocel_frame["revision"],
       "admitted_by" => "graphlaw_ex"
     }
