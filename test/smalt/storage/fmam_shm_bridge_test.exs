@@ -4,7 +4,6 @@ defmodule Smalt.Storage.FmamShmBridgeTest do
   import Bitwise
 
   alias Smalt.Fmam.Wafer
-  alias Smalt.Posh.Blake3
   alias Smalt.Storage.{AOD, ShmRing}
 
   # Same resolution as Wafer: FMAM_WASM_PATH / FMAM_SHA256SUMS_PATH > app env > priv/fmam.
@@ -78,7 +77,8 @@ defmodule Smalt.Storage.FmamShmBridgeTest do
 
     # Warm up 1 call so JIT/allocator cold costs are excluded
     raw_blob = :binary.copy(<<0xA5>>, 256)
-    blob_b3 = Blake3.digest(raw_blob) |> Base.encode16(case: :lower)
+    <<blob_digest_32::binary-size(32), _::binary-size(32)>> = :crypto.hash(:sha512, raw_blob)
+    blob_b3 = Base.encode16(blob_digest_32, case: :lower)
 
     cap_req =
       JSON.encode!(%{

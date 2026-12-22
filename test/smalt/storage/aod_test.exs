@@ -1,7 +1,6 @@
 defmodule Smalt.Storage.AODTest do
   use ExUnit.Case, async: true
 
-  alias Smalt.Posh.Blake3
   alias Smalt.Storage.AOD
   alias Smalt.Storage.AOD.{NamedRecord, Record, StringTable}
 
@@ -446,7 +445,7 @@ defmodule Smalt.Storage.AODTest do
     end
   end
 
-  # --- Helpers for legacy FMAM 0x9F1AC401 envelope fixtures (note: still calls Smalt.Posh.Blake3.digest/1 to match lib/smalt/storage/aod.ex; not SHA-512 ABI v2) ---
+  # --- Helpers for legacy FMAM 0x9F1AC401 envelope fixtures (uses OTP :crypto.hash(:sha512, ...) leading 32 bytes to match lib/smalt/storage/aod.ex; not SHA-512 ABI v2) ---
 
   defp build_valid_affidavit_envelope(0) do
     ontology_hash = :binary.copy(<<0x81>>, 32)
@@ -462,7 +461,7 @@ defmodule Smalt.Storage.AODTest do
             0::unsigned-32-little, 0::unsigned-32-little, ontology_hash::binary-size(32),
             64::unsigned-64-little>>
 
-        pd = Blake3.digest(hdr)
+        pd = sha512_prefix32(hdr)
 
         if not has_ascii_run_4?(hdr) and not has_ascii_run_4?(pd) do
           {hdr, pd}
@@ -481,7 +480,7 @@ defmodule Smalt.Storage.AODTest do
     {data_page, page_lo} =
       Enum.find_value(0x80..0xFF, fn byte ->
         dp = :binary.copy(<<byte>>, 64)
-        <<lo::binary-size(16), _::binary-size(16)>> = Blake3.digest(dp)
+        <<lo::binary-size(16), _::binary-size(48)>> = :crypto.hash(:sha512, dp)
         if not has_ascii_run_4?(lo), do: {dp, lo}
       end)
 
@@ -499,7 +498,7 @@ defmodule Smalt.Storage.AODTest do
             trailer_offset::unsigned-64-little>>
 
         payload = <<hdr::binary, dir_entry::binary, dir_pad::binary, data_page::binary>>
-        pd = Blake3.digest(payload)
+        pd = sha512_prefix32(payload)
 
         if not has_ascii_run_4?(payload) and not has_ascii_run_4?(pd) do
           {payload, pd}
@@ -510,7 +509,7 @@ defmodule Smalt.Storage.AODTest do
   end
 
   defp build_ascii_tainted_affidavit_envelope do
-    # Embed "TEST" inside ontology_hash while still sealing with legacy 0x9F1AC401 digest (Smalt.Posh.Blake3.digest/1)
+    # Embed "TEST" inside ontology_hash while still sealing with legacy 0x9F1AC401 digest (SHA-512 leading 32 bytes)
     ontology_hash = <<"TEST", :binary.copy(<<0x81>>, 28)::binary>>
     lease_nullifier = :binary.copy(<<0x82>>, 32)
     folded_receipt = :binary.copy(<<0x83>>, 32)
@@ -520,11 +519,11 @@ defmodule Smalt.Storage.AODTest do
         0::unsigned-32-little, 0::unsigned-32-little, ontology_hash::binary-size(32),
         64::unsigned-64-little>>
 
-    pd = Blake3.digest(hdr)
+    pd = sha512_prefix32(hdr)
     epoch = 0x8080_8080_8080_8001
 
     seal_head =
-      Blake3.digest(
+      sha512_prefix32(
         "affidavit-core/aod/v1\0seal" <>
           pd <> <<epoch::unsigned-64-little>> <> lease_nullifier <> folded_receipt
       )
@@ -540,7 +539,7 @@ defmodule Smalt.Storage.AODTest do
       epoch = Bitwise.bor(0x8080_8080_8080_8000, salt)
 
       seal_head =
-        Blake3.digest(
+        sha512_prefix32(
           "affidavit-core/aod/v1\0seal" <>
             payload_digest <>
             <<epoch::unsigned-64-little>> <> lease_nullifier <> folded_receipt
@@ -573,7 +572,7 @@ defmodule Smalt.Storage.AODTest do
             0::unsigned-32-little, 1::unsigned-32-little, ontology_hash::binary-size(32),
             64::unsigned-64-little>>
 
-        pd = Blake3.digest(hdr)
+        pd = sha512_prefix32(hdr)
 
         if not has_ascii_run_4?(hdr) and not has_ascii_run_4?(pd) do
           {hdr, pd}
@@ -608,7 +607,7 @@ defmodule Smalt.Storage.AODTest do
             128::unsigned-64-little>>
 
         payload = <<hdr::binary, slack::binary>>
-        pd = Blake3.digest(payload)
+        pd = sha512_prefix32(payload)
         if not has_ascii_run_4?(payload) and not has_ascii_run_4?(pd), do: {payload, pd}
       end)
 
@@ -632,12 +631,17 @@ defmodule Smalt.Storage.AODTest do
         <<hdr_pre::binary-size(8), _rc::binary-size(8), hdr_post::binary>> = base_payload
         row_count = Bitwise.bor(0x8080_8080_8080_8000, salt)
         cand = <<hdr_pre::binary, row_count::unsigned-64-little, hdr_post::binary>>
-        pd = Blake3.digest(cand)
+        pd = sha512_prefix32(cand)
         if not has_ascii_run_4?(cand) and not has_ascii_run_4?(pd), do: {cand, pd}
       end)
 
     lease_nullifier = :binary.copy(<<0x82>>, 32)
     folded_receipt = :binary.copy(<<0x83>>, 32)
     build_shadow_and_concat(new_payload, pd, lease_nullifier, folded_receipt)
+  end
+
+  defp sha512_prefix32(data) when is_binary(data) do
+    <<prefix::binary-size(32), _rest::binary-size(32)>> = :crypto.hash(:sha512, data)
+    prefix
   end
 end

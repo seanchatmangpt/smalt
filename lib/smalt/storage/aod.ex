@@ -14,16 +14,15 @@ defmodule Smalt.Storage.AOD do
      64-byte LE header followed by `N` string-stripped KV-map records for
      existing Smalt callers (`Stage2QLever`, `AzureTen`, `CGAP.Bridge`).
   3. **FMAM / `affidavit-core` `0x9F1AC401` sealed zero-string envelopes**:
-     Format identification (`identify_format/1`) and pure-Elixir BLAKE3
-     envelope inspection (`inspect_envelope/1`), refusing truncated envelopes
+     Format identification (`identify_format/1`) and OTP `:crypto.hash(:sha512, ...)`
+     (leading 32-byte slot digest for the legacy 416B format) envelope inspection
+     (`inspect_envelope/1`), refusing truncated envelopes
      (`< 416` bytes), 4-byte printable ASCII runs, invalid trailer offsets,
      non-zero reserved/padding bytes, and digest/seal mismatches.
   """
 
   import Bitwise
   require Logger
-
-  alias Smalt.Posh.Blake3
 
   @magic "AOD0"
   @affidavit_magic <<0x9F, 0x1A, 0xC4, 0x01>>
@@ -898,9 +897,11 @@ defmodule Smalt.Storage.AOD do
   # --- FMAM / affidavit-core 0x9F1AC401 Trust Root, Sealing & Verification ---
 
   @doc """
-  Computes the deterministic FMAM `.aod` trust root (`BLAKE3("fmam-aod-ontology-v26.11.19" || counter_le)`
-  for the smallest counter in `0..999_999` whose 64-byte `AodHeader` has zero 4-byte printable ASCII runs).
-  Matches `fmam-core/src/bank_05_crypto.rs::aod_trust_root()` byte-for-byte.
+  Computes the deterministic FMAM `.aod` trust root (leading 32 bytes of
+  `SHA-512("fmam-aod-ontology-v26.11.19" || counter_le)` for the smallest
+  counter in `0..999_999` whose 64-byte `AodHeader` has zero 4-byte printable
+  ASCII runs). Note: legacy 416B `0x9F1AC401` envelope slot is 32 bytes; full
+  64-byte SHA-512 is used on ABI v2 paths.
   """
   @spec aod_trust_root() :: <<_::256>>
   def aod_trust_root do
@@ -919,7 +920,7 @@ defmodule Smalt.Storage.AOD do
 
   defp compute_aod_trust_root do
     Enum.find_value(0..(@aod_root_search_limit - 1), fn counter ->
-      candidate = Blake3.digest(@aod_ontology_domain <> <<counter::unsigned-32-little>>)
+      candidate = sha512_prefix32(@aod_ontology_domain <> <<counter::unsigned-32-little>>)
 
       header =
         <<@affidavit_magic, 0::unsigned-32-little, 0::unsigned-64-little, 0::unsigned-32-little,
@@ -1041,7 +1042,7 @@ defmodule Smalt.Storage.AOD do
         len = byte_size(buf)
         padded_len = band(len + 63, bnot(63))
         pad_len = padded_len - len
-        <<page_lo::binary-size(16), _::binary-size(16)>> = Blake3.digest(buf)
+        <<page_lo::binary-size(16), _::binary-size(48)>> = :crypto.hash(:sha512, buf)
         entry = <<cursor::unsigned-64-little, len::unsigned-64-little, page_lo::binary-size(16)>>
         padded_page = [buf, :binary.copy(<<0>>, pad_len)]
         {[entry | e_acc], [padded_page | p_acc], cursor + padded_len}
@@ -1061,10 +1062,10 @@ defmodule Smalt.Storage.AOD do
       end
 
     payload = IO.iodata_to_binary([header, dir_region, Enum.reverse(pages_rev)])
-    payload_digest = Blake3.digest(payload)
+    payload_digest = sha512_prefix32(payload)
 
     seal_head =
-      Blake3.digest(
+      sha512_prefix32(
         @affidavit_seal_domain <>
           payload_digest <>
           <<lease_epoch::unsigned-64-little>> <>
@@ -1151,7 +1152,7 @@ defmodule Smalt.Storage.AOD do
                pqc_seal::binary-size(248)>> <-
                binary_part(bin, trailer_offset, @affidavit_shadow_size),
              payload = binary_part(bin, 0, trailer_offset),
-             true <- Blake3.digest(payload) == payload_digest || {:error, :digest_mismatch},
+             true <- sha512_prefix32(payload) == payload_digest || {:error, :digest_mismatch},
              true <-
                verify_affidavit_seal(
                  payload_digest,
@@ -1216,7 +1217,7 @@ defmodule Smalt.Storage.AOD do
 
       true ->
         page = binary_part(bin, byte_offset, byte_length)
-        <<computed_lo::binary-size(16), _::binary-size(16)>> = Blake3.digest(page)
+        <<computed_lo::binary-size(16), _::binary-size(48)>> = :crypto.hash(:sha512, page)
 
         cond do
           computed_lo != page_digest_lo ->
@@ -1245,7 +1246,7 @@ defmodule Smalt.Storage.AOD do
          pqc_seal
        ) do
     seal_head =
-      Blake3.digest(
+      sha512_prefix32(
         @affidavit_seal_domain <>
           payload_digest <>
           <<lease_epoch::unsigned-64-little>> <>
@@ -1277,5 +1278,12 @@ defmodule Smalt.Storage.AOD do
 
   defp scan_ascii_run(<<_b, rest::binary>>, _run) do
     scan_ascii_run(rest, 0)
+  end
+
+  # Legacy 416B 0x9F1AC401 envelope header/shadow fields are fixed 32 bytes.
+  # Computes OTP SHA-512 and returns the leading 32 bytes (NOT ABI v2 64B sha512:).
+  defp sha512_prefix32(data) when is_binary(data) do
+    <<prefix::binary-size(32), _rest::binary-size(32)>> = :crypto.hash(:sha512, data)
+    prefix
   end
 end
