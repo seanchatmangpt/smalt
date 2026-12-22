@@ -53,7 +53,7 @@ defmodule Smalt.Aoq.MerkleBatch do
   """
   @spec root([binary()]) :: {:ok, digest()} | {:error, error_reason()}
   def root(leaves) when is_list(leaves) do
-    with {:ok, _depth} <- validate_leaves(leaves) do
+    with {:ok, _depth} <- validate_leaves_with_len(leaves, length(leaves)) do
       hashed = Enum.map(leaves, &leaf_hash/1)
       [merkle_root] = reduce_to_root(hashed)
       {:ok, merkle_root}
@@ -112,10 +112,6 @@ defmodule Smalt.Aoq.MerkleBatch do
   end
 
   def verify(_, _, _), do: false
-
-  defp validate_leaves(leaves) do
-    validate_leaves_with_len(leaves, length(leaves))
-  end
 
   defp validate_leaves_with_len(leaves, len) do
     with {:ok, depth} <- depth_for(len) do

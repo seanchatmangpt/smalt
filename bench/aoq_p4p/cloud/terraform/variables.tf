@@ -111,6 +111,12 @@ variable "initial_netem_profile" {
   }
 }
 
+variable "enable_public_egress" {
+  description = "When true, attaches an Internet Gateway, default 0.0.0.0/0 egress route, and public IP on launch so dnf/package installation and SSM Session Manager work on boot. Does not add any public ingress on 4433/9092/9093 (all ingress remains restricted to the VPC CIDR)."
+  type        = bool
+  default     = true
+}
+
 variable "tags" {
   description = "Common tags applied to all Terraform-managed resources."
   type        = map(string)

@@ -106,6 +106,8 @@ resource "aws_vpc" "bench" {
 }
 
 resource "aws_internet_gateway" "bench" {
+  count = var.enable_public_egress ? 1 : 0
+
   vpc_id = aws_vpc.bench.id
 
   tags = merge(local.common_tags, {
@@ -119,7 +121,7 @@ resource "aws_subnet" "bench" {
   vpc_id                  = aws_vpc.bench.id
   availability_zone       = local.azs[count.index]
   cidr_block              = cidrsubnet(var.vpc_cidr, 8, count.index + 1)
-  map_public_ip_on_launch = true
+  map_public_ip_on_launch = var.enable_public_egress
 
   tags = merge(local.common_tags, {
     Name = "${var.name_prefix}-subnet-${local.azs[count.index]}"
@@ -127,11 +129,13 @@ resource "aws_subnet" "bench" {
 }
 
 resource "aws_route_table" "bench" {
+  count = var.enable_public_egress ? 1 : 0
+
   vpc_id = aws_vpc.bench.id
 
   route {
     cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.bench.id
+    gateway_id = aws_internet_gateway.bench[0].id
   }
 
   tags = merge(local.common_tags, {
@@ -140,10 +144,10 @@ resource "aws_route_table" "bench" {
 }
 
 resource "aws_route_table_association" "bench" {
-  count = 3
+  count = var.enable_public_egress ? 3 : 0
 
   subnet_id      = aws_subnet.bench[count.index].id
-  route_table_id = aws_route_table.bench.id
+  route_table_id = aws_route_table.bench[0].id
 }
 
 # --- Security Group (4433/9092/9093/ICMP) ---

@@ -277,7 +277,13 @@ defmodule Smalt.TLS do
   # OTP 29 :ssl defaults to including :x25519mlkem768, which MUST be excluded
   # on any 0x0014 path (refusal code 0xE820).
   @cnsa2_profile_id 0x0014
-  @cnsa2_groups [:secp384r1, :secp521r1]
+  @cnsa2_versions [:"tlsv1.3"]
+  @cnsa2_groups [:mlkem1024]
+  @cnsa2_signature_algs [:mldsa87]
+  @cnsa2_ciphers [
+    %{cipher: :aes_256_gcm, key_exchange: :any, mac: :aead, prf: :sha384}
+  ]
+  @cnsa2_forbidden_groups [:x25519mlkem768, :secp384r1, :secp521r1]
 
   @doc """
   Returns true when the given profile (or `config :smalt, :crypto_profile`) is
@@ -297,6 +303,69 @@ defmodule Smalt.TLS do
   def cnsa2_supported_groups, do: @cnsa2_groups
 
   @doc """
+  Approved TLS `versions` for the `0x0014` (`cnsa2-nss`) profile.
+  """
+  @spec cnsa2_versions() :: [atom()]
+  def cnsa2_versions, do: @cnsa2_versions
+
+  @doc """
+  Approved TLS 1.3 `ciphers` for the `0x0014` (`cnsa2-nss`) profile.
+  """
+  @spec cnsa2_ciphers() :: [map()]
+  def cnsa2_ciphers, do: @cnsa2_ciphers
+
+  @doc """
+  Approved TLS 1.3 `signature_algs` / `signature_algs_cert` for the `0x0014`
+  (`cnsa2-nss`) profile.
+  """
+  @spec cnsa2_signature_algs() :: [atom()]
+  def cnsa2_signature_algs, do: @cnsa2_signature_algs
+
+  @doc """
+  Returns the `:ssl` `verify_fun` tuple enforcing `CVE-2026-130425`:
+  `OTPCertificate.signatureAlgorithm == OTPTBSCertificate.signature`.
+  """
+  @spec cnsa2_verify_fun() :: {function(), term()}
+  def cnsa2_verify_fun do
+    {&verify_sig_alg_match/3, []}
+  end
+
+  @doc false
+  def verify_sig_alg_match(_otp_cert, {:bad_cert, _} = reason, _user_state) do
+    {:fail, reason}
+  end
+
+  def verify_sig_alg_match(_otp_cert, {:extension, _}, user_state) do
+    {:unknown, user_state}
+  end
+
+  def verify_sig_alg_match(otp_cert, :valid, user_state) do
+    check_cert_sig_alg_match(otp_cert, user_state)
+  end
+
+  def verify_sig_alg_match(otp_cert, :valid_peer, user_state) do
+    check_cert_sig_alg_match(otp_cert, user_state)
+  end
+
+  defp check_cert_sig_alg_match(
+         {:OTPCertificate, tbs, outer_sig_alg, _sig_val},
+         user_state
+       )
+       when is_tuple(tbs) and elem(tbs, 0) == :OTPTBSCertificate do
+    inner_sig_alg = elem(tbs, 3)
+
+    if outer_sig_alg == inner_sig_alg do
+      {:valid, user_state}
+    else
+      {:fail, :signature_algorithm_mismatch}
+    end
+  end
+
+  defp check_cert_sig_alg_match(_other, _user_state) do
+    {:fail, :signature_algorithm_mismatch}
+  end
+
+  @doc """
   Enforces the `0x0014` (`cnsa2-nss`) TLS 1.3 group restriction on `:ssl` options.
 
   When the active profile is `0x0014`:
@@ -314,12 +383,22 @@ defmodule Smalt.TLS do
         Keyword.get(ssl_opts, :supported_groups, []) ++
           Keyword.get(ssl_opts, :groups, [])
 
-      if :x25519mlkem768 in groups do
-        raise ArgumentError,
-              "0xE820: :x25519mlkem768 is forbidden under 0x0014 (cnsa2-nss) TLS 1.3 profile"
+      case Enum.find(groups, &(&1 in @cnsa2_forbidden_groups)) do
+        nil ->
+          :ok
+
+        forbidden ->
+          raise ArgumentError,
+                "0xE820: #{inspect(forbidden)} is forbidden under 0x0014 (cnsa2-nss) TLS 1.3 profile"
       end
 
-      Keyword.put(ssl_opts, :supported_groups, @cnsa2_groups)
+      ssl_opts
+      |> Keyword.put(:versions, @cnsa2_versions)
+      |> Keyword.put(:supported_groups, @cnsa2_groups)
+      |> Keyword.put(:signature_algs, @cnsa2_signature_algs)
+      |> Keyword.put(:signature_algs_cert, @cnsa2_signature_algs)
+      |> Keyword.put(:ciphers, @cnsa2_ciphers)
+      |> Keyword.put(:verify_fun, cnsa2_verify_fun())
     else
       ssl_opts
     end
@@ -332,20 +411,27 @@ defmodule Smalt.TLS do
   defp transport_tls_opts(dual?) do
     versions = Application.get_env(:smalt, :tls_versions, [:"tlsv1.3", :"tlsv1.2"])
 
-    if :"tlsv1.3" in versions do
-      if cnsa2_profile?() do
-        [versions: versions, supported_groups: @cnsa2_groups]
-      else
+    if cnsa2_profile?() do
+      [
+        versions: @cnsa2_versions,
+        supported_groups: @cnsa2_groups,
+        signature_algs: @cnsa2_signature_algs,
+        signature_algs_cert: @cnsa2_signature_algs,
+        ciphers: @cnsa2_ciphers,
+        verify_fun: cnsa2_verify_fun()
+      ]
+    else
+      if :"tlsv1.3" in versions do
         # IMPL-14 flip: prefer the x25519mlkem768 hybrid KEM on TLS 1.3 legs.
         # `supported_groups` is a preference list, not a restriction, for the
         # server; OTP < 29 ssl refuses the mlkem atom, so the preference rides
         # the same tlsv1.3 branch as the version flip (IMPL-14F) — the 1.2-only
         # escape hatch below restores the pre-mlkem shape byte-for-byte.
         [versions: versions, supported_groups: [:x25519mlkem768, :x25519, :secp256r1]]
+      else
+        ciphers = if dual?, do: ecdsa_ciphers() ++ rsa_ciphers(), else: rsa_ciphers()
+        [versions: versions, ciphers: ciphers]
       end
-    else
-      ciphers = if dual?, do: ecdsa_ciphers() ++ rsa_ciphers(), else: rsa_ciphers()
-      [versions: versions, ciphers: ciphers]
     end
   end
 
