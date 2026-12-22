@@ -1,9 +1,8 @@
-# Lane 11 (v26.11.6): BLAKE3 chain-link retarget golden vectors + verify law.
+# SHA-512 chain-link retarget golden vectors + verify law.
 #
-# Shared fixture: verification/chain_link_vectors.json — generated through
-# gates/blake3_ref.py (KAT-fenced at import) and asserted by three
-# implementations (Elixir here, Go twin in
-# posh/internal/receipt/chain_link_test.go, and the Python gate).
+# Sibling fixture: verification/chain_link_vectors_sha512.json (gen-2 SHA-512
+# link digests + intact gen-1 legacy_vectors). verification/chain_link_vectors.json
+# is kept untouched for the Go twin (posh/internal/receipt/chain_link_test.go).
 #
 # Run: MIX_BUILD_ROOT=_build-l11 mix test test/smalt/security/ledger_writer_blake3_test.exs
 
@@ -13,7 +12,9 @@ defmodule Smalt.Test.Security.LedgerWriterBlake3Test do
   alias Smalt.Security.LedgerWriter
   alias Smalt.Store
 
-  @vectors File.read!(Path.expand("../../../verification/chain_link_vectors.json", __DIR__))
+  @vectors File.read!(
+             Path.expand("../../../verification/chain_link_vectors_sha512.json", __DIR__)
+           )
            |> Jason.decode!()
   @gen2 @vectors["link_vectors"]
   @gen1 @vectors["legacy_vectors"]
@@ -52,7 +53,8 @@ defmodule Smalt.Test.Security.LedgerWriterBlake3Test do
     domain = @vectors["domain"]
 
     hex_fold =
-      Smalt.Posh.Blake3.digest_prefixed(
+      :crypto.hash(
+        :sha512,
         domain <>
           v["prev_root_hex"] <>
           <<v["seq"]::unsigned-big-integer-size(64)>> <>
@@ -62,6 +64,7 @@ defmodule Smalt.Test.Security.LedgerWriterBlake3Test do
       |> Base.encode16(case: :lower)
 
     refute hex_fold == v["link_digest_hex"]
+    assert hex_fold == @vectors["hex_fold_differs"]
 
     assert LedgerWriter.link_digest(
              v["prev_root_hex"],
@@ -181,7 +184,7 @@ defmodule Smalt.Test.Security.LedgerWriterBlake3Test do
     assert LedgerWriter.verify_receipt(r1) == :ok
     assert LedgerWriter.verify_receipt(r2) == :ok
 
-    # The gen-2 link really is BLAKE3, not the legacy sha256 fold.
+    # The gen-2 link really is SHA-512, not the legacy sha256 fold.
     refute r1["merkle_root"] ==
              LedgerWriter.legacy_link(r1["prev_hash"], r1["data_hash"])
   end

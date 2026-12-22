@@ -1,0 +1,63 @@
+{
+  "domain": "SMALT/AOQ-LINK/v2",
+  "description": "Shared golden vectors for the SHA-512 ledger chain-link digest (chain_gen=2). link law (chain_gen=2): SHA-512(domain_utf8 || raw(prev_root) || u64BE(seq) || raw32(data_hash) || sub_ledger_id); merkle_root is 128-char lowercase hex on the wire. Legacy law (chain_gen=1): sha256((prev_root <> data_hash) as lowercase-hex text). data_hash is sha256 of sorted-key compact JSON of the contents. Sibling fixture to verification/chain_link_vectors.json (kept for the Go twin posh/internal/receipt/chain_link_test.go).",
+  "hex_fold_differs": "e78fa25f3083544fbdcc4f1b48ffea983f4b404b27e4a50d06de95614b46caddd6aa83f787a44ba81bd5f27d2421b4570fdf35c538d735bf9ac3471a55622a58",
+  "link_vectors": [
+    {
+      "name": "gen2-link-1",
+      "chain_gen": 2,
+      "prev_root_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "seq": 1,
+      "data_hash_hex": "874f8d4b413217dab92576780d880af5a74a2981e2da75cdf1f9aec1cae07664",
+      "sub_ledger_id": "default_ledger",
+      "link_digest_hex": "b232f5cc0425dfd8f167f4da28d4d41d6fcabf2ad170f65af7cb4aeecc5a6e1e87cf42297c8667203d1e6e224f919d13995756c1e01be40ed94d7d8a863b7ac8"
+    },
+    {
+      "name": "gen2-link-2",
+      "chain_gen": 2,
+      "prev_root_hex": "b232f5cc0425dfd8f167f4da28d4d41d6fcabf2ad170f65af7cb4aeecc5a6e1e87cf42297c8667203d1e6e224f919d13995756c1e01be40ed94d7d8a863b7ac8",
+      "seq": 2,
+      "data_hash_hex": "f33bc795642c18d0bd68bfca43568c0c30eec4f63deed3ce6261b84eb20fe2d5",
+      "sub_ledger_id": "default_ledger",
+      "link_digest_hex": "a5b6ec56df8be057dc6ede5473d776750c45628bd0bfc4d86d82b8a5045966a00050d3d1f9dae485c77afd90a17ec0c638a52631fcfb455d77f26d4308cbc232"
+    },
+    {
+      "name": "gen2-link-3",
+      "chain_gen": 2,
+      "prev_root_hex": "a5b6ec56df8be057dc6ede5473d776750c45628bd0bfc4d86d82b8a5045966a00050d3d1f9dae485c77afd90a17ec0c638a52631fcfb455d77f26d4308cbc232",
+      "seq": 3,
+      "data_hash_hex": "54769a6bedb3d72fdf414ad476edf1a601167f7c3b3c5a10aa4b37cf6b675bc2",
+      "sub_ledger_id": "default_ledger",
+      "link_digest_hex": "70726e8fe215589e2e495620aeedbe8605cb5d700c79fabc79c82ec712453a4bf2c89f3f91001cd79d8b9f4c8c9e6d713ce41b8216dd42a331d5463a85fbf99b"
+    }
+  ],
+  "legacy_vectors": [
+    {
+      "name": "gen1-link-1",
+      "chain_gen": 1,
+      "prev_root_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "seq": 1,
+      "data_hash_hex": "874f8d4b413217dab92576780d880af5a74a2981e2da75cdf1f9aec1cae07664",
+      "sub_ledger_id": "default_ledger",
+      "link_digest_hex": "b116240711bf9ed2acdcb739b502a2dd58254c4734776dcd40e5bdac33e70ee1"
+    },
+    {
+      "name": "gen1-link-2",
+      "chain_gen": 1,
+      "prev_root_hex": "b116240711bf9ed2acdcb739b502a2dd58254c4734776dcd40e5bdac33e70ee1",
+      "seq": 2,
+      "data_hash_hex": "f33bc795642c18d0bd68bfca43568c0c30eec4f63deed3ce6261b84eb20fe2d5",
+      "sub_ledger_id": "default_ledger",
+      "link_digest_hex": "b4a19c1f8918a2064237da02b90d5f8b801e3f74de186a8d9eb65b52dc3255d1"
+    },
+    {
+      "name": "gen1-link-3",
+      "chain_gen": 1,
+      "prev_root_hex": "b4a19c1f8918a2064237da02b90d5f8b801e3f74de186a8d9eb65b52dc3255d1",
+      "seq": 3,
+      "data_hash_hex": "54769a6bedb3d72fdf414ad476edf1a601167f7c3b3c5a10aa4b37cf6b675bc2",
+      "sub_ledger_id": "default_ledger",
+      "link_digest_hex": "b0eb847a8cbfdc4847b7a795ff2c730fbd33b1330d6057cd1692070ef8a79135"
+    }
+  ]
+}
