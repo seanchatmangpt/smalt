@@ -145,3 +145,23 @@ fn red_witness_one_bit_flip_gleif_elf_refused() {
     }
     assert!(refused > 0, "expected at least one refused gleif_elf 1-bit flip");
 }
+
+#[test]
+fn red_witness_lowercase_gleif_elf_ct_refused() {
+    let buf = canonical_prefix(64);
+    assert_eq!(aoq_wire::validate_header_ct(&buf), 0);
+    for byte in 32..36 {
+        let mut bad = buf;
+        bad[byte] = b'a';
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::BadGleifElf),
+            "lowercase gleif_elf at byte {byte} must fail decode"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&bad),
+            0xE812,
+            "lowercase gleif_elf at byte {byte} must return 0xE812 from validate_header_ct"
+        );
+    }
+}

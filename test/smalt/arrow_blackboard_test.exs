@@ -1,0 +1,408 @@
+defmodule Smalt.ArrowBlackboardTest do
+  use ExUnit.Case, async: true
+
+  alias Smalt.ArrowBlackboard
+
+  @refusal_code 0xEB10
+  @zero_reserved <<0::256>>
+
+  @valid_min_hex "414f534c01000000000000000000000001000000000000004000000000000000" <>
+                   "0000000000000000000000000000000000000000000000000000000000000000"
+
+  @valid_4k_hex "414f534c01000000c00000000000000000100000000000004000000000000000" <>
+                  "0000000000000000000000000000000000000000000000000000000000000000"
+
+  @negative_vectors [
+    %{
+      id: :bad_magic,
+      magic: "XXXX",
+      flags: 1,
+      offset_bytes: 192,
+      payload_len: 4096,
+      alignment_bytes: 64,
+      reserved: <<0::256>>,
+      slab_check?: false,
+      header_hex:
+        "5858585801000000c00000000000000000100000000000004000000000000000" <>
+          "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    %{
+      id: :flags_zero,
+      magic: "AOSL",
+      flags: 0,
+      offset_bytes: 192,
+      payload_len: 4096,
+      alignment_bytes: 64,
+      reserved: <<0::256>>,
+      slab_check?: true,
+      header_hex:
+        "414f534c00000000c00000000000000000100000000000004000000000000000" <>
+          "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    %{
+      id: :flags_extra_bit,
+      magic: "AOSL",
+      flags: 3,
+      offset_bytes: 192,
+      payload_len: 4096,
+      alignment_bytes: 64,
+      reserved: <<0::256>>,
+      slab_check?: true,
+      header_hex:
+        "414f534c03000000c00000000000000000100000000000004000000000000000" <>
+          "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    %{
+      id: :unaligned_offset,
+      magic: "AOSL",
+      flags: 1,
+      offset_bytes: 32,
+      payload_len: 4096,
+      alignment_bytes: 64,
+      reserved: <<0::256>>,
+      slab_check?: true,
+      header_hex:
+        "414f534c01000000200000000000000000100000000000004000000000000000" <>
+          "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    %{
+      id: :bad_alignment,
+      magic: "AOSL",
+      flags: 1,
+      offset_bytes: 192,
+      payload_len: 4096,
+      alignment_bytes: 32,
+      reserved: <<0::256>>,
+      slab_check?: true,
+      header_hex:
+        "414f534c01000000c00000000000000000100000000000002000000000000000" <>
+          "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    %{
+      id: :zero_payload,
+      magic: "AOSL",
+      flags: 1,
+      offset_bytes: 192,
+      payload_len: 0,
+      alignment_bytes: 64,
+      reserved: <<0::256>>,
+      slab_check?: true,
+      header_hex:
+        "414f534c01000000c00000000000000000000000000000004000000000000000" <>
+          "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    %{
+      id: :offset_len_overflow,
+      magic: "AOSL",
+      flags: 1,
+      offset_bytes: 18_446_744_073_709_551_552,
+      payload_len: 64,
+      alignment_bytes: 64,
+      reserved: <<0::256>>,
+      slab_check?: true,
+      header_hex:
+        "414f534c01000000c0ffffffffffffff40000000000000004000000000000000" <>
+          "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    %{
+      id: :nonzero_reserved,
+      magic: "AOSL",
+      flags: 1,
+      offset_bytes: 192,
+      payload_len: 4096,
+      alignment_bytes: 64,
+      reserved: <<0::248, 1>>,
+      slab_check?: false,
+      header_hex:
+        "414f534c01000000c00000000000000000100000000000004000000000000000" <>
+          "0000000000000000000000000000000000000000000000000000000000000001"
+    }
+  ]
+
+  describe "AOSL constants, companion frame sizes, and posture" do
+    test "exposes exact 64-byte LE header constants and 0xEB10 refusal code" do
+      assert ArrowBlackboard.magic() == "AOSL"
+      assert ArrowBlackboard.magic() == <<0x41, 0x4F, 0x53, 0x4C>>
+      assert ArrowBlackboard.header_bytes() == 64
+      assert ArrowBlackboard.alignment_bytes() == 64
+      assert ArrowBlackboard.flag_arrow_slab() == 1
+      assert ArrowBlackboard.refusal_code() == 0xEB10
+      assert ArrowBlackboard.refusal_code() == 60_176
+    end
+
+    test "reports companion 64-byte-aligned frame sizes and PARTIAL_ALIVE posture" do
+      assert ArrowBlackboard.aoq1_v4_header_bytes() == 192
+      assert rem(ArrowBlackboard.aoq1_v4_header_bytes(), 64) == 0
+
+      assert ArrowBlackboard.pccf_v2_bytes() == 768
+      assert rem(ArrowBlackboard.pccf_v2_bytes(), 64) == 0
+
+      assert ArrowBlackboard.aod2_footer_bytes() == 4800
+      assert rem(ArrowBlackboard.aod2_footer_bytes(), 64) == 0
+
+      assert ArrowBlackboard.companion_frame_sizes() == %{
+               aoq1_v4_header: 192,
+               pccf_v2: 768,
+               aod2_footer: 4800
+             }
+
+      assert ArrowBlackboard.tls_profile() == "0.20.3"
+      assert ArrowBlackboard.ga_eligible?() == false
+      assert ArrowBlackboard.standing() == :PARTIAL_ALIVE
+
+      assert ArrowBlackboard.boundary_contract() == %{
+               tls_profile: "0.20.3",
+               header_bytes: 64,
+               alignment_bytes: 64,
+               flag_arrow_slab: 1,
+               refusal_code: 0xEB10,
+               companion_frame_sizes: %{
+                 aoq1_v4_header: 192,
+                 pccf_v2: 768,
+                 aod2_footer: 4800
+               },
+               wasm_strip_posture: :density_only,
+               ga_eligible: false,
+               standing: :PARTIAL_ALIVE
+             }
+    end
+  end
+
+  describe "valid_min, valid_4k, and round-trip encode/decode" do
+    test "valid_min (offset=0, payload_len=1) matches pinned wire vector and round-trips" do
+      expected_wire = Base.decode16!(@valid_min_hex, case: :lower)
+      assert byte_size(expected_wire) == 64
+
+      assert {:ok, hdr} = ArrowBlackboard.new(0, 1)
+
+      assert hdr == %ArrowBlackboard{
+               magic: "AOSL",
+               flags: 1,
+               offset_bytes: 0,
+               payload_len: 1,
+               alignment_bytes: 64,
+               reserved: @zero_reserved
+             }
+
+      assert :ok == ArrowBlackboard.validate(hdr)
+      assert :ok == ArrowBlackboard.validate_slab(64, 0, 1, 1)
+
+      assert {:ok, wire} = ArrowBlackboard.encode(hdr)
+      assert wire == expected_wire
+      assert {:ok, ^expected_wire} = ArrowBlackboard.to_le_bytes(hdr)
+
+      assert {:ok, ^hdr} = ArrowBlackboard.decode(wire)
+      assert {:ok, ^hdr} = ArrowBlackboard.from_le_bytes(wire)
+    end
+
+    test "valid_4k (offset=192, payload_len=4096) matches pinned wire vector and LE layout" do
+      expected_wire = Base.decode16!(@valid_4k_hex, case: :lower)
+      assert byte_size(expected_wire) == 64
+
+      assert {:ok, hdr} = ArrowBlackboard.new(192, 4096)
+      assert :ok == ArrowBlackboard.validate(hdr)
+      assert :ok == ArrowBlackboard.validate_slab(64, 192, 1, 4096)
+
+      assert {:ok, wire} = ArrowBlackboard.encode(hdr)
+      assert wire == expected_wire
+      assert {:ok, ^expected_wire} = ArrowBlackboard.to_le_bytes(hdr)
+
+      assert <<"AOSL", 1::little-unsigned-32, 192::little-unsigned-64, 4096::little-unsigned-64,
+               64::little-unsigned-64, @zero_reserved::binary>> = wire
+
+      assert {:ok, ^hdr} = ArrowBlackboard.decode(wire)
+      assert {:ok, ^hdr} = ArrowBlackboard.from_le_bytes(wire)
+    end
+
+    test "round-trips companion frame payload lengths and exact u64_max extent boundary" do
+      cases = [
+        {64, ArrowBlackboard.aoq1_v4_header_bytes()},
+        {256, ArrowBlackboard.pccf_v2_bytes()},
+        {1024, ArrowBlackboard.aod2_footer_bytes()},
+        {64, 0xFFFF_FFFF_FFFF_FFFF - 64},
+        {0xFFFF_FFFF_FFFF_FFC0, 63}
+      ]
+
+      for {offset_bytes, payload_len} <- cases do
+        assert {:ok, hdr} = ArrowBlackboard.new(offset_bytes, payload_len)
+        assert {:ok, wire} = ArrowBlackboard.encode(hdr)
+        assert byte_size(wire) == 64
+        assert {:ok, ^hdr} = ArrowBlackboard.decode(wire)
+      end
+    end
+  end
+
+  describe "all 8 0xEB10 negative cases" do
+    test "refuses every pinned 0xEB10 vector on decode, from_le_bytes, validate, encode, new, and validate_slab" do
+      assert length(@negative_vectors) == 8
+
+      for vec <- @negative_vectors do
+        wire = Base.decode16!(vec.header_hex, case: :lower)
+        assert byte_size(wire) == 64, "vector #{vec.id} wire length must be 64"
+
+        assert {:error, @refusal_code} == ArrowBlackboard.decode(wire),
+               "expected 0xEB10 from decode/1 for #{vec.id}"
+
+        assert {:error, @refusal_code} == ArrowBlackboard.from_le_bytes(wire),
+               "expected 0xEB10 from from_le_bytes/1 for #{vec.id}"
+
+        bad_struct = %ArrowBlackboard{
+          magic: vec.magic,
+          flags: vec.flags,
+          offset_bytes: vec.offset_bytes,
+          payload_len: vec.payload_len,
+          alignment_bytes: vec.alignment_bytes,
+          reserved: vec.reserved
+        }
+
+        assert {:error, @refusal_code} == ArrowBlackboard.validate(bad_struct),
+               "expected 0xEB10 from validate/1 for #{vec.id}"
+
+        assert {:error, @refusal_code} == ArrowBlackboard.encode(bad_struct),
+               "expected 0xEB10 from encode/1 for #{vec.id}"
+
+        assert {:error, @refusal_code} == ArrowBlackboard.to_le_bytes(bad_struct),
+               "expected 0xEB10 from to_le_bytes/1 for #{vec.id}"
+
+        assert {:error, @refusal_code} ==
+                 ArrowBlackboard.new(vec.offset_bytes, vec.payload_len,
+                   magic: vec.magic,
+                   flags: vec.flags,
+                   alignment_bytes: vec.alignment_bytes,
+                   reserved: vec.reserved
+                 ),
+               "expected 0xEB10 from new/3 for #{vec.id}"
+
+        if vec.slab_check? do
+          assert {:error, @refusal_code} ==
+                   ArrowBlackboard.validate_slab(
+                     vec.alignment_bytes,
+                     vec.offset_bytes,
+                     vec.flags,
+                     vec.payload_len
+                   ),
+                 "expected 0xEB10 from validate_slab/4 for #{vec.id}"
+        end
+      end
+    end
+
+    test "refuses additional boundary mutations per 0xEB10 failure class with 60176" do
+      {:ok, valid} = ArrowBlackboard.new(192, 4096)
+
+      mutations = [
+        %{valid | magic: "NOPE"},
+        %{valid | magic: "aosl"},
+        %{valid | magic: <<0, 0, 0, 0>>},
+        %{valid | flags: 2},
+        %{valid | flags: 0x81},
+        %{valid | flags: 0xFFFF_FFFF},
+        %{valid | offset_bytes: 1},
+        %{valid | offset_bytes: 65},
+        %{valid | offset_bytes: -64},
+        %{valid | alignment_bytes: 0},
+        %{valid | alignment_bytes: 128},
+        %{valid | alignment_bytes: -64},
+        %{valid | payload_len: -1},
+        %{valid | offset_bytes: 0, payload_len: 0x1_0000_0000_0000_0000},
+        %{valid | reserved: <<1, 0::248>>}
+      ]
+
+      for bad <- mutations do
+        assert {:error, 60_176} == ArrowBlackboard.validate(bad)
+        assert {:error, 60_176} == ArrowBlackboard.encode(bad)
+      end
+    end
+  end
+
+  describe "framing lengths, malformed inputs, and 0.20.3 boundary admission" do
+    test "refuses non-64-byte binaries and non-binary terms with 0xEB10" do
+      valid_wire = Base.decode16!(@valid_min_hex, case: :lower)
+
+      for bad_input <- [
+            <<>>,
+            "AOSL",
+            binary_part(valid_wire, 0, 63),
+            valid_wire <> <<0>>,
+            nil,
+            123,
+            :invalid,
+            %{}
+          ] do
+        assert {:error, @refusal_code} == ArrowBlackboard.decode(bad_input)
+        assert {:error, @refusal_code} == ArrowBlackboard.from_le_bytes(bad_input)
+      end
+    end
+
+    test "enforces outer TLS termination and allowed internal ciphers at admit_boundary" do
+      valid_wire = Base.decode16!(@valid_4k_hex, case: :lower)
+      assert {:ok, expected_hdr} = ArrowBlackboard.decode(valid_wire)
+
+      assert {:ok, ^expected_hdr} = ArrowBlackboard.admit_boundary(true, valid_wire)
+      assert {:ok, ^expected_hdr} = ArrowBlackboard.admit_boundary(true, expected_hdr)
+      assert {:error, @refusal_code} == ArrowBlackboard.admit_boundary(false, valid_wire)
+      assert {:error, @refusal_code} == ArrowBlackboard.admit_boundary(false, expected_hdr)
+      assert {:error, @refusal_code} == ArrowBlackboard.admit_boundary(nil, valid_wire)
+
+      for cipher <- ["AES-256-GCM", "AES-256-GMAC"] do
+        assert {:ok, ^expected_hdr} = ArrowBlackboard.admit_boundary(true, cipher, valid_wire)
+        assert {:ok, ^expected_hdr} = ArrowBlackboard.admit_boundary(true, cipher, expected_hdr)
+        assert {:error, @refusal_code} == ArrowBlackboard.admit_boundary(false, cipher, valid_wire)
+      end
+
+      for bad_cipher <- ["CHACHA20-POLY1305", "AES-128-GCM", "", nil, :aes] do
+        assert {:error, @refusal_code} ==
+                 ArrowBlackboard.admit_boundary(true, bad_cipher, valid_wire)
+      end
+
+      for vec <- @negative_vectors do
+        bad_wire = Base.decode16!(vec.header_hex, case: :lower)
+        assert {:error, @refusal_code} == ArrowBlackboard.admit_boundary(true, bad_wire)
+
+        assert {:error, @refusal_code} ==
+                 ArrowBlackboard.admit_boundary(true, "AES-256-GCM", bad_wire)
+      end
+    end
+  end
+
+  describe "validate_align64/1 and validate_prefix_64/1" do
+    test "validate_align64/1 accepts 64-byte aligned u64 values and refuses others with 0xEB10" do
+      for valid <- [0, 64, 128, 4096] do
+        assert :ok == ArrowBlackboard.validate_align64(valid)
+      end
+
+      for invalid <- [1, 63, 65, -1, "x"] do
+        assert {:error, @refusal_code} == ArrowBlackboard.validate_align64(invalid)
+      end
+    end
+
+    test "validate_prefix_64/1 accepts valid 64-byte AOSL prefix with trailing bytes and refuses invalid inputs with 0xEB10" do
+      valid_min = Base.decode16!(@valid_min_hex, case: :lower)
+      valid_4k = Base.decode16!(@valid_4k_hex, case: :lower)
+
+      assert :ok == ArrowBlackboard.validate_prefix_64(valid_min <> <<1, 2, 3, 4>>)
+      assert :ok == ArrowBlackboard.validate_prefix_64(valid_4k <> :binary.copy(<<0xAA>>, 16))
+
+      bad_magic =
+        @negative_vectors
+        |> Enum.find(&(&1.id == :bad_magic))
+        |> Map.fetch!(:header_hex)
+        |> Base.decode16!(case: :lower)
+
+      unaligned_offset =
+        @negative_vectors
+        |> Enum.find(&(&1.id == :unaligned_offset))
+        |> Map.fetch!(:header_hex)
+        |> Base.decode16!(case: :lower)
+
+      for bad_input <- [
+            <<>>,
+            "AOSL",
+            binary_part(valid_4k, 0, 63),
+            bad_magic <> <<1, 2, 3, 4>>,
+            unaligned_offset <> <<1, 2, 3, 4>>
+          ] do
+        assert {:error, @refusal_code} == ArrowBlackboard.validate_prefix_64(bad_input)
+      end
+    end
+  end
+end

@@ -97,3 +97,17 @@ fn disallowed_profiles_rejected_by_encode_decode_and_ct_validator() {
         );
     }
 }
+
+#[test]
+fn ct_profile_ok_masks_allowed_and_disallowed_profiles() {
+    assert_eq!(aoq_wire::ct_profile_ok(0x0014), u64::MAX);
+    assert_eq!(aoq_wire::ct_profile_ok(0x0015), u64::MAX);
+
+    for bad_profile in [0x0000u16, 0x0013, 0x0016, 0xFFFF] {
+        assert_eq!(
+            aoq_wire::ct_profile_ok(bad_profile),
+            0,
+            "ct_profile_ok must return 0 for profile {bad_profile:#06x}"
+        );
+    }
+}
