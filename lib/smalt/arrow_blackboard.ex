@@ -30,7 +30,7 @@ defmodule Smalt.ArrowBlackboard do
     * Standing: `PARTIAL_ALIVE`, `ga_eligible = false`
   """
 
-  import Bitwise, only: [<<<: 2, band: 2, bnot: 1]
+  import Bitwise, only: [<<<: 2, band: 2, bnot: 1, bor: 2, bsr: 2]
 
   @magic <<"AOSL">>
   @header_bytes 64
@@ -235,6 +235,22 @@ defmodule Smalt.ArrowBlackboard do
   @spec align_up_128(non_neg_integer()) :: non_neg_integer()
   def align_up_128(n) when is_integer(n) do
     band(band(band(n, @u64_max) + 127, bnot(127)), @u64_max)
+  end
+
+  @doc """
+  Branchless check whether a `u64` integer is a power of two (wrapping mod 2^64).
+
+  Returns `0xFFFF_FFFF_FFFF_FFFF` (`@u64_max`) if `x` mod 2^64 is a power of two,
+  else `0`. Matches `ArrowBbCore.is_power_of_two_u64/1`.
+  """
+  @spec is_power_of_two_u64(non_neg_integer()) :: non_neg_integer()
+  def is_power_of_two_u64(x) when is_integer(x) do
+    v = band(x, @u64_max)
+    nz = band(bsr(bor(v, band(-v, @u64_max)), 63), 1)
+    d = band(v, band(v - 1, @u64_max))
+    not_single_bit = band(bsr(bor(d, band(-d, @u64_max)), 63), 1)
+    single_bit = band(not_single_bit - 1, @u64_max)
+    band(band(-nz, @u64_max), single_bit)
   end
 
   @doc """

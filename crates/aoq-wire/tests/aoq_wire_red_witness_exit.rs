@@ -205,3 +205,23 @@ fn red_witness_bad_profile_ct_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_unknown_flags_ct_refused() {
+    let buf = canonical_prefix(64);
+    assert_eq!(aoq_wire::validate_header_ct(&buf), 0);
+    for flags in [0x0010u16, 0x0020, 0x8000, 0xFFFF] {
+        let mut bad = buf;
+        bad[26..28].copy_from_slice(&flags.to_be_bytes());
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::UnknownFlags),
+            "unknown flags 0x{flags:04X} must fail decode"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&bad),
+            0xE812,
+            "unknown flags 0x{flags:04X} must return 0xE812 from validate_header_ct"
+        );
+    }
+}

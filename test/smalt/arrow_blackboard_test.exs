@@ -436,4 +436,18 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "is_power_of_two_u64/1" do
+    test "returns 0xFFFF_FFFF_FFFF_FFFF for u64 powers of two" do
+      for input <- [1, 2, 64, 128, Bitwise.bsl(1, 63)] do
+        assert ArrowBlackboard.is_power_of_two_u64(input) == 0xFFFF_FFFF_FFFF_FFFF
+      end
+    end
+
+    test "returns 0 for zero and non-powers of two" do
+      for input <- [0, 3, 63, 65, 0xFFFF_FFFF_FFFF_FFFF] do
+        assert ArrowBlackboard.is_power_of_two_u64(input) == 0
+      end
+    end
+  end
 end

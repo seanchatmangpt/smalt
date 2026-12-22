@@ -331,3 +331,12 @@ fn ct_payload_len_ok_boundaries() {
         assert_eq!(aoq_wire::ct_payload_len_ok(rejected), 0);
     }
 }
+
+#[test]
+fn ct_calver_ok_accepts_only_26122100() {
+    assert_eq!(aoq_wire::ct_calver_ok(0x2612_2100), u64::MAX);
+
+    for rejected in [0x0000_0000u32, 0x2612_2000, 0x2612_2101, 0xFFFF_FFFF] {
+        assert_eq!(aoq_wire::ct_calver_ok(rejected), 0);
+    }
+}

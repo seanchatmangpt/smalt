@@ -148,3 +148,43 @@ fn ct_flags_ok_matches_header_decoder() {
         }
     }
 }
+
+#[test]
+fn ct_payload_len_ok_matches_header_decoder() {
+    const PAYLOAD_LEN_OFFSET_START: usize = 28;
+    const PAYLOAD_LEN_OFFSET_END: usize = 32;
+
+    let mut base_buf = [0u8; AOQ_PREFIX_LEN];
+    sample_prefix(PROFILE_CNSA2_NSS)
+        .encode(&mut base_buf)
+        .expect("base 0x0014 frame must encode");
+
+    for payload_len in [0u32, 64, 65_536, 65_537, u32::MAX] {
+        let mut wire = base_buf;
+        wire[PAYLOAD_LEN_OFFSET_START..PAYLOAD_LEN_OFFSET_END]
+            .copy_from_slice(&payload_len.to_be_bytes());
+
+        let ct_mask = aoq_wire::ct_payload_len_ok(payload_len);
+        match AoqPrefix::decode(&wire) {
+            Ok(decoded) => {
+                assert_eq!(decoded.payload_len, payload_len);
+                assert_eq!(
+                    ct_mask,
+                    u64::MAX,
+                    "ct_payload_len_ok must return u64::MAX when AoqPrefix::decode accepts payload_len {payload_len}"
+                );
+                assert_eq!(validate_header_ct(&wire), 0);
+            }
+            Err(WireError::PayloadTooLarge) => {
+                assert_eq!(
+                    ct_mask, 0,
+                    "ct_payload_len_ok must return 0 when AoqPrefix::decode rejects payload_len {payload_len}"
+                );
+                assert_eq!(validate_header_ct(&wire), REFUSAL_HEADER_CT);
+            }
+            Err(other) => {
+                panic!("unexpected decode error for payload_len {payload_len}: {other:?}")
+            }
+        }
+    }
+}

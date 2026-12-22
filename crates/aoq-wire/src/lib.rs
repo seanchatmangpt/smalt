@@ -286,6 +286,20 @@ pub fn ct_payload_len_ok(len: u32) -> u64 {
     black_box(ok.wrapping_neg())
 }
 
+/// Branchless, constant-time CalVer BCD predicate.
+///
+/// Returns `0xFFFF_FFFF_FFFF_FFFF` iff `calver == AOQ_CALVER_BCD`,
+/// else `0`.
+#[inline(never)]
+pub fn ct_calver_ok(calver: u32) -> u64 {
+    let c = black_box(calver as u64);
+    let expected = black_box(AOQ_CALVER_BCD as u64);
+    let diff = black_box(c ^ expected);
+    let nz = black_box((diff | diff.wrapping_neg()) >> 63);
+    let ok = black_box(nz ^ 1);
+    black_box(ok.wrapping_neg())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,5 +427,16 @@ mod tests {
         );
         assert_eq!(ct_payload_len_ok(AOQ_MAX_PAYLOAD as u32 + 1), 0);
         assert_eq!(ct_payload_len_ok(u32::MAX), 0);
+    }
+
+    #[test]
+    fn ct_calver_ok_accepts_expected_and_rejects_others() {
+        assert_eq!(ct_calver_ok(AOQ_CALVER_BCD), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_calver_ok(0), 0);
+        assert_eq!(ct_calver_ok(AOQ_CALVER_BCD - 1), 0);
+        assert_eq!(ct_calver_ok(AOQ_CALVER_BCD + 1), 0);
+        assert_eq!(ct_calver_ok(AOQ_CALVER_BCD ^ 1), 0);
+        assert_eq!(ct_calver_ok(0x2512_2100), 0);
+        assert_eq!(ct_calver_ok(u32::MAX), 0);
     }
 }
