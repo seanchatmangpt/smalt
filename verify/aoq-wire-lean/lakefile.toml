@@ -2,6 +2,10 @@ name = "aoq-wire-lean"
 version = "26.12.21"
 defaultTargets = ["AoqWire"]
 
+[[require]]
+name = "chatman_lean_core"
+path = "/Users/sac/chatman-lean-core"
+
 [[lean_lib]]
 name = "AoqWire"
 roots = [

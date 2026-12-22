@@ -1,0 +1,43 @@
+@prefix lb: <urn:oid:1.3.6.1.4.1.0.20.20261221.2#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:smalt:verify:aoq-wire-lean>
+    a lb:Project ;
+    rdfs:label "aoq-wire-lean" ;
+    lb:packageName "aoq-wire-lean" ;
+    lb:packageVersion "26.12.21" ;
+    lb:libName "AoqWire" ;
+    lb:leanToolchain "leanprover/lean4:v4.37.1" .
+
+<urn:smalt:verify:aoq-wire-lean:module:Header>
+    a lb:Module ;
+    lb:moduleName "AoqWire.Header" .
+
+<urn:smalt:verify:aoq-wire-lean:module:Codec>
+    a lb:Module ;
+    lb:moduleName "AoqWire.Codec" .
+
+<urn:smalt:verify:aoq-wire-lean:module:CalVer>
+    a lb:Module ;
+    lb:moduleName "AoqWire.CalVer" .
+
+<urn:smalt:verify:aoq-wire-lean:module:Profile>
+    a lb:Module ;
+    lb:moduleName "AoqWire.Profile" .
+
+<urn:smalt:verify:aoq-wire-lean:module:Nonce>
+    a lb:Module ;
+    lb:moduleName "AoqWire.Nonce" .
+
+<urn:smalt:verify:aoq-wire-lean:module:Envelope>
+    a lb:Module ;
+    lb:moduleName "AoqWire.Envelope" .
+
+<urn:smalt:verify:aoq-wire-lean:module:Bounds>
+    a lb:Module ;
+    lb:moduleName "AoqWire.Bounds" .
+
+<urn:smalt:verify:aoq-wire-lean:module:Audit>
+    a lb:Module ;
+    lb:moduleName "AoqWire.Audit" .

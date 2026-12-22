@@ -1,0 +1,7 @@
+pack = "ggen-marketplace/packs/lean-lake-base-pack"
+pack_version = "26.12.21"
+package_name = "aoq_wire_lean"
+package_version = "26.12.21"
+lib_name = "AoqWire"
+require_mathlib = false
+lean_toolchain = "leanprover/lean4:v4.37.1"
