@@ -69,8 +69,9 @@ defmodule Smalt.Aoq.FrameEpochRotateTest do
 
   @tag :l38
   test "pre-boot rotate is a typed refusal, seal absent" do
-    # Unseal: restore the pre-boot world by dropping the seal key only.
+    # Unseal: restore the pre-boot world with an empty epochs map and no seal key.
     :persistent_term.erase({:aoq, :sealed})
+    :persistent_term.put({:aoq, :epochs}, %{})
     assert Tables.sealed?() == false
 
     frame = %Frame{epoch: 0, key_id: 0, frame_ordinal: 0, seq: 1}
