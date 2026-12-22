@@ -349,3 +349,14 @@ fn ct_magic_ok_accepts_only_aoq_nul() {
         assert_eq!(aoq_wire::ct_magic_ok(rejected), 0);
     }
 }
+
+#[test]
+fn ct_gleif_elf_ok_ascii_alnum_upper_only() {
+    for accepted in [*b"ABCD", *b"0Z9A", *b"9999"] {
+        assert_eq!(aoq_wire::ct_gleif_elf_ok(accepted), u64::MAX);
+    }
+
+    for rejected in [*b"abcd", *b"ABcD", *b"AB-D", *b"    ", *b"\0\0\0\0"] {
+        assert_eq!(aoq_wire::ct_gleif_elf_ok(rejected), 0);
+    }
+}

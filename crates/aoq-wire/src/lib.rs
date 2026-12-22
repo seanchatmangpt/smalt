@@ -314,6 +314,40 @@ pub fn ct_magic_ok(magic: [u8; 4]) -> u64 {
     black_box(ok.wrapping_neg())
 }
 
+/// Branchless, constant-time ISO 20275 GLEIF ELF predicate.
+///
+/// Returns `0xFFFF_FFFF_FFFF_FFFF` iff all 4 bytes are ASCII `[A-Z0-9]`,
+/// else `0`.
+#[inline(never)]
+pub fn ct_gleif_elf_ok(elf: [u8; 4]) -> u64 {
+    let ch_a_upper = black_box(b'A' as u64);
+    let ch_z_upper = black_box(b'Z' as u64);
+    let ch_0 = black_box(b'0' as u64);
+    let ch_9 = black_box(b'9' as u64);
+
+    let mut bad = black_box(0u64);
+    macro_rules! fold_elf_byte {
+        ($idx:expr) => {{
+            let b = black_box(elf[$idx] as u64);
+            let lt_a = black_box(b.wrapping_sub(ch_a_upper) >> 63);
+            let gt_z = black_box(ch_z_upper.wrapping_sub(b) >> 63);
+            let not_az = black_box(lt_a | gt_z);
+            let lt_0 = black_box(b.wrapping_sub(ch_0) >> 63);
+            let gt_9 = black_box(ch_9.wrapping_sub(b) >> 63);
+            let not_09 = black_box(lt_0 | gt_9);
+            let bad_b = black_box(not_az & not_09);
+            bad = black_box(bad | bad_b);
+        }};
+    }
+    fold_elf_byte!(0);
+    fold_elf_byte!(1);
+    fold_elf_byte!(2);
+    fold_elf_byte!(3);
+
+    let ok = black_box(bad ^ 1);
+    black_box(ok.wrapping_neg())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,5 +497,25 @@ mod tests {
         assert_eq!(ct_magic_ok(*b"BOQ\0"), 0);
         assert_eq!(ct_magic_ok([0u8; 4]), 0);
         assert_eq!(ct_magic_ok([0xFFu8; 4]), 0);
+    }
+
+    #[test]
+    fn ct_gleif_elf_ok_accepts_alnum_upper_and_rejects_others() {
+        assert_eq!(ct_gleif_elf_ok(*b"ABCD"), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_gleif_elf_ok(*b"0Z9A"), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_gleif_elf_ok(*b"0000"), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_gleif_elf_ok(*b"9999"), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_gleif_elf_ok(*b"AAAA"), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_gleif_elf_ok(*b"ZZZZ"), 0xFFFF_FFFF_FFFF_FFFF);
+        // Boundary bytes immediately outside '0'..='9' and 'A'..='Z'
+        assert_eq!(ct_gleif_elf_ok(*b"/AAA"), 0);
+        assert_eq!(ct_gleif_elf_ok(*b"A:AA"), 0);
+        assert_eq!(ct_gleif_elf_ok(*b"AA@A"), 0);
+        assert_eq!(ct_gleif_elf_ok(*b"AAA["), 0);
+        assert_eq!(ct_gleif_elf_ok(*b"aBCD"), 0);
+        assert_eq!(ct_gleif_elf_ok(*b"ABCz"), 0);
+        assert_eq!(ct_gleif_elf_ok(*b"AB-D"), 0);
+        assert_eq!(ct_gleif_elf_ok([0u8; 4]), 0);
+        assert_eq!(ct_gleif_elf_ok([0xFFu8; 4]), 0);
     }
 }

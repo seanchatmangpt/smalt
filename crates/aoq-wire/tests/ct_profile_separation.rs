@@ -232,3 +232,41 @@ fn ct_calver_ok_matches_header_decoder() {
         }
     }
 }
+
+#[test]
+fn ct_magic_ok_matches_header_decoder() {
+    const MAGIC_OFFSET_START: usize = 0;
+    const MAGIC_OFFSET_END: usize = 4;
+
+    let mut base_buf = [0u8; AOQ_PREFIX_LEN];
+    sample_prefix(PROFILE_CNSA2_NSS)
+        .encode(&mut base_buf)
+        .expect("base 0x0014 frame must encode");
+
+    for magic in [*b"AOQ\0", *b"AOQ1", *b"aoq\0", *b"\0\0\0\0", *b"XXXX"] {
+        let mut wire = base_buf;
+        wire[MAGIC_OFFSET_START..MAGIC_OFFSET_END].copy_from_slice(&magic);
+
+        let ct_mask = aoq_wire::ct_magic_ok(magic);
+        match AoqPrefix::decode(&wire) {
+            Ok(_) => {
+                assert_eq!(
+                    ct_mask,
+                    u64::MAX,
+                    "ct_magic_ok must return u64::MAX when AoqPrefix::decode accepts magic {magic:?}"
+                );
+                assert_eq!(validate_header_ct(&wire), 0);
+            }
+            Err(WireError::BadMagic) => {
+                assert_eq!(
+                    ct_mask, 0,
+                    "ct_magic_ok must return 0 when AoqPrefix::decode rejects magic {magic:?}"
+                );
+                assert_eq!(validate_header_ct(&wire), REFUSAL_HEADER_CT);
+            }
+            Err(other) => {
+                panic!("unexpected decode error for magic {magic:?}: {other:?}")
+            }
+        }
+    }
+}

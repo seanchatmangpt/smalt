@@ -464,4 +464,18 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "is_multiple_of_128_u64/1" do
+    test "returns 0xFFFF_FFFF_FFFF_FFFF for u64 multiples of 128" do
+      for input <- [0, 128, 256] do
+        assert ArrowBlackboard.is_multiple_of_128_u64(input) == 0xFFFF_FFFF_FFFF_FFFF
+      end
+    end
+
+    test "returns 0 for non-multiples of 128" do
+      for input <- [64, 1, 127, 129, 0xFFFF_FFFF_FFFF_FFFF] do
+        assert ArrowBlackboard.is_multiple_of_128_u64(input) == 0
+      end
+    end
+  end
 end

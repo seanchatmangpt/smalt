@@ -245,3 +245,23 @@ fn red_witness_bad_calver_ct_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_bad_magic_ct_refused() {
+    let buf = canonical_prefix(64);
+    assert_eq!(aoq_wire::validate_header_ct(&buf), 0);
+    for magic in [*b"AOQ1", *b"aoq\0", *b"\0\0\0\0", *b"XXXX"] {
+        let mut bad = buf;
+        bad[0..4].copy_from_slice(&magic);
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::BadMagic),
+            "bad magic {magic:?} must fail decode"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&bad),
+            0xE812,
+            "bad magic {magic:?} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
