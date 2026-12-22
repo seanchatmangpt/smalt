@@ -574,6 +574,28 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless swap of adjacent 1-bit pairs within each byte.
+
+  Matches `ArrowBbCore.swap_pairs_u64/1`.
+  """
+  @spec swap_pairs_u64(non_neg_integer()) :: non_neg_integer()
+  def swap_pairs_u64(v) when is_integer(v) do
+    v = band(v, @u64_max)
+    band(bor(bsr(band(v, 0xAAAA_AAAA_AAAA_AAAA), 1), band(v, 0x5555_5555_5555_5555) <<< 1), @u64_max)
+  end
+
+  @doc """
+  Branchless swap of adjacent 2-bit crumbs within each nibble.
+
+  Matches `ArrowBbCore.swap_crumbs_u64/1`.
+  """
+  @spec swap_crumbs_u64(non_neg_integer()) :: non_neg_integer()
+  def swap_crumbs_u64(v) when is_integer(v) do
+    v = band(v, @u64_max)
+    band(bor(bsr(band(v, 0xCCCC_CCCC_CCCC_CCCC), 2), band(v, 0x3333_3333_3333_3333) <<< 2), @u64_max)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

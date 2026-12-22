@@ -931,4 +931,42 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "swap_pairs_u64/1 and swap_crumbs_u64/1" do
+    test "swap_pairs_u64/1 swaps adjacent 1-bit pairs across u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0x0000_0000_0000_0002},
+            {0x0123_4567_89AB_CDEF, 0x0213_8A9B_4657_CEDF},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.swap_pairs_u64(input) == expected
+      end
+    end
+
+    test "swap_crumbs_u64/1 swaps the two 2-bit crumbs in each nibble of u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0x0000_0000_0000_0004},
+            {0x0123_4567_89AB_CDEF, 0x048C_159D_26AE_37BF},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.swap_crumbs_u64(input) == expected
+      end
+    end
+
+    test "swap_pairs_u64/1 and swap_crumbs_u64/1 are involutions" do
+      values = [
+        0,
+        1,
+        0x0123_4567_89AB_CDEF,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert ArrowBlackboard.swap_pairs_u64(ArrowBlackboard.swap_pairs_u64(x)) == x
+        assert ArrowBlackboard.swap_crumbs_u64(ArrowBlackboard.swap_crumbs_u64(x)) == x
+      end
+    end
+  end
 end

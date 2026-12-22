@@ -641,3 +641,13 @@ fn red_witness_decode_uniform_patterns_bad_magic() {
         );
     }
 }
+
+#[test]
+fn red_witness_aoq1_magic_rejected() {
+    let mut wire = canonical_prefix(64);
+    assert_eq!(wire[3], 0x00);
+    wire[3] = b'1';
+    assert_eq!(&wire[0..4], b"AOQ1");
+    assert_eq!(AoqPrefix::decode(&wire), Err(WireError::BadMagic));
+    assert_eq!(aoq_wire::validate_header_ct(&wire), 0xE812);
+}
