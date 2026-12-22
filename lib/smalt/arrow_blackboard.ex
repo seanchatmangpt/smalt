@@ -293,6 +293,19 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless check whether a `u64` integer is zero (wrapping mod 2^64).
+
+  Returns `0xFFFF_FFFF_FFFF_FFFF` (`@u64_max`) if `band(x, @u64_max) == 0`,
+  else `0`. Matches `ArrowBbCore.is_zero_u64/1`.
+  """
+  @spec is_zero_u64(non_neg_integer()) :: non_neg_integer()
+  def is_zero_u64(x) when is_integer(x) do
+    v = band(x, @u64_max)
+    nz = band(bsr(bor(v, band(-v, @u64_max)), 63), 1)
+    band(nz - 1, @u64_max)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

@@ -295,3 +295,63 @@ fn red_witness_all_7_ct_preds_agree_on_valid_prefix() {
         u64::MAX
     );
 }
+
+#[test]
+fn red_witness_all_7_ct_preds_fail_on_corrupted_prefix() {
+    let buf = canonical_prefix(64);
+    assert_eq!(aoq_wire::validate_header_ct(&buf), 0);
+
+    // 1. magic
+    let mut bad = buf;
+    bad[0] ^= 0x01;
+    assert_eq!(
+        aoq_wire::ct_magic_ok([bad[0], bad[1], bad[2], bad[3]]),
+        0
+    );
+    assert_eq!(aoq_wire::validate_header_ct(&bad), 0xE812);
+
+    // 2. calver
+    let mut bad = buf;
+    bad[7] ^= 0x01;
+    assert_eq!(
+        aoq_wire::ct_calver_ok(u32::from_be_bytes([bad[4], bad[5], bad[6], bad[7]])),
+        0
+    );
+    assert_eq!(aoq_wire::validate_header_ct(&bad), 0xE812);
+
+    // 3. profile (0x0014 -> 0x0016, neither allowed profile)
+    let mut bad = buf;
+    bad[25] ^= 0x02;
+    assert_eq!(
+        aoq_wire::ct_profile_ok(u16::from_be_bytes([bad[24], bad[25]])),
+        0
+    );
+    assert_eq!(aoq_wire::validate_header_ct(&bad), 0xE812);
+
+    // 4. flags (sets reserved bit 8)
+    let mut bad = buf;
+    bad[26] ^= 0x01;
+    assert_eq!(
+        aoq_wire::ct_flags_ok(u16::from_be_bytes([bad[26], bad[27]])),
+        0
+    );
+    assert_eq!(aoq_wire::validate_header_ct(&bad), 0xE812);
+
+    // 5. payload_len (exceeds AOQ_MAX_PAYLOAD = 65_536)
+    let mut bad = buf;
+    bad[28] ^= 0x01;
+    assert_eq!(
+        aoq_wire::ct_payload_len_ok(u32::from_be_bytes([bad[28], bad[29], bad[30], bad[31]])),
+        0
+    );
+    assert_eq!(aoq_wire::validate_header_ct(&bad), 0xE812);
+
+    // 6. gleif_elf ('A' -> 'a', outside [A-Z0-9])
+    let mut bad = buf;
+    bad[32] ^= 0x20;
+    assert_eq!(
+        aoq_wire::ct_gleif_elf_ok([bad[32], bad[33], bad[34], bad[35]]),
+        0
+    );
+    assert_eq!(aoq_wire::validate_header_ct(&bad), 0xE812);
+}
