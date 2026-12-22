@@ -485,7 +485,7 @@ defmodule Smalt.ArrowBlackboardTest do
     end
 
     test "returns 0xFFFF_FFFF_FFFF_FFFF for non-zero u64 values" do
-      for input <- [1, 64, Bitwise.bsl(1, 63), 0xFFFF_FFFF_FFFF_FFFF] do
+      for input <- [1, 2, 3, 4, 64, Bitwise.bsl(1, 63), 0xFFFF_FFFF_FFFF_FFFF] do
         assert ArrowBlackboard.is_nonzero_u64(input) == 0xFFFF_FFFF_FFFF_FFFF
       end
     end
@@ -497,7 +497,7 @@ defmodule Smalt.ArrowBlackboardTest do
     end
 
     test "returns 0 for non-zero u64 values" do
-      for input <- [1, 64, Bitwise.bsl(1, 63), 0xFFFF_FFFF_FFFF_FFFF] do
+      for input <- [1, 2, 3, 4, 64, Bitwise.bsl(1, 63), 0xFFFF_FFFF_FFFF_FFFF] do
         assert ArrowBlackboard.is_zero_u64(input) == 0
       end
     end
@@ -1090,6 +1090,291 @@ defmodule Smalt.ArrowBlackboardTest do
             {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
           ] do
         assert ArrowBlackboard.has_multiple_bits_u64(input) === expected
+      end
+    end
+  end
+
+  describe "is_power_of_two_or_zero_u64/1 and isolate_lowest_bit_u64/1" do
+    test "is_power_of_two_or_zero_u64/1 returns 0xFFFF_FFFF_FFFF_FFFF for zero and powers of two and 0 otherwise" do
+      for {input, expected} <- [
+            {0, 0xFFFF_FFFF_FFFF_FFFF},
+            {1, 0xFFFF_FFFF_FFFF_FFFF},
+            {2, 0xFFFF_FFFF_FFFF_FFFF},
+            {3, 0},
+            {4, 0xFFFF_FFFF_FFFF_FFFF},
+            {64, 0xFFFF_FFFF_FFFF_FFFF},
+            {0xFFFF_FFFF_FFFF_FFFF, 0}
+          ] do
+        assert ArrowBlackboard.is_power_of_two_or_zero_u64(input) === expected
+      end
+    end
+
+    test "isolate_lowest_bit_u64/1 isolates the lowest set bit of u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 1},
+            {2, 2},
+            {3, 1},
+            {4, 4},
+            {64, 64},
+            {0xFFFF_FFFF_FFFF_FFFF, 1}
+          ] do
+        assert ArrowBlackboard.isolate_lowest_bit_u64(input) === expected
+      end
+    end
+  end
+
+  describe "algebraic complement invariants" do
+    test "bit-predicate complements hold across representative u64 values" do
+      values = [0, 1, 2, 3, 4, 64, 0x0123_4567_89AB_CDEF, 0xFFFF_FFFF_FFFF_FFFF]
+
+      for x <- values do
+        assert Bitwise.bxor(
+                 ArrowBlackboard.popcount_even_u64(x),
+                 ArrowBlackboard.popcount_odd_u64(x)
+               ) === 1
+
+        assert Bitwise.bxor(
+                 ArrowBlackboard.is_zero_u64(x),
+                 ArrowBlackboard.is_nonzero_u64(x)
+               ) === 0xFFFF_FFFF_FFFF_FFFF
+
+        assert Bitwise.bor(
+                 ArrowBlackboard.has_single_bit_u64(x),
+                 ArrowBlackboard.has_multiple_bits_u64(x)
+               ) === ArrowBlackboard.is_nonzero_u64(x)
+
+        assert Bitwise.band(
+                 ArrowBlackboard.has_single_bit_u64(x),
+                 ArrowBlackboard.has_multiple_bits_u64(x)
+               ) === 0
+
+        assert Bitwise.bxor(
+                 ArrowBlackboard.is_power_of_two_or_zero_u64(x),
+                 ArrowBlackboard.has_multiple_bits_u64(x)
+               ) === 0xFFFF_FFFF_FFFF_FFFF
+      end
+    end
+  end
+
+  describe "alternating and 63-bit masks" do
+    test "evaluates popcount, parity, multiple-bit, and power-of-two-or-zero predicates" do
+      for {input, popcount, even, odd, multi, pow2_or_zero} <- [
+            {0xAAAA_AAAA_AAAA_AAAA, 32, 1, 0, 0xFFFF_FFFF_FFFF_FFFF, 0},
+            {0x5555_5555_5555_5555, 32, 1, 0, 0xFFFF_FFFF_FFFF_FFFF, 0},
+            {0xFFFF_FFFF_FFFF_FFFE, 63, 0, 1, 0xFFFF_FFFF_FFFF_FFFF, 0}
+          ] do
+        assert ArrowBlackboard.popcount_u64(input) === popcount
+        assert ArrowBlackboard.popcount_even_u64(input) === even
+        assert ArrowBlackboard.popcount_odd_u64(input) === odd
+        assert ArrowBlackboard.has_multiple_bits_u64(input) === multi
+        assert ArrowBlackboard.is_power_of_two_or_zero_u64(input) === pow2_or_zero
+      end
+    end
+  end
+
+  describe "msb and hi-lo edge masks" do
+    test "evaluates popcount, single-bit, multiple-bit, and isolate_lowest_bit predicates" do
+      for {input, popcount, single, multi, isolate} <- [
+            {0x8000_0000_0000_0000, 1, 0xFFFF_FFFF_FFFF_FFFF, 0, 0x8000_0000_0000_0000},
+            {0x8000_0000_0000_0001, 2, 0, 0xFFFF_FFFF_FFFF_FFFF, 1},
+            {0x0000_0000_8000_0000, 1, 0xFFFF_FFFF_FFFF_FFFF, 0, 0x0000_0000_8000_0000}
+          ] do
+        assert ArrowBlackboard.popcount_u64(input) === popcount
+        assert ArrowBlackboard.has_single_bit_u64(input) === single
+        assert ArrowBlackboard.has_multiple_bits_u64(input) === multi
+        assert ArrowBlackboard.isolate_lowest_bit_u64(input) === isolate
+      end
+    end
+  end
+
+  describe "clear and isolate lsb partition law" do
+    test "clear_lsb_u64/1 and isolate_lowest_bit_u64/1 partition x into disjoint halves" do
+      values = [
+        0,
+        1,
+        2,
+        3,
+        4,
+        64,
+        0x0123_4567_89AB_CDEF,
+        0x8000_0000_0000_0000,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert Bitwise.bor(
+                 ArrowBlackboard.clear_lsb_u64(x),
+                 ArrowBlackboard.isolate_lowest_bit_u64(x)
+               ) === x
+
+        assert Bitwise.band(
+                 ArrowBlackboard.clear_lsb_u64(x),
+                 ArrowBlackboard.isolate_lowest_bit_u64(x)
+               ) === 0
+      end
+    end
+  end
+
+  describe "isolate_lowest_bit always yields pow2 or zero" do
+    test "is_power_of_two_or_zero_u64/1 holds on isolate_lowest_bit_u64/1 output" do
+      values = [
+        0,
+        1,
+        2,
+        3,
+        4,
+        64,
+        0x0123_4567_89AB_CDEF,
+        0x8000_0000_0000_0001,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert ArrowBlackboard.is_power_of_two_or_zero_u64(
+                 ArrowBlackboard.isolate_lowest_bit_u64(x)
+               ) === 0xFFFF_FFFF_FFFF_FFFF
+      end
+    end
+  end
+
+  describe "clear_lsb reduces popcount by 1" do
+    test "clear_lsb_u64/1 preserves 0 and reduces popcount by 1 for non-zero u64 values" do
+      assert ArrowBlackboard.clear_lsb_u64(0) === 0
+
+      values = [
+        1,
+        2,
+        3,
+        4,
+        64,
+        0x0123_4567_89AB_CDEF,
+        0x8000_0000_0000_0001,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert ArrowBlackboard.popcount_u64(ArrowBlackboard.clear_lsb_u64(x)) ===
+                 ArrowBlackboard.popcount_u64(x) - 1
+      end
+    end
+  end
+
+  describe "clear_lsb drain equals popcount" do
+    test "draining 0x0123_4567_89AB_CDEF with clear_lsb_u64/1 takes popcount steps" do
+      value = 0x0123_4567_89AB_CDEF
+
+      steps =
+        value
+        |> Stream.iterate(&ArrowBlackboard.clear_lsb_u64/1)
+        |> Enum.take_while(&(&1 != 0))
+        |> length()
+
+      assert steps === ArrowBlackboard.popcount_u64(value)
+      assert steps === 32
+    end
+  end
+
+  describe "clear_lsb drain of u64_max equals 64" do
+    test "draining 0xFFFF_FFFF_FFFF_FFFF with clear_lsb_u64/1 takes 64 steps" do
+      steps =
+        0xFFFF_FFFF_FFFF_FFFF
+        |> Stream.iterate(&ArrowBlackboard.clear_lsb_u64/1)
+        |> Enum.take_while(&(&1 != 0))
+        |> length()
+
+      assert steps === 64
+    end
+  end
+
+  describe "isolate_lowest_bit idempotence" do
+    test "isolate_lowest_bit_u64/1 is idempotent across representative u64 values" do
+      values = [
+        0,
+        1,
+        2,
+        3,
+        4,
+        64,
+        0x0123_4567_89AB_CDEF,
+        0x8000_0000_0000_0001,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert ArrowBlackboard.isolate_lowest_bit_u64(
+                 ArrowBlackboard.isolate_lowest_bit_u64(x)
+               ) === ArrowBlackboard.isolate_lowest_bit_u64(x)
+      end
+    end
+  end
+
+  describe "clear_lsb strictly decreases nonzero inputs" do
+    test "clear_lsb_u64/1 strictly decreases nonzero u64 values" do
+      values = [
+        1,
+        2,
+        3,
+        4,
+        64,
+        0x0123_4567_89AB_CDEF,
+        0x8000_0000_0000_0001,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert ArrowBlackboard.clear_lsb_u64(x) < x
+      end
+    end
+  end
+
+  describe "all 64 single-bit masks" do
+    test "evaluates all 8 bit predicates for every single-bit u64 mask" do
+      for bit <- 0..63 do
+        x = Bitwise.bsl(1, bit)
+
+        assert ArrowBlackboard.popcount_u64(x) === 1
+        assert ArrowBlackboard.popcount_even_u64(x) === 0
+        assert ArrowBlackboard.popcount_odd_u64(x) === 1
+        assert ArrowBlackboard.has_single_bit_u64(x) === 0xFFFF_FFFF_FFFF_FFFF
+        assert ArrowBlackboard.has_multiple_bits_u64(x) === 0
+        assert ArrowBlackboard.is_power_of_two_or_zero_u64(x) === 0xFFFF_FFFF_FFFF_FFFF
+        assert ArrowBlackboard.isolate_lowest_bit_u64(x) === x
+        assert ArrowBlackboard.clear_lsb_u64(x) === 0
+      end
+    end
+  end
+
+  describe "adjacent 2-bit pairs" do
+    test "evaluates all 8 bit predicates for every adjacent 2-bit u64 mask" do
+      for bit <- 0..62 do
+        x = Bitwise.bsl(3, bit)
+
+        assert ArrowBlackboard.popcount_u64(x) === 2
+        assert ArrowBlackboard.popcount_even_u64(x) === 1
+        assert ArrowBlackboard.popcount_odd_u64(x) === 0
+        assert ArrowBlackboard.has_single_bit_u64(x) === 0
+        assert ArrowBlackboard.has_multiple_bits_u64(x) === 0xFFFF_FFFF_FFFF_FFFF
+        assert ArrowBlackboard.is_power_of_two_or_zero_u64(x) === 0
+        assert ArrowBlackboard.isolate_lowest_bit_u64(x) === Bitwise.bsl(1, bit)
+        assert ArrowBlackboard.clear_lsb_u64(x) === Bitwise.bsl(1, bit + 1)
+      end
+    end
+  end
+
+  describe "adjacent 3-bit triples" do
+    test "evaluates all 8 bit predicates for every adjacent 3-bit u64 mask" do
+      for bit <- 0..61 do
+        x = Bitwise.bsl(7, bit)
+
+        assert ArrowBlackboard.popcount_u64(x) === 3
+        assert ArrowBlackboard.popcount_even_u64(x) === 0
+        assert ArrowBlackboard.popcount_odd_u64(x) === 1
+        assert ArrowBlackboard.has_single_bit_u64(x) === 0
+        assert ArrowBlackboard.has_multiple_bits_u64(x) === 0xFFFF_FFFF_FFFF_FFFF
+        assert ArrowBlackboard.is_power_of_two_or_zero_u64(x) === 0
+        assert ArrowBlackboard.isolate_lowest_bit_u64(x) === Bitwise.bsl(1, bit)
+        assert ArrowBlackboard.clear_lsb_u64(x) === Bitwise.bsl(6, bit)
       end
     end
   end

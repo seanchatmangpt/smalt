@@ -1503,3 +1503,513 @@ fn encode_decode_preserves_gleif_elf_boundary_bytes() {
         assert_eq!(AoqPrefix::decode(&bad), Err(WireError::BadGleifElf));
     }
 }
+
+#[test]
+fn encode_decode_preserves_payload_len_boundary_bytes() {
+    let payload_len = 0x0000_1234u32;
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(wire[0x1C], 0x00);
+    assert_eq!(wire[0x1F], 0x34);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.payload_len, payload_len);
+    assert_eq!(decoded, prefix);
+
+    // 0x1C: mutating MSB pushes payload_len above AOQ_MAX_PAYLOAD (65_536).
+    {
+        let mut mutated = wire;
+        mutated[0x1C] ^= 0x01;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::PayloadTooLarge));
+    }
+
+    // 0x1F: mutating LSB changes payload_len in isolation without disturbing neighbors.
+    {
+        let mut mutated = wire;
+        mutated[0x1F] ^= 0xA5;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated payload_len LSB must decode");
+        assert_eq!(dec.payload_len, payload_len ^ 0x0000_00A5);
+        assert_eq!(dec.flags, prefix.flags);
+        assert_eq!(dec.gleif_elf, prefix.gleif_elf);
+    }
+}
+
+#[test]
+fn encode_decode_preserves_flags_boundary_bytes() {
+    let flags = 0x0005u16;
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(wire[0x1A], 0x00);
+    assert_eq!(wire[0x1B], 0x05);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.flags, flags);
+    assert_eq!(decoded, prefix);
+
+    // 0x1A: mutating MSB sets an unknown flag outside FLAG_KNOWN_MASK.
+    {
+        let mut mutated = wire;
+        mutated[0x1A] ^= 0x01;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::UnknownFlags));
+    }
+
+    // 0x1B: mutating a known bit changes flags in isolation; upper nibble fails closed.
+    {
+        let mut mutated = wire;
+        mutated[0x1B] ^= 0x02;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated flags LSB must decode");
+        assert_eq!(dec.flags, flags ^ 0x0002);
+        assert_eq!(dec.profile_id, prefix.profile_id);
+        assert_eq!(dec.payload_len, prefix.payload_len);
+    }
+    {
+        let mut mutated = wire;
+        mutated[0x1B] ^= 0x10;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::UnknownFlags));
+    }
+}
+
+#[test]
+fn encode_decode_preserves_profile_id_boundary_bytes() {
+    let profile_id = PROFILE_CNSA2_NSS;
+
+    let prefix = AoqPrefix {
+        profile_id,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(wire[0x18], 0x00);
+    assert_eq!(wire[0x19], 0x14);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.profile_id, profile_id);
+    assert_eq!(decoded, prefix);
+
+    // 0x18: mutating MSB produces an unsupported profile_id and fails closed.
+    {
+        let mut mutated = wire;
+        mutated[0x18] ^= 0x01;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadProfile));
+    }
+
+    // 0x19: toggling LSB switches 0x0014 <-> 0x0015 in isolation; unsupported bits fail closed.
+    {
+        let mut mutated = wire;
+        mutated[0x19] ^= 0x01;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated profile_id LSB must decode");
+        assert_eq!(dec.profile_id, PROFILE_EU_NATO_HYBRID);
+        assert_eq!(dec.frame_seq, prefix.frame_seq);
+        assert_eq!(dec.flags, prefix.flags);
+    }
+    {
+        let mut mutated = wire;
+        mutated[0x19] ^= 0x02;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadProfile));
+    }
+}
+
+#[test]
+fn encode_decode_preserves_frame_seq_boundary_bytes() {
+    let frame_seq = 0x1112_1314_1516_1718u64;
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(wire[0x10], 0x11);
+    assert_eq!(wire[0x17], 0x18);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.frame_seq, frame_seq);
+    assert_eq!(decoded, prefix);
+
+    for (offset, mask, shift) in [(0x10, 0x55u8, 56u32), (0x17, 0xA5u8, 0u32)] {
+        let mut mutated = wire;
+        mutated[offset] ^= mask;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated frame_seq boundary must decode");
+        assert_eq!(dec.frame_seq, frame_seq ^ ((mask as u64) << shift));
+        assert_eq!(dec.lease_epoch, prefix.lease_epoch);
+        assert_eq!(dec.profile_id, prefix.profile_id);
+    }
+}
+
+#[test]
+fn encode_decode_preserves_lease_epoch_boundary_bytes() {
+    let lease_epoch = 0x0102_0304_0506_0708u64;
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(wire[0x08], 0x01);
+    assert_eq!(wire[0x0F], 0x08);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.lease_epoch, lease_epoch);
+    assert_eq!(decoded, prefix);
+
+    for (offset, mask, shift) in [(0x08, 0x55u8, 56u32), (0x0F, 0xA5u8, 0u32)] {
+        let mut mutated = wire;
+        mutated[offset] ^= mask;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated lease_epoch boundary must decode");
+        assert_eq!(dec.lease_epoch, lease_epoch ^ ((mask as u64) << shift));
+        assert_eq!(dec.frame_seq, prefix.frame_seq);
+        assert_eq!(dec.profile_id, prefix.profile_id);
+    }
+}
+
+#[test]
+fn encode_decode_preserves_calver_boundary_bytes() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(wire[0x04], 0x26);
+    assert_eq!(wire[0x07], 0x00);
+    assert_eq!(&wire[0x04..0x08], &AOQ_CALVER_BCD.to_be_bytes());
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded, prefix);
+    assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
+
+    // 0x04 and 0x07: mutating either calver boundary byte must fail closed.
+    for (offset, mask) in [(0x04, 0x01u8), (0x07, 0x01u8)] {
+        let mut mutated = wire;
+        mutated[offset] ^= mask;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadCalver));
+        assert_eq!(aoq_wire::validate_header_ct(&mutated), 0xE812);
+    }
+}
+
+#[test]
+fn encode_decode_preserves_magic_boundary_bytes() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x00..0x04], b"AOQ\0");
+    assert_eq!(AoqPrefix::decode(&wire), Ok(prefix));
+    assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
+
+    // 0x00 and 0x03: mutating either magic boundary byte must fail closed.
+    for offset in [0x00usize, 0x03usize] {
+        let mut mutated = wire;
+        mutated[offset] ^= 0x01;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadMagic));
+        assert_eq!(aoq_wire::validate_header_ct(&mutated), 0xE812);
+    }
+}
+
+#[test]
+fn aoq_prefix_field_spans_tile_192_bytes_without_gaps() {
+    let spans: &[(usize, usize)] = &[
+        (0x00, 0x04), // magic: [u8; 4]
+        (0x04, 0x08), // calver: u32 BE
+        (0x08, 0x10), // lease_epoch: u64 BE
+        (0x10, 0x18), // frame_seq: u64 BE
+        (0x18, 0x1A), // profile_id: u16 BE
+        (0x1A, 0x1C), // flags: u16 BE
+        (0x1C, 0x20), // payload_len: u32 BE
+        (0x20, 0x24), // gleif_elf: [u8; 4]
+        (0x24, 0x30), // aead_iv: [u8; 12]
+        (0x30, 0x40), // prefix_tag: [u8; 16]
+        (0x40, 0x80), // slab_sha512: [u8; 64]
+        (0x80, 0xA0), // lease_nonce: [u8; 32]
+        (0xA0, 0xC0), // label_binding: [u8; 32]
+    ];
+
+    assert_eq!(spans[0].0, 0);
+    for pair in spans.windows(2) {
+        assert_eq!(pair[1].0, pair[0].1);
+    }
+    assert_eq!(spans[spans.len() - 1].1, AOQ_PREFIX_LEN);
+    assert_eq!(AOQ_PREFIX_LEN, 192);
+}
+
+#[test]
+fn aoq_prefix_round_trip_min_and_max_payload_len() {
+    for payload_len in [0u32, AOQ_MAX_PAYLOAD as u32] {
+        let prefix = AoqPrefix {
+            profile_id: PROFILE_CNSA2_NSS,
+            flags: 0x0001,
+            gleif_elf: *b"US01",
+            payload_len,
+            lease_epoch: 0x0102_0304_0506_0708,
+            frame_seq: 0x1112_1314_1516_1718,
+            aead_iv: [0xAA; 12],
+            prefix_tag: [0xBB; 16],
+            slab_sha512: [0xEE; 64],
+            lease_nonce: [0xCC; 32],
+            label_binding: [0xDD; 32],
+        };
+
+        let mut wire = [0u8; AOQ_PREFIX_LEN];
+        prefix.encode(&mut wire).expect("valid prefix must encode");
+
+        assert_eq!(&wire[0x1C..0x20], &payload_len.to_be_bytes());
+        assert_eq!(AoqPrefix::decode(&wire), Ok(prefix));
+        assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
+    }
+}
+
+#[test]
+fn aoq_prefix_payload_len_over_max_rejected() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    wire[0x1C..0x20].copy_from_slice(&(AOQ_MAX_PAYLOAD as u32 + 1).to_be_bytes());
+    assert_eq!(AoqPrefix::decode(&wire), Err(WireError::PayloadTooLarge));
+    assert_eq!(aoq_wire::validate_header_ct(&wire), 0xE812);
+}
+
+#[test]
+fn aoq_prefix_gleif_elf_non_alnum_rejected() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    wire[0x20..0x24].copy_from_slice(b"AB-D");
+    assert_eq!(AoqPrefix::decode(&wire), Err(WireError::BadGleifElf));
+    assert_eq!(aoq_wire::validate_header_ct(&wire), 0xE812);
+}
+
+#[test]
+fn aoq_prefix_gleif_elf_alnum_upper_accepted() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    for elf in [*b"0Z9A", *b"AB1D"] {
+        wire[0x20..0x24].copy_from_slice(&elf);
+        let decoded = AoqPrefix::decode(&wire).expect("valid ISO 20275 gleif_elf must decode");
+        assert_eq!(decoded.gleif_elf, elf);
+        assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
+    }
+}
+
+#[test]
+fn aoq_prefix_validate_header_ct_accepts_both_profiles() {
+    for profile_id in [PROFILE_CNSA2_NSS, PROFILE_EU_NATO_HYBRID] {
+        let prefix = AoqPrefix {
+            profile_id,
+            flags: 0x0001,
+            gleif_elf: *b"US01",
+            payload_len: 64,
+            lease_epoch: 0x0102_0304_0506_0708,
+            frame_seq: 0x1112_1314_1516_1718,
+            aead_iv: [0xAA; 12],
+            prefix_tag: [0xBB; 16],
+            slab_sha512: [0xEE; 64],
+            lease_nonce: [0xCC; 32],
+            label_binding: [0xDD; 32],
+        };
+
+        let mut wire = [0u8; AOQ_PREFIX_LEN];
+        prefix.encode(&mut wire).expect("valid prefix must encode");
+
+        let decoded = AoqPrefix::decode(&wire).expect("valid profile must decode");
+        assert_eq!(decoded.profile_id, profile_id);
+        assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
+    }
+}
+
+#[test]
+fn aoq_prefix_all_64_single_bits_of_frame_seq_round_trip() {
+    let orig_seq = 0x1112_1314_1516_1718u64;
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: orig_seq,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut base = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut base).expect("valid prefix must encode");
+
+    for bit in 0..64usize {
+        let mut wire = base;
+        wire[0x10 + (bit / 8)] ^= 1u8 << (7 - (bit % 8));
+        let decoded = AoqPrefix::decode(&wire).expect("single-bit frame_seq flip must decode");
+        assert_eq!(decoded.frame_seq, orig_seq ^ (1u64 << (63 - bit)));
+        assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
+    }
+}
+
+#[test]
+fn aoq_prefix_all_128_single_bits_of_prefix_tag_round_trip() {
+    let orig_tag = seq_array::<16>(0x40);
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: orig_tag,
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut base = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut base).expect("valid prefix must encode");
+
+    for bit in 0..128usize {
+        let idx = bit / 8;
+        let mask = 1u8 << (bit % 8);
+        let mut wire = base;
+        wire[0x30 + idx] ^= mask;
+        let decoded = AoqPrefix::decode(&wire).expect("single-bit prefix_tag flip must decode");
+        assert_eq!(decoded.prefix_tag[idx], orig_tag[idx] ^ mask);
+        for other in 0..16usize {
+            if other != idx {
+                assert_eq!(decoded.prefix_tag[other], orig_tag[other]);
+            }
+        }
+        assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
+    }
+}

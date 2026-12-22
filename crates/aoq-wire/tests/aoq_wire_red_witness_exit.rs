@@ -727,3 +727,371 @@ fn red_witness_magic_lowercase_and_trailing_space_rejected() {
         );
     }
 }
+
+#[test]
+fn red_witness_magic_digits_and_all_nul_rejected() {
+    for magic in [*b"0123", *b"\0\0\0\0"] {
+        let mut wire = canonical_prefix(64);
+        wire[0..4].copy_from_slice(&magic);
+        assert_eq!(&wire[0..4], &magic);
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadMagic),
+            "magic {magic:?} must fail decode with BadMagic"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0xE812,
+            "magic {magic:?} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_magic_swapped_rejected() {
+    for magic in [*b"OAQ\0", *b"AQO\0"] {
+        let mut wire = canonical_prefix(64);
+        wire[0..4].copy_from_slice(&magic);
+        assert_eq!(&wire[0..4], &magic);
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadMagic),
+            "magic {magic:?} must fail decode with BadMagic"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0xE812,
+            "magic {magic:?} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_magic_all_ff_and_high_bit_rejected() {
+    for magic in [*b"\xFF\xFF\xFF\xFF", *b"\xC1\xCF\xD1\x80"] {
+        let mut wire = canonical_prefix(64);
+        wire[0..4].copy_from_slice(&magic);
+        assert_eq!(&wire[0..4], &magic);
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadMagic),
+            "magic {magic:?} must fail decode with BadMagic"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0xE812,
+            "magic {magic:?} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_magic_truncated_and_aoq1_rejected() {
+    for magic in [*b"AO\0\0", *b"AOQ1"] {
+        let mut wire = canonical_prefix(64);
+        wire[0..4].copy_from_slice(&magic);
+        assert_eq!(&wire[0..4], &magic);
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadMagic),
+            "magic {magic:?} must fail decode with BadMagic"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0xE812,
+            "magic {magic:?} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_magic_all_32_single_bit_flips_rejected() {
+    for byte in 0..4usize {
+        for bit in 0..8u8 {
+            let mut wire = canonical_prefix(64);
+            wire[byte] ^= 1u8 << bit;
+            assert_eq!(
+                AoqPrefix::decode(&wire),
+                Err(WireError::BadMagic),
+                "magic single-bit flip at byte {byte} bit {bit} must fail decode with BadMagic"
+            );
+            assert_eq!(
+                aoq_wire::validate_header_ct(&wire),
+                0xE812,
+                "magic single-bit flip at byte {byte} bit {bit} must return 0xE812 from validate_header_ct"
+            );
+        }
+    }
+}
+
+#[test]
+fn red_witness_short_and_truncated_buffers_rejected() {
+    let valid = canonical_prefix(64);
+    for len in [0usize, 1, 3, 4, 191] {
+        let buf = &valid[..len];
+        assert!(
+            AoqPrefix::decode(buf).is_err(),
+            "short/truncated buffer of length {len} must be rejected by AoqPrefix::decode"
+        );
+    }
+}
+
+#[test]
+fn red_witness_calver_all_32_single_bit_flips_rejected() {
+    for byte in 4..8usize {
+        for bit in 0..8u8 {
+            let mut wire = canonical_prefix(64);
+            wire[byte] ^= 1u8 << bit;
+            assert_eq!(
+                AoqPrefix::decode(&wire),
+                Err(WireError::BadCalver),
+                "calver single-bit flip at byte {byte} bit {bit} must fail decode with BadCalver"
+            );
+            assert_eq!(
+                aoq_wire::validate_header_ct(&wire),
+                0xE812,
+                "calver single-bit flip at byte {byte} bit {bit} must return 0xE812 from validate_header_ct"
+            );
+        }
+    }
+}
+
+#[test]
+fn red_witness_profile_id_all_16_single_bit_flips_classified() {
+    for byte in 0x18..0x1Ausize {
+        for bit in 0..8u8 {
+            let mut wire = canonical_prefix(64);
+            wire[byte] ^= 1u8 << bit;
+            match AoqPrefix::decode(&wire) {
+                Ok(decoded) => {
+                    assert_ne!(
+                        decoded.profile_id, PROFILE_CNSA2_NSS,
+                        "profile_id single-bit flip at byte 0x{byte:02X} bit {bit} must not decode to PROFILE_CNSA2_NSS"
+                    );
+                    assert_eq!(
+                        decoded.profile_id, PROFILE_EU_NATO_HYBRID,
+                        "profile_id single-bit flip at byte 0x{byte:02X} bit {bit} decoded to unknown profile 0x{:04X}",
+                        decoded.profile_id
+                    );
+                    assert_eq!(
+                        aoq_wire::validate_header_ct(&wire),
+                        0,
+                        "profile_id single-bit flip at byte 0x{byte:02X} bit {bit} (PROFILE_EU_NATO_HYBRID) must return 0 from validate_header_ct"
+                    );
+                }
+                Err(err) => {
+                    assert_eq!(
+                        err, WireError::BadProfile,
+                        "profile_id single-bit flip at byte 0x{byte:02X} bit {bit} must fail decode with BadProfile"
+                    );
+                    assert_eq!(
+                        aoq_wire::validate_header_ct(&wire),
+                        0xE812,
+                        "profile_id single-bit flip at byte 0x{byte:02X} bit {bit} must return 0xE812 from validate_header_ct"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn red_witness_flags_all_16_single_bit_flips_classified() {
+    for byte in 0x1A..0x1Cusize {
+        for bit in 0..8u8 {
+            let mut wire = canonical_prefix(64);
+            let orig_flags = u16::from_be_bytes([wire[0x1A], wire[0x1B]]);
+            wire[byte] ^= 1u8 << bit;
+            match AoqPrefix::decode(&wire) {
+                Ok(decoded) => {
+                    assert_ne!(
+                        decoded.flags, orig_flags,
+                        "flags single-bit flip at byte 0x{byte:02X} bit {bit} must not decode to orig_flags 0x{orig_flags:04X}"
+                    );
+                    assert_eq!(
+                        aoq_wire::validate_header_ct(&wire),
+                        0,
+                        "flags single-bit flip at byte 0x{byte:02X} bit {bit} (flags=0x{:04X}) must return 0 from validate_header_ct",
+                        decoded.flags
+                    );
+                }
+                Err(err) => {
+                    assert_eq!(
+                        err, WireError::UnknownFlags,
+                        "flags single-bit flip at byte 0x{byte:02X} bit {bit} must fail decode with UnknownFlags"
+                    );
+                    assert_eq!(
+                        aoq_wire::validate_header_ct(&wire),
+                        0xE812,
+                        "flags single-bit flip at byte 0x{byte:02X} bit {bit} must return 0xE812 from validate_header_ct"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn red_witness_payload_len_over_max_edges_rejected() {
+    for over_len in [
+        AOQ_MAX_PAYLOAD as u32 + 1,
+        AOQ_MAX_PAYLOAD as u32 + 64,
+        0x00FF_FFFFu32,
+        u32::MAX,
+    ] {
+        let mut wire = canonical_prefix(64);
+        wire[0x1C..0x20].copy_from_slice(&over_len.to_be_bytes());
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::PayloadTooLarge),
+            "payload_len edge {over_len} must fail decode with PayloadTooLarge"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0xE812,
+            "payload_len edge {over_len} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_gleif_elf_invalid_chars_rejected() {
+    for elf in [*b"abcd", *b"AB-D", *b"AB\0D", *b"    "] {
+        let mut wire = canonical_prefix(64);
+        wire[0x20..0x24].copy_from_slice(&elf);
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadGleifElf),
+            "gleif_elf {elf:?} must fail decode with BadGleifElf"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0xE812,
+            "gleif_elf {elf:?} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_gleif_elf_all_alnum_valid_edges_accepted() {
+    for elf in [*b"AAAA", *b"ZZZZ", *b"0000", *b"9999", *b"AB1D"] {
+        let mut wire = canonical_prefix(64);
+        wire[0x20..0x24].copy_from_slice(&elf);
+        assert_eq!(
+            AoqPrefix::decode(&wire).map(|p| p.gleif_elf),
+            Ok(elf),
+            "valid gleif_elf {elf:?} must decode to Ok({elf:?})"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0,
+            "valid gleif_elf {elf:?} must return 0 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_all_64_single_bits_of_lease_epoch_round_trip() {
+    for bit in 0..64usize {
+        let mut wire = canonical_prefix(64);
+        let orig_epoch = u64::from_be_bytes([
+            wire[0x08], wire[0x09], wire[0x0A], wire[0x0B], wire[0x0C], wire[0x0D], wire[0x0E],
+            wire[0x0F],
+        ]);
+        let byte = 0x08 + (bit / 8);
+        let mask = 1u8 << (7 - (bit % 8));
+        wire[byte] ^= mask;
+        let expected_epoch = orig_epoch ^ (1u64 << (63 - bit));
+        let decoded = AoqPrefix::decode(&wire).unwrap_or_else(|err| {
+            panic!("lease_epoch single-bit flip at bit {bit} (byte 0x{byte:02X}, mask 0x{mask:02X}) must decode, got {err:?}")
+        });
+        assert_eq!(
+            decoded.lease_epoch, expected_epoch,
+            "lease_epoch single-bit flip at bit {bit} must round-trip to 0x{expected_epoch:016X}"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0,
+            "lease_epoch single-bit flip at bit {bit} must return 0 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_all_96_single_bits_of_aead_iv_round_trip() {
+    for bit in 0..96usize {
+        let mut wire = canonical_prefix(64);
+        let mut orig_iv = [0u8; 12];
+        orig_iv.copy_from_slice(&wire[0x24..0x30]);
+        let iv_idx = bit / 8;
+        let mask = 1u8 << (bit % 8);
+        wire[0x24 + iv_idx] ^= mask;
+        let decoded = AoqPrefix::decode(&wire).unwrap_or_else(|err| {
+            panic!(
+                "aead_iv single-bit flip at bit {bit} (byte 0x{:02X}, mask 0x{mask:02X}) must decode, got {err:?}",
+                0x24 + iv_idx
+            )
+        });
+        assert_eq!(
+            decoded.aead_iv[iv_idx],
+            orig_iv[iv_idx] ^ mask,
+            "aead_iv single-bit flip at bit {bit} must flip byte {iv_idx} by 0x{mask:02X}"
+        );
+        for i in 0..12usize {
+            if i != iv_idx {
+                assert_eq!(
+                    decoded.aead_iv[i], orig_iv[i],
+                    "aead_iv single-bit flip at bit {bit} must leave byte {i} unchanged"
+                );
+            }
+        }
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0,
+            "aead_iv single-bit flip at bit {bit} must return 0 from validate_header_ct"
+        );
+    }
+}
+
+#[test]
+fn red_witness_all_32_single_bits_of_gleif_elf_classified() {
+    for bit in 0..32usize {
+        let mut wire = canonical_prefix(64);
+        let mut orig_elf = [0u8; 4];
+        orig_elf.copy_from_slice(&wire[0x20..0x24]);
+        wire[0x20 + (bit / 8)] ^= 1u8 << (bit % 8);
+        match AoqPrefix::decode(&wire) {
+            Ok(decoded) => {
+                assert_ne!(
+                    decoded.gleif_elf, orig_elf,
+                    "gleif_elf single-bit flip at bit {bit} must not decode to orig_elf {orig_elf:?}"
+                );
+                assert!(
+                    decoded
+                        .gleif_elf
+                        .iter()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
+                    "gleif_elf single-bit flip at bit {bit} decoded to invalid bytes {:?}",
+                    decoded.gleif_elf
+                );
+                assert_eq!(
+                    aoq_wire::validate_header_ct(&wire),
+                    0,
+                    "gleif_elf single-bit flip at bit {bit} ({:?}) must return 0 from validate_header_ct",
+                    decoded.gleif_elf
+                );
+            }
+            Err(err) => {
+                assert_eq!(
+                    err, WireError::BadGleifElf,
+                    "gleif_elf single-bit flip at bit {bit} must fail decode with BadGleifElf"
+                );
+                assert_eq!(
+                    aoq_wire::validate_header_ct(&wire),
+                    0xE812,
+                    "gleif_elf single-bit flip at bit {bit} must return 0xE812 from validate_header_ct"
+                );
+            }
+        }
+    }
+}

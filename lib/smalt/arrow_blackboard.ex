@@ -677,6 +677,23 @@ defmodule Smalt.ArrowBlackboard do
     do: if(popcount_u64(v) > 1, do: @u64_max, else: 0)
 
   @doc """
+  Power-of-two-or-zero predicate (returns `@u64_max` iff `popcount(v) <= 1`, else `0`).
+
+  Matches `ArrowBbCore.is_power_of_two_or_zero_u64/1`.
+  """
+  @spec is_power_of_two_or_zero_u64(non_neg_integer()) :: non_neg_integer()
+  def is_power_of_two_or_zero_u64(v) when is_integer(v),
+    do: if(popcount_u64(v) <= 1, do: @u64_max, else: 0)
+
+  @doc """
+  Isolate the lowest set bit of a 64-bit unsigned integer (returns `0` if `v == 0`).
+
+  Matches `ArrowBbCore.isolate_lowest_bit_u64/1`.
+  """
+  @spec isolate_lowest_bit_u64(non_neg_integer()) :: non_neg_integer()
+  def isolate_lowest_bit_u64(v) when is_integer(v), do: isolate_lsb_u64(v)
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
