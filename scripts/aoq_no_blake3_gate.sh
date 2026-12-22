@@ -11,7 +11,7 @@ fi
 
 PATTERN='blake[-_]?3|b3sum'
 # Tight allowlist (line-start anchored): formal ban/refusal rule lines in Profile.lean, Audit.lean:68 negative-control ban rule, and the gate itself.
-ALLOWLIST_REGEX='^(verify/aoq-wire-lean/AoqWire/Profile\.lean:(20|35|42):|verify/aoq-wire-lean/AoqWire/Audit\.lean:68:|scripts/aoq_no_blake3_gate\.sh:[0-9]+:)'
+ALLOWLIST_REGEX='^(verify/aoq-wire-lean/AoqWire/Profile\.lean:(5|9|10|34|49|56):|verify/aoq-wire-lean/AoqWire/Audit\.lean:68:|scripts/aoq_no_blake3_gate\.sh:[0-9]+:)'
 
 if [[ -n "$CUSTOM_DIR" ]]; then
   TARGETS=("$CUSTOM_DIR")

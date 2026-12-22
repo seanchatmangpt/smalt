@@ -304,12 +304,7 @@ defmodule Smalt.Messaging.OffsetJournal do
 
   defp compute_receipt(dialect, group, topic, partition, offset, epoch) do
     content = "#{dialect}:#{group}:#{topic}:#{partition}:#{offset}:#{epoch}"
-    # 16-byte BLAKE3 receipt tag (falls back to SHA256[0..15] if blake3 NIF absent)
-    # apply/3: Smalt.Security.Blake3 is an optional runtime-loaded module, so
-    # the probe must stay dynamic (compile-time remote call warns under WIP).
-    case :erlang.function_exported(Smalt.Security.Blake3, :hash16, 1) do
-      true -> apply(Smalt.Security.Blake3, :hash16, [content])
-      false -> :binary.part(:crypto.hash(:sha256, content), 0, 16)
-    end
+    # 16-byte SHA-256 prefix receipt tag
+    :binary.part(:crypto.hash(:sha256, content), 0, 16)
   end
 end
