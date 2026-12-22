@@ -287,7 +287,7 @@ defmodule Smalt.Aoq.CursorPersist do
   """
   @spec note_release(GenServer.server(), pos_integer()) :: :ok
   def note_release(server \\ __MODULE__, n) do
-    with pid when is_pid(pid) <- GenServer.whereis(server),
+    with pid when is_pid(pid) and node(pid) == node() <- GenServer.whereis(server),
          {:message_queue_len, len} when len < @max_mailbox_len <-
            Process.info(pid, :message_queue_len) do
       GenServer.cast(pid, {:note_release, n})
@@ -295,6 +295,12 @@ defmodule Smalt.Aoq.CursorPersist do
       {:message_queue_len, qlen} ->
         :telemetry.execute([:smalt, :aoq, :cursor_saturated], %{queue_len: qlen}, %{})
         :ok
+
+      {name, target_node} when is_atom(name) and is_atom(target_node) ->
+        GenServer.cast({name, target_node}, {:note_release, n})
+
+      remote_pid when is_pid(remote_pid) ->
+        GenServer.cast(remote_pid, {:note_release, n})
 
       nil ->
         :ok

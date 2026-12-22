@@ -1419,4 +1419,45 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "alignment boundary refusals (63, 65, 127, 129, 255, 257)" do
+    @boundary_unaligned [63, 65, 127, 129, 255, 257]
+
+    test "refuses unaligned boundary values on validate_align64/1 and validate_align128/1 with 0xEB10" do
+      for value <- @boundary_unaligned do
+        assert {:error, @refusal_code} == ArrowBlackboard.validate_align64(value)
+        assert {:error, @refusal_code} == ArrowBlackboard.validate_align128(value)
+      end
+    end
+
+    test "refuses unaligned boundary offsets and alignment_bytes on validate_slab/4 and new/3 with 0xEB10" do
+      for value <- @boundary_unaligned do
+        assert {:error, @refusal_code} == ArrowBlackboard.validate_slab(64, value, 1, 4096)
+        assert {:error, @refusal_code} == ArrowBlackboard.validate_slab(value, 0, 1, 4096)
+        assert {:error, @refusal_code} == ArrowBlackboard.new(value, 4096)
+        assert {:error, @refusal_code} == ArrowBlackboard.new(0, 4096, alignment_bytes: value)
+      end
+    end
+
+    test "returns 0 on branchless multiple-of-64 and multiple-of-128 checks for unaligned boundaries" do
+      for value <- @boundary_unaligned do
+        assert ArrowBlackboard.is_multiple_of_64_u64(value) == 0
+        assert ArrowBlackboard.is_multiple_of_128_u64(value) == 0
+      end
+    end
+
+    test "rounds unaligned boundary values strictly upward on align_up_64/1 and align_up_128/1" do
+      for {value, expected_64, expected_128} <- [
+            {63, 64, 128},
+            {65, 128, 128},
+            {127, 128, 128},
+            {129, 192, 256},
+            {255, 256, 256},
+            {257, 320, 384}
+          ] do
+        assert ArrowBlackboard.align_up_64(value) == expected_64
+        assert ArrowBlackboard.align_up_128(value) == expected_128
+      end
+    end
+  end
 end

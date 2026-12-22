@@ -31,3 +31,47 @@ fn kingman_rho_factor_matches_expected_points() {
 fn kingman_rho_factor_rejects_saturation() {
     let _ = kingman_rho_factor(1.0);
 }
+
+#[test]
+fn kingman_rho_factor_accepts_boundary_bounds() {
+    assert_eq!(kingman_rho_factor(0.0), 0.0);
+
+    let max_rho = f64::from_bits(1.0_f64.to_bits() - 1);
+    let actual = kingman_rho_factor(max_rho);
+    assert!(
+        actual.is_finite() && actual == 9_007_199_254_740_991.0,
+        "rho={max_rho}: expected finite 9007199254740991.0, got {actual}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "rho must be in [0.0, 1.0)")]
+fn kingman_rho_factor_rejects_just_above_one() {
+    let just_above = f64::from_bits(1.0_f64.to_bits() + 1);
+    let _ = kingman_rho_factor(just_above);
+}
+
+#[test]
+#[should_panic(expected = "rho must be in [0.0, 1.0)")]
+fn kingman_rho_factor_rejects_just_below_zero() {
+    let just_below = -f64::from_bits(1);
+    let _ = kingman_rho_factor(just_below);
+}
+
+#[test]
+#[should_panic(expected = "rho must be in [0.0, 1.0)")]
+fn kingman_rho_factor_rejects_nan() {
+    let _ = kingman_rho_factor(f64::NAN);
+}
+
+#[test]
+#[should_panic(expected = "rho must be in [0.0, 1.0)")]
+fn kingman_rho_factor_rejects_infinity() {
+    let _ = kingman_rho_factor(f64::INFINITY);
+}
+
+#[test]
+#[should_panic(expected = "rho must be in [0.0, 1.0)")]
+fn kingman_rho_factor_rejects_neg_infinity() {
+    let _ = kingman_rho_factor(f64::NEG_INFINITY);
+}

@@ -530,6 +530,7 @@ defmodule Smalt.Raid.WireHttp do
   @spec request(String.t(), String.t(), [{String.t(), String.t()}], binary(), keyword()) ::
           {:ok, response()} | {:error, term()}
   def request(method, url, headers, body, opts \\ []) do
+    opts = if is_list(opts), do: opts, else: []
     timeout = Keyword.get(opts, :timeout, 5_000)
     max_bytes = Keyword.get(opts, :max_bytes, @default_max_bytes)
     deadline = System.monotonic_time(:millisecond) + timeout
@@ -540,11 +541,13 @@ defmodule Smalt.Raid.WireHttp do
     copts =
       [:binary, active: false, packet: :raw, nodelay: true] ++
         if u.scheme == "https",
-          do: [
-            verify: :verify_peer,
-            cacerts: :public_key.cacerts_get(),
-            server_name_indication: String.to_charlist(u.host)
-          ],
+          do:
+            [
+              verify: :verify_peer,
+              cacerts: :public_key.cacerts_get(),
+              server_name_indication: String.to_charlist(u.host)
+            ]
+            |> Smalt.TLS.enforce_cnsa2_groups(Keyword.get(opts, :crypto_profile)),
           else: []
 
     head =

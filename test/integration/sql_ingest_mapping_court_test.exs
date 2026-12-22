@@ -83,7 +83,7 @@ defmodule Smalt.SqlIngest.MappingCourtTest do
     test "missing eventTypeColumn refuses" do
       {:ok, mappings} =
         Mapping.parse("""
-        @prefix sql: <http://example.org/sql#> .
+        @prefix sql: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
         @prefix ex: <http://example.org/> .
         ex:M a sql:TableMapping ;
           sql:sourceTable "t" ;
@@ -99,7 +99,7 @@ defmodule Smalt.SqlIngest.MappingCourtTest do
     test "missing timestampColumn refuses" do
       {:ok, mappings} =
         Mapping.parse("""
-        @prefix sql: <http://example.org/sql#> .
+        @prefix sql: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
         @prefix ex: <http://example.org/> .
         ex:M a sql:TableMapping ;
           sql:sourceTable "t" ;
@@ -115,7 +115,7 @@ defmodule Smalt.SqlIngest.MappingCourtTest do
     test "rel mapping without objectKeyColumn refuses; unknown role refuses" do
       {:ok, mappings} =
         Mapping.parse("""
-        @prefix sql: <http://example.org/sql#> .
+        @prefix sql: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
         @prefix ex: <http://example.org/> .
         ex:M a sql:TableMapping ;
           sql:sourceTable "r" ;
@@ -136,7 +136,7 @@ defmodule Smalt.SqlIngest.MappingCourtTest do
     test "duplicate sourceTable refuses" do
       {:ok, mappings} =
         Mapping.parse("""
-        @prefix sql: <http://example.org/sql#> .
+        @prefix sql: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
         @prefix ex: <http://example.org/> .
         ex:A a sql:TableMapping ;
           sql:sourceTable "same" ;
@@ -159,7 +159,7 @@ defmodule Smalt.SqlIngest.MappingCourtTest do
     test "compile refuses a mapping that fails the gate (fail-closed)" do
       {:ok, mappings} =
         Mapping.parse("""
-        @prefix sql: <http://example.org/sql#> .
+        @prefix sql: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
         @prefix ex: <http://example.org/> .
         ex:M a sql:TableMapping ;
           sql:sourceTable "t" ;
@@ -172,7 +172,7 @@ defmodule Smalt.SqlIngest.MappingCourtTest do
     test "unknown predicate is a typed parse refusal, never a silent skip" do
       assert {:error, {:parse_failed, _}} =
                Mapping.parse("""
-               @prefix sql: <http://example.org/sql#> .
+               @prefix sql: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
                @prefix ex: <http://example.org/> .
                ex:M a sql:TableMapping ;
                  sql:sourceTable "t" ;

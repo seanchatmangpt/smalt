@@ -7,10 +7,10 @@ defmodule Smalt.SqlIngest.Mapping do
 
   ## DSL (Turtle subset, the SQL-AST-in-RDF pattern from the case study)
 
-      @prefix ex:  <http://example.org/> .
-      @prefix sql: <http://example.org/sql#> .
+      @prefix map: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
+      @prefix sql: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
 
-      ex:OrdersMapping a sql:TableMapping ;
+      map:OrdersMapping a sql:TableMapping ;
         sql:sourceTable     "orders" ;
         sql:role            "event" ;
         sql:eventKeyColumn  "order_id" ;
@@ -351,19 +351,19 @@ defmodule Smalt.SqlIngest.Mapping do
   # ---------------------------------------------------------------------------
 
   @rdf_type "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
-  @table_mapping_class "http://example.org/sql#TableMapping"
+  @table_mapping_class "urn:oid:1.3.6.1.4.1.0.20.20261222.2#TableMapping"
 
   @vocabulary %{
-    "http://example.org/sql#sourceTable" => :source_table,
-    "http://example.org/sql#role" => :role,
-    "http://example.org/sql#eventKeyColumn" => :event_key_column,
-    "http://example.org/sql#eventTypeColumn" => :event_type_column,
-    "http://example.org/sql#timestampColumn" => :timestamp_column,
-    "http://example.org/sql#objectColumns" => :object_columns,
-    "http://example.org/sql#qualifier" => :qualifier,
-    "http://example.org/sql#keyColumn" => :key_column,
-    "http://example.org/sql#objectType" => :object_type,
-    "http://example.org/sql#objectKeyColumn" => :object_key_column,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#sourceTable" => :source_table,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#role" => :role,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#eventKeyColumn" => :event_key_column,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#eventTypeColumn" => :event_type_column,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#timestampColumn" => :timestamp_column,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#objectColumns" => :object_columns,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#qualifier" => :qualifier,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#keyColumn" => :key_column,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#objectType" => :object_type,
+    "urn:oid:1.3.6.1.4.1.0.20.20261222.2#objectKeyColumn" => :object_key_column,
     # rdf:type ("a sql:TableMapping") is consumed by build_mapping/2
     "http://www.w3.org/1999/02/22-rdf-syntax-ns#type" => :rdf_type
   }

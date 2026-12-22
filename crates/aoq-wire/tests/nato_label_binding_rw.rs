@@ -66,3 +66,27 @@ fn profile_id_accepts_0014_and_0015_and_rejects_0016() {
     let invalid = sample_prefix(0x0016);
     assert_eq!(invalid.encode(&mut buf), Err(WireError::BadProfile));
 }
+
+#[test]
+fn red_witness_gleif_elf_boundary_rejects_lowercase_and_non_alnum() {
+    let base = sample_prefix(PROFILE_CNSA2_NSS);
+    let mut buf = [0u8; AOQ_PREFIX_LEN];
+    base.encode(&mut buf).expect("encode base prefix");
+
+    for offset in 0..4 {
+        for &bad_byte in &[b'a', b'z', b'-', b'\0', 0x7F] {
+            let mut tampered = buf;
+            tampered[0x20 + offset] = bad_byte;
+            assert_eq!(
+                AoqPrefix::decode(&tampered),
+                Err(WireError::BadGleifElf),
+                "gleif_elf byte 0x{:02X} = 0x{bad_byte:02X} must fail closed",
+                0x20 + offset
+            );
+        }
+    }
+
+    let mut invalid = base;
+    invalid.gleif_elf = *b"ABcD";
+    assert_eq!(invalid.encode(&mut buf), Err(WireError::BadGleifElf));
+}

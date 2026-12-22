@@ -811,17 +811,18 @@ defmodule Smalt.TLS do
       tmp_key = key_path <> ".tmp-#{:erlang.unique_integer([:positive])}"
 
       try do
+        cert_dir = Path.dirname(Path.expand(cert_path))
+        key_dir = Path.dirname(Path.expand(key_path))
+
         with :ok <- File.write(tmp_cert, cert_pem),
              :ok <- sync_file(tmp_cert),
              :ok <- File.write(tmp_key, key_pem),
              :ok <- File.chmod(tmp_key, 0o600),
              :ok <- sync_file(tmp_key),
              :ok <- File.rename(tmp_cert, cert_path),
-             :ok <- File.rename(tmp_key, key_path) do
-          cert_dir = Path.dirname(Path.expand(cert_path))
-          key_dir = Path.dirname(Path.expand(key_path))
-          sync_dir(cert_dir)
-          if key_dir != cert_dir, do: sync_dir(key_dir)
+             :ok <- File.rename(tmp_key, key_path),
+             :ok <- sync_dir(cert_dir),
+             :ok <- if(key_dir != cert_dir, do: sync_dir(key_dir), else: :ok) do
           :ok
         else
           {:error, reason} -> {:error, reason}
@@ -839,15 +840,11 @@ defmodule Smalt.TLS do
         res =
           case :file.sync(fd) do
             :ok -> :ok
-            {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] -> :ok
             {:error, reason} -> {:error, reason}
           end
 
         _ = :file.close(fd)
         res
-
-      {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
-        :ok
 
       {:error, reason} ->
         {:error, reason}
@@ -862,9 +859,6 @@ defmodule Smalt.TLS do
             :ok ->
               :ok
 
-            {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
-              :ok
-
             {:error, reason} ->
               Logger.warning("tls sync_dir failed for #{dir}: #{inspect(reason)}")
               {:error, reason}
@@ -872,9 +866,6 @@ defmodule Smalt.TLS do
 
         _ = :file.close(fd)
         res
-
-      {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup, :eisdir] ->
-        :ok
 
       {:error, reason} ->
         Logger.warning("tls sync_dir failed for #{dir}: #{inspect(reason)}")

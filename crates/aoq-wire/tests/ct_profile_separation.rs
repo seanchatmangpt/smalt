@@ -113,6 +113,70 @@ fn ct_profile_ok_masks_allowed_and_disallowed_profiles() {
 }
 
 #[test]
+fn red_witness_additional_excluded_profiles_and_cnsa2_purity() {
+    let excluded_profiles: [u16; 7] = [
+        0x0000, // zero/unspecified
+        0x0001, // legacy/unknown low ID
+        0x0012, // adjacent below 0x0013
+        0x0017, // adjacent above 0x0016
+        0x1400, // little-endian swap of 0x0014
+        0x1500, // little-endian swap of 0x0015
+        0xFFFF, // reserved max ID
+    ];
+
+    let mut cnsa_buf = [0u8; AOQ_PREFIX_LEN];
+    sample_prefix(PROFILE_CNSA2_NSS)
+        .encode(&mut cnsa_buf)
+        .expect("base 0x0014 frame must encode");
+
+    for bad_profile in excluded_profiles {
+        let mut out = [0u8; AOQ_PREFIX_LEN];
+        assert_eq!(
+            sample_prefix(bad_profile).encode(&mut out),
+            Err(WireError::BadProfile),
+            "encode must fail closed for excluded profile {bad_profile:#06x}"
+        );
+
+        let mut wire = cnsa_buf;
+        wire[PROFILE_OFFSET_START..PROFILE_OFFSET_END]
+            .copy_from_slice(&bad_profile.to_be_bytes());
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadProfile),
+            "decode must fail closed for excluded profile {bad_profile:#06x}"
+        );
+        assert_eq!(
+            validate_header_ct(&wire),
+            REFUSAL_HEADER_CT,
+            "validate_header_ct must return 0xE812 for excluded profile {bad_profile:#06x}"
+        );
+        assert_eq!(
+            aoq_wire::ct_profile_ok(bad_profile),
+            0,
+            "ct_profile_ok must return 0 for excluded profile {bad_profile:#06x}"
+        );
+    }
+
+    // CNSA 2.0 0x0014 purity: 0x0015 is a distinct valid wire profile and must never match 0x0014.
+    let mut hybrid_buf = [0u8; AOQ_PREFIX_LEN];
+    sample_prefix(PROFILE_EU_NATO_HYBRID)
+        .encode(&mut hybrid_buf)
+        .expect("0x0015 frame must encode as a distinct wire profile");
+    let hybrid_decoded =
+        AoqPrefix::decode(&hybrid_buf).expect("0x0015 frame must decode cleanly");
+    assert_eq!(validate_header_ct(&hybrid_buf), 0);
+    assert_ne!(
+        hybrid_decoded.profile_id, PROFILE_CNSA2_NSS,
+        "0x0015 must not be accepted as CNSA 2.0 0x0014"
+    );
+    assert_ne!(
+        &hybrid_buf[PROFILE_OFFSET_START..PROFILE_OFFSET_END],
+        &PROFILE_CNSA2_NSS.to_be_bytes(),
+        "0x0015 wire tag must remain distinct from 0x0014"
+    );
+}
+
+#[test]
 fn ct_flags_ok_matches_header_decoder() {
     const FLAGS_OFFSET_START: usize = 26;
     const FLAGS_OFFSET_END: usize = 28;

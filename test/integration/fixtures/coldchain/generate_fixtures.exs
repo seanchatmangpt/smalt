@@ -101,7 +101,7 @@ defmodule ColdchainFixtures do
     # RDF AST fixture — hand-compiled documentation artifact for the COLD-1 court.
     # Compilation provenance: COLDCHAIN-CASE-STUDY.md sec 3 (ex:ColdChainExcursionQuery).
     @prefix ex: <http://example.org/> .
-    @prefix sql: <http://example.org/sql#> .
+    @prefix sql: <urn:oid:1.3.6.1.4.1.0.20.20261222.2#> .
     @prefix bio: <http://example.org/bio#> .
 
     ex:ColdChainExcursionQuery a sql:SelectStatement ;

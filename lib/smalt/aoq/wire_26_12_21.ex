@@ -204,6 +204,23 @@ defmodule Smalt.Aoq.Wire261221 do
   end
 
   @doc """
+  Check `payload_len + pad_len == morsel_count * 64` (parity with
+  `aoq_wire::AoqPrefix::check_alignment`).
+  """
+  @spec check_alignment(non_neg_integer(), non_neg_integer()) :: :ok | {:error, :bad_alignment}
+  def check_alignment(payload_len, pad_len)
+      when is_integer(payload_len) and payload_len >= 0 and
+             is_integer(pad_len) and pad_len >= 0 do
+    total = payload_len + pad_len
+
+    if rem(total, 64) == 0 and payload_len <= @max_payload do
+      :ok
+    else
+      {:error, :bad_alignment}
+    end
+  end
+
+  @doc """
   Validate a `PccfV2` payload length, returning `{:error, {:refusal, 0xE607, :pccf_v2_length_mismatch}}`
   when `byte_size(bin) != 768`.
   """

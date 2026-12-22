@@ -38,7 +38,7 @@ ALLOWLIST_RE='^(\./)?lib/smalt/aoq/(rdf_projector\.ex:(21|39|208):|generated_aoq
 # - frame.ex:15,60,73 — canonical v3 wire magic 0x414F5131 (LE bytes "1QOA")
 
 set +e
-RAW_MATCHES="$(grep -rnE --exclude-dir=archive --exclude-dir=.git -- "$PATTERN" "$TARGET_DIR")"
+RAW_MATCHES="$(grep -rniE --exclude-dir=archive --exclude-dir=.git -- "$PATTERN" "$TARGET_DIR")"
 GREP_RC=$?
 set -e
 
