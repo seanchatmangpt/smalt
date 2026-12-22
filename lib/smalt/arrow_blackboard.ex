@@ -410,6 +410,22 @@ defmodule Smalt.ArrowBlackboard do
   def is_odd_u64(v) when is_integer(v), do: band(v, 1)
 
   @doc """
+  Branchless round-down of a `u64`-masked integer to a 64-byte boundary.
+
+  Matches `ArrowBbCore.round_down_64/1`.
+  """
+  @spec round_down_64(non_neg_integer()) :: non_neg_integer()
+  def round_down_64(v) when is_integer(v), do: band(band(v, @u64_max), band(bnot(63), @u64_max))
+
+  @doc """
+  Branchless round-down of a `u64`-masked integer to a 128-byte ARM64 boundary.
+
+  Matches `ArrowBbCore.round_down_128/1`.
+  """
+  @spec round_down_128(non_neg_integer()) :: non_neg_integer()
+  def round_down_128(v) when is_integer(v), do: band(band(v, @u64_max), band(bnot(127), @u64_max))
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

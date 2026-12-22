@@ -614,4 +614,38 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "round_down_64/1 and round_down_128/1" do
+    test "round_down_64/1 rounds u64 values down to the nearest 64-byte boundary" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0},
+            {63, 0},
+            {64, 64},
+            {65, 64},
+            {127, 64},
+            {128, 128},
+            {129, 128},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFC0}
+          ] do
+        assert ArrowBlackboard.round_down_64(input) == expected
+      end
+    end
+
+    test "round_down_128/1 rounds u64 values down to the nearest 128-byte boundary" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0},
+            {63, 0},
+            {64, 0},
+            {65, 0},
+            {127, 0},
+            {128, 128},
+            {129, 128},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FF80}
+          ] do
+        assert ArrowBlackboard.round_down_128(input) == expected
+      end
+    end
+  end
 end

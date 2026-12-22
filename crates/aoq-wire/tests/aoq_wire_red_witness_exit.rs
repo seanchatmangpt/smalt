@@ -434,3 +434,19 @@ fn red_witness_bad_profile_each_byte_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_bad_gleif_elf_each_byte_refused() {
+    let buf = canonical_prefix(64);
+    for byte in 32..36 {
+        for invalid in [0x00u8, b'/', b':', b'@', b'[', b'`', b'{', 0xFF] {
+            let mut bad = buf;
+            bad[byte] = invalid;
+            assert_eq!(
+                AoqPrefix::decode(&bad),
+                Err(WireError::BadGleifElf),
+                "gleif_elf invalid byte 0x{invalid:02X} at offset {byte} must fail decode with BadGleifElf"
+            );
+        }
+    }
+}
