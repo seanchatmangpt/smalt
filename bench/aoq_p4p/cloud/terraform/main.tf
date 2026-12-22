@@ -13,18 +13,6 @@ variable "vpc_cidr" {
   default     = "10.42.0.0/16"
 }
 
-variable "server_instance_type" {
-  description = "Instance type for the 3 broker/server nodes."
-  type        = string
-  default     = "c8gd.4xlarge"
-}
-
-variable "client_instance_type" {
-  description = "Instance type for the load-generator client nodes."
-  type        = string
-  default     = "c8g.4xlarge"
-}
-
 variable "client_count" {
   description = "Number of client instances to launch (3 for full 3-AZ mesh, or 1)."
   type        = number

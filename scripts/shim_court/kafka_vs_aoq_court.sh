@@ -36,7 +36,7 @@ run_alloc() {
   rm -f "$PROBE_TXT"
   (
     cd "$REPO" || exit 1
-    export PATH="$HOME/.asdf/installs/erlang/29.1.2/bin:$HOME/.asdf/installs/elixir/1.20.4-otp-29/bin:$PATH"
+    export PATH="/opt/homebrew/opt/erlang/bin:/opt/homebrew/opt/elixir/bin:$PATH"
     erlc -o bench bench/kafka_vs_aoq_court.erl || exit 1
     L59_MODE=alloc MIX_ENV=test MIX_BUILD_ROOT=_build-lane59 \
       mix run --no-start --no-compile tmp/l59_runner.exs >"$LOG" 2>&1
@@ -97,7 +97,8 @@ o1 = "    Batch = 'Elixir.Smalt.Messaging.Kafka.Records':encode_batch(\n        
 n1 = "    _ = lists:seq(1, 40)," + marker + "\n" + o1
 assert o1 in s, "kaf_send site not found"
 s = s.replace(o1, n1)
-o2 = "    FrameBin = iolist_to_binary(frame_iolist(atomics:get(Seq, 1))),"
+# aoq_op/2 sends pre-flattened aoq_frame_bin/0
+o2 = "    ok = socket:send(AS, aoq_frame_bin()),"
 n2 = "    _ = lists:seq(1, 40)," + marker + "\n" + o2
 assert o2 in s, "aoq_op site not found"
 s = s.replace(o2, n2)
@@ -108,7 +109,7 @@ PYEOF
 CLEANED=0
 rebuild_beam() {
   (
-    cd "$REPO" && export PATH="$HOME/.asdf/installs/erlang/29.1.2/bin:$PATH" \
+    cd "$REPO" && export PATH="/opt/homebrew/opt/erlang/bin:$PATH" \
       && erlc -o bench bench/kafka_vs_aoq_court.erl
   )
 }

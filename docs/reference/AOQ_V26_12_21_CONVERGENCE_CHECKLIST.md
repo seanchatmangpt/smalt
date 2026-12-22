@@ -43,3 +43,11 @@ Cutover **MUST** proceed strictly in order: **`P13` completes and verifies green
 ### Rollback Rule
 - Fail closed immediately if any `P13` or `P11` gate fails.
 - Roll back via targeted `git restore -- <path>` only (never `git reset --hard`, `git stash`, `git rebase`, `git clean -fd`, or `rm -rf`).
+
+---
+
+## 3. Convergence Landings
+
+| Commit | Landed Changes | Standing |
+|---|---|---|
+| `0aefb509` | TLS `0x0014` `verify_peer` + strict `0xE820` enforcement; `rdf_projector.ex` `:sha512` digest switch; `aoq_calver_antialias_gate.sh` & `aoq_no_blake3_gate.sh` fail-closed gates; `cli/Cargo.lock` regenerated; physically controlled air-gappable appliance framing. | `ga_eligible = false` |

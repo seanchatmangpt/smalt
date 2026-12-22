@@ -155,7 +155,8 @@ fn aoq_wire_batched_k1000_bench() {
         ra = ref_stats.mean_ns_per_op,
     );
 
-    assert!(enc.p50_ns_per_op >= 0.0);
-    assert!(dec.p50_ns_per_op >= 0.0);
-    assert!(ref_stats.p50_ns_per_op >= 0.0);
+    for s in [&enc, &dec, &ref_stats] {
+        assert!(s.p50_ns_per_op >= 0.0);
+        assert!(s.p50_ns_per_op <= s.p95_ns_per_op && s.p95_ns_per_op <= s.p99_ns_per_op);
+    }
 }

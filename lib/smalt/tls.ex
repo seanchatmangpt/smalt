@@ -100,7 +100,14 @@ defmodule Smalt.TLS do
          :ok <- validate_certfile_pair(cert, key) do
       {:ok, cert, key}
     else
-      _ -> resolve_config_cert(lane_key)
+      :no_env_cert ->
+        resolve_config_cert(lane_key)
+
+      {:error, reason} ->
+        {:error, {:corrupt_env_certfile, reason}}
+
+      other ->
+        {:error, {:corrupt_env_certfile, other}}
     end
   end
 
@@ -212,6 +219,13 @@ defmodule Smalt.TLS do
               {true, [certs_keys: cks] ++ transport_tls_opts(true), []}
 
             {false, :no_pair} ->
+              {false, transport_tls_opts(false), single_cert_opts(cert, key)}
+
+            {false, {:error, reason}} ->
+              Logger.warning(
+                "tls dual-cert ECDSA setup invalid (#{inspect(reason)}); falling back to single RSA cert"
+              )
+
               {false, transport_tls_opts(false), single_cert_opts(cert, key)}
           end
 
@@ -480,7 +494,17 @@ defmodule Smalt.TLS do
          %{certfile: to_charlist(Path.expand(rsa_cert)), keyfile: to_charlist(Path.expand(rsa_key))}
        ]}
     else
-      _ -> {false, :no_pair}
+      false ->
+        {false, :no_pair}
+
+      :no_ecdsa_pair ->
+        {false, :no_pair}
+
+      {:error, reason} ->
+        {false, {:error, reason}}
+
+      other ->
+        {false, {:error, other}}
     end
   end
 
@@ -532,9 +556,12 @@ defmodule Smalt.TLS do
          :ok <- verify_pair(cert, key) do
       :ok
     else
+      {:error, {:unparseable_cert, inner}} -> {:error, {:unparseable_cert, inner}}
       {:error, :unparseable_cert} -> {:error, :unparseable_cert}
       {:error, :cert_key_mismatch} -> {:error, :cert_key_mismatch}
-      _ -> {:error, :unparseable_key}
+      {:error, :unparseable_key} -> {:error, :unparseable_key}
+      {:error, {:unparseable_key, inner}} -> {:error, {:unparseable_key, inner}}
+      reason -> {:error, {:unparseable_key, reason}}
     end
   end
 
@@ -553,7 +580,10 @@ defmodule Smalt.TLS do
          :ok <- pair_check(der, key_entry) do
       :ok
     else
-      _ -> {:error, :unparseable_key}
+      {:error, :cert_key_mismatch} -> {:error, :cert_key_mismatch}
+      {:error, :unparseable_key} -> {:error, :unparseable_key}
+      {:error, {:unparseable_key, inner}} -> {:error, {:unparseable_key, inner}}
+      reason -> {:error, {:unparseable_key, reason}}
     end
   end
 
@@ -582,7 +612,7 @@ defmodule Smalt.TLS do
         {:error, :cert_key_mismatch}
       end
     else
-      _ -> {:error, :unparseable_key}
+      reason -> {:error, {:unparseable_key, reason}}
     end
   end
 
@@ -706,9 +736,12 @@ defmodule Smalt.TLS do
          :ok <- verify_pair(cert, key) do
       :ok
     else
+      {:error, {:unparseable_cert, inner}} -> {:error, {:unparseable_cert, inner}}
       {:error, :unparseable_cert} -> {:error, :unparseable_cert}
       {:error, :cert_key_mismatch} -> {:error, :cert_key_mismatch}
-      _ -> {:error, :unparseable_key}
+      {:error, :unparseable_key} -> {:error, :unparseable_key}
+      {:error, {:unparseable_key, inner}} -> {:error, {:unparseable_key, inner}}
+      reason -> {:error, {:unparseable_key, reason}}
     end
   end
 
@@ -726,7 +759,7 @@ defmodule Smalt.TLS do
          decoded when decoded != :error <- safe_decode(der) do
       {:ok, path}
     else
-      _ -> {:error, :unparseable_cert}
+      reason -> {:error, {:unparseable_cert, reason}}
     end
   end
 
