@@ -1456,3 +1456,50 @@ fn encode_decode_preserves_aead_iv_boundary_bytes() {
         assert_eq!(dec.prefix_tag, prefix.prefix_tag);
     }
 }
+
+#[test]
+fn encode_decode_preserves_gleif_elf_boundary_bytes() {
+    let gleif_elf = *b"ABCD";
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf,
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(wire[0x20], gleif_elf[0]);
+    assert_eq!(wire[0x23], gleif_elf[3]);
+    assert_eq!(wire[0x20], b'A');
+    assert_eq!(wire[0x23], b'D');
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.gleif_elf[0], gleif_elf[0]);
+    assert_eq!(decoded.gleif_elf[3], gleif_elf[3]);
+    assert_eq!(decoded, prefix);
+
+    for (offset, idx, mask) in [(0x20, 0usize, 0x10u8), (0x23, 3usize, 0x12u8)] {
+        let mut mutated = wire;
+        mutated[offset] ^= mask;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated gleif_elf boundary must decode");
+        let mut expected_elf = gleif_elf;
+        expected_elf[idx] ^= mask;
+        assert_eq!(dec.gleif_elf, expected_elf);
+        assert_eq!(dec.payload_len, prefix.payload_len);
+        assert_eq!(dec.aead_iv, prefix.aead_iv);
+
+        let mut bad = wire;
+        bad[offset] ^= 0x20;
+        assert_eq!(AoqPrefix::decode(&bad), Err(WireError::BadGleifElf));
+    }
+}

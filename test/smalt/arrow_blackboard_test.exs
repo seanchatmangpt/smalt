@@ -1063,4 +1063,34 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "popcount_odd_u64/1 and has_multiple_bits_u64/1" do
+    test "popcount_odd_u64/1 returns 1 for odd popcount and 0 for even popcount" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 1},
+            {2, 1},
+            {3, 0},
+            {4, 1},
+            {64, 1},
+            {0xFFFF_FFFF_FFFF_FFFF, 0}
+          ] do
+        assert ArrowBlackboard.popcount_odd_u64(input) === expected
+      end
+    end
+
+    test "has_multiple_bits_u64/1 returns 0xFFFF_FFFF_FFFF_FFFF for u64 values with multiple set bits and 0 otherwise" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0},
+            {2, 0},
+            {3, 0xFFFF_FFFF_FFFF_FFFF},
+            {4, 0},
+            {64, 0},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.has_multiple_bits_u64(input) === expected
+      end
+    end
+  end
 end
