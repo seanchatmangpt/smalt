@@ -380,3 +380,15 @@ fn red_witness_prefix_193_bytes_too_long() {
         "193-byte zeroed slice must pass len >= 192 check and fail decode with BadMagic"
     );
 }
+
+#[test]
+fn red_witness_prefix_len_191_never_panics_and_truncates() {
+    let buf = canonical_prefix(64);
+    for len in 0..192 {
+        assert_eq!(
+            AoqPrefix::decode(&buf[..len]),
+            Err(WireError::Truncated),
+            "truncated prefix of length {len} must fail decode with Truncated"
+        );
+    }
+}

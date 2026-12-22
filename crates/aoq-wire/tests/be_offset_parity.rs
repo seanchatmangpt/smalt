@@ -493,3 +493,65 @@ fn encode_decode_preserves_epoch_and_seq_u64_max() {
     assert_eq!(decoded.frame_seq, u64::MAX - 1);
     assert_eq!(decoded, prefix);
 }
+
+#[test]
+fn encode_decode_preserves_iv_and_prefix_tag() {
+    let aead_iv = seq_array::<12>(0x10);
+    let prefix_tag = seq_array::<16>(0x80);
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv,
+        prefix_tag,
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x24..0x30], &aead_iv);
+    assert_eq!(&wire[0x30..0x40], &prefix_tag);
+    for i in 0..12 {
+        assert_eq!(wire[0x24 + i], 0x10u8.wrapping_add(i as u8));
+        assert_ne!(wire[0x24 + i], wire[0x30 + i]);
+    }
+    for i in 0..16 {
+        assert_eq!(wire[0x30 + i], 0x80u8.wrapping_add(i as u8));
+    }
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.aead_iv, aead_iv);
+    assert_eq!(decoded.prefix_tag, prefix_tag);
+    assert_eq!(decoded, prefix);
+
+    for i in 0..12 {
+        let mut mutated = wire;
+        mutated[0x24 + i] ^= 0x55;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated aead_iv must decode");
+        let mut expected_iv = aead_iv;
+        expected_iv[i] ^= 0x55;
+        assert_eq!(dec.aead_iv, expected_iv);
+        assert_eq!(dec.prefix_tag, prefix_tag);
+        assert_eq!(dec.gleif_elf, prefix.gleif_elf);
+        assert_eq!(dec.slab_sha512, prefix.slab_sha512);
+    }
+
+    for i in 0..16 {
+        let mut mutated = wire;
+        mutated[0x30 + i] ^= 0xA5;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated prefix_tag must decode");
+        let mut expected_tag = prefix_tag;
+        expected_tag[i] ^= 0xA5;
+        assert_eq!(dec.prefix_tag, expected_tag);
+        assert_eq!(dec.aead_iv, aead_iv);
+        assert_eq!(dec.gleif_elf, prefix.gleif_elf);
+        assert_eq!(dec.slab_sha512, prefix.slab_sha512);
+    }
+}

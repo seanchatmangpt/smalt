@@ -540,4 +540,17 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "saturating_add_u64/2" do
+    test "adds two u64 values and saturates at 0xFFFF_FFFF_FFFF_FFFF on overflow" do
+      for {a, b, expected} <- [
+            {0, 0, 0},
+            {5, 7, 12},
+            {0xFFFF_FFFF_FFFF_FFFF, 1, 0xFFFF_FFFF_FFFF_FFFF},
+            {0xFFFF_FFFF_FFFF_FFFE, 10, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.saturating_add_u64(a, b) == expected
+      end
+    end
+  end
 end
