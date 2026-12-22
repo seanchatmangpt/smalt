@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Smalt AoQ 3-AZ netem court node bootstrap (Terraform .tftpl)
+# CalVer: ${calver} | Profile: ${profile_id} | Role: ${node_role} | AZ: ${az}
+
+COURT_DIR="/opt/smalt-court"
+BIN_DIR="$${COURT_DIR}/bin"
+NVME_MOUNT="/mnt/nvme"
+NODE_META="$${COURT_DIR}/node_meta.toml"
+APPLY_NETEM="$${BIN_DIR}/apply_netem.sh"
+
+mkdir -p "$${BIN_DIR}" "$${NVME_MOUNT}"
+
+# 1. Install required measurement, storage, and netem packages
+if command -v dnf >/dev/null 2>&1; then
+  dnf install -y iproute-tc strace xfsprogs fio nvme-cli
+elif command -v yum >/dev/null 2>&1; then
+  yum install -y iproute-tc strace xfsprogs fio nvme-cli
+elif command -v apt-get >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y
+  apt-get install -y iproute2 strace xfsprogs fio nvme-cli
+else
+  echo "ERROR: no supported package manager (dnf/yum/apt-get) found" >&2
+  exit 1
+fi
+
+# 2. Configure initcwnd 10 initrwnd 10 on the default route
+DEFAULT_ROUTE="$(ip -4 route show default | head -n 1 || true)"
+if [[ -z "$${DEFAULT_ROUTE}" ]]; then
+  echo "ERROR: no default IPv4 route found" >&2
+  exit 1
+fi
+IFACE="$(awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' <<< "$${DEFAULT_ROUTE}" | head -n 1)"
+if [[ -z "$${IFACE}" ]]; then
+  echo "ERROR: could not determine default network interface" >&2
+  exit 1
+fi
+
+# Strip any existing initcwnd/initrwnd tokens before replacing
+CLEAN_ROUTE="$(sed -E 's/ initcwnd [0-9]+//g; s/ initrwnd [0-9]+//g' <<< "$${DEFAULT_ROUTE}")"
+ip -4 route change $${CLEAN_ROUTE} initcwnd 10 initrwnd 10
+
+# 3. Detect, format (if unformatted), and mount local NVMe SSD
+ROOT_SRC="$(findmnt -n -o SOURCE / || true)"
+NVME_DEV=""
+for dev in $(lsblk -dn -o NAME,TYPE | awk '$2=="disk" && $1 ~ /^nvme/ {print "/dev/"$1}'); do
+  if [[ "$${ROOT_SRC}" == "$${dev}"* ]]; then
+    continue
+  fi
+  if lsblk -n -o MOUNTPOINT "$${dev}" | grep -qE '.+'; then
+    continue
+  fi
+  NVME_DEV="$${dev}"
+  break
+done
+
+if [[ -n "$${NVME_DEV}" ]]; then
+  if ! blkid "$${NVME_DEV}" >/dev/null 2>&1; then
+    mkfs.xfs -f "$${NVME_DEV}"
+  fi
+  NVME_UUID="$(blkid -s UUID -o value "$${NVME_DEV}")"
+  if ! grep -q "$${NVME_UUID}" /etc/fstab; then
+    echo "UUID=$${NVME_UUID} $${NVME_MOUNT} xfs defaults,noatime,nodiratime,nofail 0 2" >> /etc/fstab
+  fi
+  if ! mountpoint -q "$${NVME_MOUNT}"; then
+    mount "$${NVME_MOUNT}"
+  fi
+  NVME_MOUNTED="true"
+else
+  NVME_MOUNTED="false"
+fi
+
+# 4. Write pure TOML node metadata
+KERNEL_VER="$(uname -r)"
+ARCH="$(uname -m)"
+BOOT_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+ROOT_FS_DEV="$${ROOT_SRC:-unknown}"
+NVME_DEV_VAL="$${NVME_DEV:-none}"
+
+cat > "$${NODE_META}" <<EOF
+[node_meta]
+calver = "${calver}"
+profile_id = "${profile_id}"
+role = "${node_role}"
+az = "${az}"
+iface = "$${IFACE}"
+kernel = "$${KERNEL_VER}"
+arch = "$${ARCH}"
+initcwnd = 10
+initrwnd = 10
+root_source = "$${ROOT_FS_DEV}"
+nvme_device = "$${NVME_DEV_VAL}"
+nvme_mount = "$${NVME_MOUNT}"
+nvme_mounted = $${NVME_MOUNTED}
+boot_utc = "$${BOOT_TS}"
+ga_eligible = false
+crypto_mode = "SHA-512-CHAIN-PHASE0"
+EOF
+chmod 0644 "$${NODE_META}"
+
+# 5. Install scoped tc-netem helper
+cat > "$${APPLY_NETEM}" <<'NETEM_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Scoped tc-netem wrapper for AoQ 3-AZ court.
+# Usage:
+#   apply_netem.sh apply <iface> <delay_ms> [jitter_ms] [loss_pct] [corrupt_pct] [reorder_pct]
+#   apply_netem.sh clear <iface>
+#   apply_netem.sh status <iface>
+
+ACTION="$${1:-}"
+IFACE="$${2:-}"
+
+if [[ -z "$${ACTION}" || -z "$${IFACE}" ]]; then
+  echo "Usage: $0 <apply|clear|status> <iface> [delay_ms] [jitter_ms] [loss_pct] [corrupt_pct] [reorder_pct]" >&2
+  exit 2
+fi
+
+if [[ ! "$${IFACE}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+  echo "ERROR: invalid interface name: $${IFACE}" >&2
+  exit 2
+fi
+
+if ! ip link show dev "$${IFACE}" >/dev/null 2>&1; then
+  echo "ERROR: interface not found: $${IFACE}" >&2
+  exit 2
+fi
+
+case "$${ACTION}" in
+  apply)
+    DELAY_MS="$${3:-0}"
+    JITTER_MS="$${4:-0}"
+    LOSS_PCT="$${5:-0}"
+    CORRUPT_PCT="$${6:-0}"
+    REORDER_PCT="$${7:-0}"
+
+    for val in "$${DELAY_MS}" "$${JITTER_MS}" "$${LOSS_PCT}" "$${CORRUPT_PCT}" "$${REORDER_PCT}"; do
+      if [[ ! "$${val}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        echo "ERROR: invalid numeric netem parameter: $${val}" >&2
+        exit 2
+      fi
+    done
+
+    ARGS=("delay" "$${DELAY_MS}ms")
+    if [[ "$${JITTER_MS}" != "0" ]]; then
+      ARGS+=("$${JITTER_MS}ms" "distribution" "normal")
+    fi
+    if [[ "$${LOSS_PCT}" != "0" ]]; then
+      ARGS+=("loss" "$${LOSS_PCT}%")
+    fi
+    if [[ "$${CORRUPT_PCT}" != "0" ]]; then
+      ARGS+=("corrupt" "$${CORRUPT_PCT}%")
+    fi
+    if [[ "$${REORDER_PCT}" != "0" ]]; then
+      ARGS+=("reorder" "$${REORDER_PCT}%")
+    fi
+
+    tc qdisc replace dev "$${IFACE}" root netem "$${ARGS[@]}"
+    tc qdisc show dev "$${IFACE}"
+    ;;
+  clear)
+    tc qdisc del dev "$${IFACE}" root 2>/dev/null || true
+    tc qdisc show dev "$${IFACE}"
+    ;;
+  status)
+    tc qdisc show dev "$${IFACE}"
+    ;;
+  *)
+    echo "ERROR: unknown action '$${ACTION}' (expected apply|clear|status)" >&2
+    exit 2
+    ;;
+esac
+NETEM_EOF
+chmod 0755 "$${APPLY_NETEM}"
