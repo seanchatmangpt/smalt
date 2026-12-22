@@ -662,4 +662,18 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "mask_unless_u64/2" do
+    test "returns value when mask is 0 and 0 when mask is non-zero" do
+      for {mask, value, expected} <- [
+            {0, 0xDEAD, 0xDEAD},
+            {1, 0xDEAD, 0},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xBEEF, 0},
+            {0, 0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF},
+            {1, 0xFFFF_FFFF_FFFF_FFFF, 0}
+          ] do
+        assert ArrowBlackboard.mask_unless_u64(mask, value) == expected
+      end
+    end
+  end
 end

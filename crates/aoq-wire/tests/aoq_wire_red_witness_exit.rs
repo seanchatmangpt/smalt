@@ -475,3 +475,24 @@ fn red_witness_bad_flags_each_byte_refused() {
         }
     }
 }
+
+#[test]
+fn red_witness_payload_len_over_max_each_byte_refused() {
+    let buf = canonical_prefix(AOQ_MAX_PAYLOAD as u32);
+    for byte in 28..32 {
+        for val in [0x02u8, 0x80, 0xFF] {
+            let mut bad = buf;
+            bad[byte] |= val;
+            let payload_len = u32::from_be_bytes([bad[28], bad[29], bad[30], bad[31]]);
+            assert!(
+                payload_len > AOQ_MAX_PAYLOAD as u32,
+                "expected payload_len {payload_len} > {AOQ_MAX_PAYLOAD} at byte {byte}"
+            );
+            assert_eq!(
+                AoqPrefix::decode(&bad),
+                Err(WireError::PayloadTooLarge),
+                "payload_len mutation 0x{val:02X} at byte {byte} ({payload_len}) must fail decode with PayloadTooLarge"
+            );
+        }
+    }
+}

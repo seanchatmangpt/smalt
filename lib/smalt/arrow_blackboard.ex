@@ -439,6 +439,19 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless inverse conditional mask: returns `band(val, @u64_max)` if `cond_val == 0`, else `0`.
+
+  Matches `ArrowBbCore.mask_unless_u64/2`.
+  """
+  @spec mask_unless_u64(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def mask_unless_u64(cond_val, val) when is_integer(cond_val) and is_integer(val) do
+    c = band(cond_val, @u64_max)
+    nz = band(bsr(bor(c, band(-c, @u64_max)), 63), 1)
+    mask = band(nz - 1, @u64_max)
+    band(val, mask)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
