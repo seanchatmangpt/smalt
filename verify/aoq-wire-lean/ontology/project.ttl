@@ -1,5 +1,4 @@
 @prefix lb: <urn:oid:1.3.6.1.4.1.0.20.20261221.2#> .
-@prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
 <urn:smalt:verify:aoq-wire-lean>
