@@ -394,6 +394,22 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless check whether a `u64` integer is even.
+
+  Returns `1` if `v` is even, else `0`. Matches `ArrowBbCore.is_even_u64/1`.
+  """
+  @spec is_even_u64(non_neg_integer()) :: 0 | 1
+  def is_even_u64(v) when is_integer(v), do: Bitwise.bxor(band(v, 1), 1)
+
+  @doc """
+  Branchless check whether a `u64` integer is odd.
+
+  Returns `1` if `v` is odd, else `0`. Matches `ArrowBbCore.is_odd_u64/1`.
+  """
+  @spec is_odd_u64(non_neg_integer()) :: 0 | 1
+  def is_odd_u64(v) when is_integer(v), do: band(v, 1)
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

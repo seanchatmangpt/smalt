@@ -679,3 +679,72 @@ fn encode_decode_preserves_prefix_tag_and_slab_sha512() {
         assert_eq!(dec.lease_nonce, prefix.lease_nonce);
     }
 }
+
+#[test]
+fn encode_decode_preserves_flags_and_payload_len() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0005,
+        gleif_elf: *b"US01",
+        payload_len: 0x0000_1234,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x1A..0x1C], &[0x00, 0x05]);
+    assert_eq!(&wire[0x1C..0x20], &[0x00, 0x00, 0x12, 0x34]);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.flags, 0x0005);
+    assert_eq!(decoded.payload_len, 0x0000_1234);
+    assert_eq!(decoded, prefix);
+
+    // 0x1A: high byte of flags is outside FLAG_KNOWN_MASK.
+    {
+        let mut mutated = wire;
+        mutated[0x1A] ^= 0x01;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::UnknownFlags));
+    }
+
+    // 0x1B: low nibble mutates flags in isolation; upper nibble fails closed.
+    {
+        let mut mutated = wire;
+        mutated[0x1B] ^= 0x02;
+        let dec = AoqPrefix::decode(&mutated).expect("known flag mutation must decode");
+        assert_eq!(dec.flags, prefix.flags ^ 0x0002);
+        assert_eq!(dec.payload_len, prefix.payload_len);
+        assert_eq!(dec.profile_id, prefix.profile_id);
+        assert_eq!(dec.gleif_elf, prefix.gleif_elf);
+    }
+    {
+        let mut mutated = wire;
+        mutated[0x1B] ^= 0x10;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::UnknownFlags));
+    }
+
+    // 0x1C..0x1E: high bytes of payload_len push past AOQ_MAX_PAYLOAD (65_536).
+    for offset in 0x1C..0x1E {
+        let mut mutated = wire;
+        mutated[offset] ^= 0x01;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::PayloadTooLarge));
+    }
+
+    // 0x1E..0x20: low 16 bits of payload_len mutate in BE order without disturbing neighbors.
+    for (offset, mask, shift) in [(0x1E, 0x55u8, 8u32), (0x1F, 0xA5u8, 0u32)] {
+        let mut mutated = wire;
+        mutated[offset] ^= mask;
+        let dec = AoqPrefix::decode(&mutated).expect("in-range payload_len mutation must decode");
+        assert_eq!(dec.payload_len, prefix.payload_len ^ ((mask as u32) << shift));
+        assert_eq!(dec.flags, prefix.flags);
+        assert_eq!(dec.profile_id, prefix.profile_id);
+        assert_eq!(dec.gleif_elf, prefix.gleif_elf);
+    }
+}

@@ -584,4 +584,34 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "is_even_u64/1 and is_odd_u64/1" do
+    test "is_even_u64/1 returns strictly 1 for even u64 values and 0 for odd u64 values" do
+      for {input, expected} <- [
+            {0, 1},
+            {1, 0},
+            {2, 1},
+            {63, 0},
+            {64, 1},
+            {0xFFFF_FFFF_FFFF_FFFE, 1},
+            {0xFFFF_FFFF_FFFF_FFFF, 0}
+          ] do
+        assert ArrowBlackboard.is_even_u64(input) === expected
+      end
+    end
+
+    test "is_odd_u64/1 returns strictly 1 for odd u64 values and 0 for even u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 1},
+            {2, 0},
+            {63, 1},
+            {64, 0},
+            {0xFFFF_FFFF_FFFF_FFFE, 0},
+            {0xFFFF_FFFF_FFFF_FFFF, 1}
+          ] do
+        assert ArrowBlackboard.is_odd_u64(input) === expected
+      end
+    end
+  end
 end

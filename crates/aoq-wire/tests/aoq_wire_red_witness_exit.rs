@@ -420,3 +420,17 @@ fn red_witness_bad_calver_each_byte_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_bad_profile_each_byte_refused() {
+    let buf = canonical_prefix(64);
+    for byte in 24..26 {
+        let mut bad = buf;
+        bad[byte] ^= 0x02;
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::BadProfile),
+            "profile_id mutation at byte {byte} must fail decode with BadProfile"
+        );
+    }
+}
