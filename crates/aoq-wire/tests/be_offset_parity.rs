@@ -2013,3 +2013,49 @@ fn aoq_prefix_all_128_single_bits_of_prefix_tag_round_trip() {
         assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
     }
 }
+
+#[test]
+fn aoq_prefix_slab_sha512_first_half_256_single_bits_round_trip() {
+    let orig_slab = seq_array::<64>(0x40);
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: orig_slab,
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut base = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut base).expect("valid prefix must encode");
+
+    for bit in 0..256usize {
+        let idx = bit / 8;
+        let mask = 1u8 << (bit % 8);
+        let mut wire = base;
+        wire[0x40 + idx] ^= mask;
+        let decoded = AoqPrefix::decode(&wire).expect("single-bit slab_sha512 flip must decode");
+        assert_eq!(decoded.slab_sha512[idx], orig_slab[idx] ^ mask);
+        for other in 0..64usize {
+            if other != idx {
+                assert_eq!(decoded.slab_sha512[other], orig_slab[other]);
+            }
+        }
+        assert_eq!(decoded.profile_id, prefix.profile_id);
+        assert_eq!(decoded.flags, prefix.flags);
+        assert_eq!(decoded.gleif_elf, prefix.gleif_elf);
+        assert_eq!(decoded.payload_len, prefix.payload_len);
+        assert_eq!(decoded.lease_epoch, prefix.lease_epoch);
+        assert_eq!(decoded.frame_seq, prefix.frame_seq);
+        assert_eq!(decoded.aead_iv, prefix.aead_iv);
+        assert_eq!(decoded.prefix_tag, prefix.prefix_tag);
+        assert_eq!(decoded.lease_nonce, prefix.lease_nonce);
+        assert_eq!(decoded.label_binding, prefix.label_binding);
+        assert_eq!(aoq_wire::validate_header_ct(&wire), 0);
+    }
+}

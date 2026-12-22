@@ -1095,3 +1095,39 @@ fn red_witness_all_32_single_bits_of_gleif_elf_classified() {
         }
     }
 }
+
+#[test]
+fn red_witness_slab_sha512_second_half_256_single_bits_round_trip() {
+    for bit in 256..512usize {
+        let mut wire = canonical_prefix(64);
+        let mut orig_slab = [0u8; 64];
+        orig_slab.copy_from_slice(&wire[0x40..0x80]);
+        let slab_idx = bit / 8;
+        let mask = 1u8 << (bit % 8);
+        wire[0x40 + slab_idx] ^= mask;
+        let decoded = AoqPrefix::decode(&wire).unwrap_or_else(|err| {
+            panic!(
+                "slab_sha512 single-bit flip at bit {bit} (byte 0x{:02X}, mask 0x{mask:02X}) must decode, got {err:?}",
+                0x40 + slab_idx
+            )
+        });
+        assert_eq!(
+            decoded.slab_sha512[slab_idx],
+            orig_slab[slab_idx] ^ mask,
+            "slab_sha512 single-bit flip at bit {bit} must flip byte {slab_idx} by 0x{mask:02X}"
+        );
+        for i in 0..64usize {
+            if i != slab_idx {
+                assert_eq!(
+                    decoded.slab_sha512[i], orig_slab[i],
+                    "slab_sha512 single-bit flip at bit {bit} must leave byte {i} unchanged"
+                );
+            }
+        }
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0,
+            "slab_sha512 single-bit flip at bit {bit} must return 0 from validate_header_ct"
+        );
+    }
+}

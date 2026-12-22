@@ -1378,4 +1378,45 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "deterministic 256-sample algebraic laws" do
+    test "bit-predicate and lsb algebraic laws hold across 256 xorshift64 samples" do
+      mask = 0xFFFF_FFFF_FFFF_FFFF
+
+      samples =
+        0x9E37_79B9_7F4A_7C15
+        |> Stream.iterate(fn state ->
+          s1 = Bitwise.band(Bitwise.bxor(state, Bitwise.bsl(state, 13)), mask)
+          s2 = Bitwise.bxor(s1, Bitwise.bsr(s1, 7))
+          Bitwise.band(Bitwise.bxor(s2, Bitwise.bsl(s2, 17)), mask)
+        end)
+        |> Enum.take(256)
+
+      for x <- samples do
+        assert Bitwise.bxor(
+                 ArrowBlackboard.popcount_even_u64(x),
+                 ArrowBlackboard.popcount_odd_u64(x)
+               ) === 1
+
+        assert Bitwise.bxor(
+                 ArrowBlackboard.is_zero_u64(x),
+                 ArrowBlackboard.is_nonzero_u64(x)
+               ) === 0xFFFF_FFFF_FFFF_FFFF
+
+        assert Bitwise.bor(
+                 ArrowBlackboard.clear_lsb_u64(x),
+                 ArrowBlackboard.isolate_lowest_bit_u64(x)
+               ) === x
+
+        assert Bitwise.band(
+                 ArrowBlackboard.clear_lsb_u64(x),
+                 ArrowBlackboard.isolate_lowest_bit_u64(x)
+               ) === 0
+
+        assert ArrowBlackboard.isolate_lowest_bit_u64(
+                 ArrowBlackboard.isolate_lowest_bit_u64(x)
+               ) === ArrowBlackboard.isolate_lowest_bit_u64(x)
+      end
+    end
+  end
 end
