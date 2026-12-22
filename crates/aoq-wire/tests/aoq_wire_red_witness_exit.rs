@@ -265,3 +265,33 @@ fn red_witness_bad_magic_ct_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_all_7_ct_preds_agree_on_valid_prefix() {
+    let buf = canonical_prefix(64);
+    assert_eq!(aoq_wire::validate_header_ct(&buf), 0);
+    assert_eq!(
+        aoq_wire::ct_magic_ok([buf[0], buf[1], buf[2], buf[3]]),
+        u64::MAX
+    );
+    assert_eq!(
+        aoq_wire::ct_calver_ok(u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]])),
+        u64::MAX
+    );
+    assert_eq!(
+        aoq_wire::ct_profile_ok(u16::from_be_bytes([buf[24], buf[25]])),
+        u64::MAX
+    );
+    assert_eq!(
+        aoq_wire::ct_flags_ok(u16::from_be_bytes([buf[26], buf[27]])),
+        u64::MAX
+    );
+    assert_eq!(
+        aoq_wire::ct_payload_len_ok(u32::from_be_bytes([buf[28], buf[29], buf[30], buf[31]])),
+        u64::MAX
+    );
+    assert_eq!(
+        aoq_wire::ct_gleif_elf_ok([buf[32], buf[33], buf[34], buf[35]]),
+        u64::MAX
+    );
+}

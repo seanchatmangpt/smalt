@@ -270,3 +270,42 @@ fn ct_magic_ok_matches_header_decoder() {
         }
     }
 }
+
+#[test]
+fn ct_gleif_elf_ok_matches_header_decoder() {
+    const GLEIF_ELF_OFFSET_START: usize = 32;
+    const GLEIF_ELF_OFFSET_END: usize = 36;
+
+    let mut base_buf = [0u8; AOQ_PREFIX_LEN];
+    sample_prefix(PROFILE_CNSA2_NSS)
+        .encode(&mut base_buf)
+        .expect("base 0x0014 frame must encode");
+
+    for elf in [*b"ABCD", *b"0Z9A", *b"abcd", *b"AB-D", *b"\0\0\0\0"] {
+        let mut wire = base_buf;
+        wire[GLEIF_ELF_OFFSET_START..GLEIF_ELF_OFFSET_END].copy_from_slice(&elf);
+
+        let ct_mask = aoq_wire::ct_gleif_elf_ok(elf);
+        match AoqPrefix::decode(&wire) {
+            Ok(decoded) => {
+                assert_eq!(decoded.gleif_elf, elf);
+                assert_eq!(
+                    ct_mask,
+                    u64::MAX,
+                    "ct_gleif_elf_ok must return u64::MAX when AoqPrefix::decode accepts gleif_elf {elf:?}"
+                );
+                assert_eq!(validate_header_ct(&wire), 0);
+            }
+            Err(WireError::BadGleifElf) => {
+                assert_eq!(
+                    ct_mask, 0,
+                    "ct_gleif_elf_ok must return 0 when AoqPrefix::decode rejects gleif_elf {elf:?}"
+                );
+                assert_eq!(validate_header_ct(&wire), REFUSAL_HEADER_CT);
+            }
+            Err(other) => {
+                panic!("unexpected decode error for gleif_elf {elf:?}: {other:?}")
+            }
+        }
+    }
+}

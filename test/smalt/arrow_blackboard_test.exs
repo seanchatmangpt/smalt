@@ -478,4 +478,16 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "is_nonzero_u64/1" do
+    test "returns 0 for zero" do
+      assert ArrowBlackboard.is_nonzero_u64(0) == 0
+    end
+
+    test "returns 0xFFFF_FFFF_FFFF_FFFF for non-zero u64 values" do
+      for input <- [1, 64, Bitwise.bsl(1, 63), 0xFFFF_FFFF_FFFF_FFFF] do
+        assert ArrowBlackboard.is_nonzero_u64(input) == 0xFFFF_FFFF_FFFF_FFFF
+      end
+    end
+  end
 end

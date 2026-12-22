@@ -360,3 +360,14 @@ fn ct_gleif_elf_ok_ascii_alnum_upper_only() {
         assert_eq!(aoq_wire::ct_gleif_elf_ok(rejected), 0);
     }
 }
+
+#[test]
+fn ct_gleif_elf_ok_digit_and_upper_edges() {
+    for accepted in [b'0', b'9', b'A', b'Z'] {
+        assert_eq!(aoq_wire::ct_gleif_elf_ok([accepted; 4]), u64::MAX);
+    }
+
+    for rejected in [b'/', b':', b'@', b'['] {
+        assert_eq!(aoq_wire::ct_gleif_elf_ok([rejected; 4]), 0);
+    }
+}
