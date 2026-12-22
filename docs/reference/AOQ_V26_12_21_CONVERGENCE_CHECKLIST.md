@@ -48,6 +48,11 @@ Cutover **MUST** proceed strictly in order: **`P13` completes and verifies green
 
 ## 3. Convergence Landings
 
-| Commit | Landed Changes | Standing |
+| Commit / Gate | Landed Changes | Standing |
 |---|---|---|
 | `0aefb509` | TLS `0x0014` `verify_peer` + strict `0xE820` enforcement; `rdf_projector.ex` `:sha512` digest switch; `aoq_calver_antialias_gate.sh` & `aoq_no_blake3_gate.sh` fail-closed gates; `cli/Cargo.lock` regenerated; physically controlled air-gappable appliance framing. | `ga_eligible = false` |
+| `B2` | `57.01 B/op`, `30k` burn-in PASS. | `ga_eligible = false` |
+| `100k` fuzz | `disagree=0`. | `ga_eligible = false` |
+| `affidavit` | `DISASM_RC=0`. | `ga_eligible = false` |
+| `spar` | Kani `0/203`. | `ga_eligible = false` |
+| `C0` | `EmitRust.lean` (`10/10`). | `ga_eligible = false` |

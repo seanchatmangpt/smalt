@@ -79,3 +79,23 @@ The following evidence classes, runtime artifacts, and assurance claims are **NO
 5. **Automated Lean-to-Code Extraction:** Automated correspondence between Lean 4 model `M` and Rust/Elixir executables (`extraction_mode = "PHASE1_SPEC_ONLY_NO_AUTO_EXTRACT"`; `charon-aeneas/pins.lock` empty, `Bridge.lean` absent).
 6. **Unverified TCB & Mutation Blind Spots:** Silicon/hardware defects, physical/EM/timing side channels, OS kernel / BEAM VM internals, compiler/toolchain defects (`rustc`, LLVM, `erlc`, Lean 4 kernel), and uncoupled real-world fault classes (~17% mutation blind spot per Just et al.).
 7. **Unregistered Refusal Slot `0xE304`:** Absent from `~/sjira/rules/graphlaw/refusal_registry.toml`; forbidden from registration, emission, or citation as a valid refusal code.
+
+---
+
+## 6. Current Verified Commits (`2026-12-21 18:15 PST`)
+
+> **Release Gate:** `ga_eligible = false`
+
+| Surface / Gate | Verified Anchor / Result | Notes |
+| :--- | :--- | :--- |
+| **`~/smalt`** | `smalt @ c7cbd656` | Verified commit head |
+| **`~/planlaw`** | `planlaw @ 304ac38` | Verified commit head |
+| **`~/cgap`** | `cgap @ ab6c3b7a` | Verified commit head |
+| **`~/graphlaw`** | `graphlaw @ 849f695` | Verified commit head |
+| **`~/ash_graphlaw`** | `ash_graphlaw @ eedfdf9` | Verified commit head |
+| **`~/affidavit`** | `affidavit @ 5eb47e6` | Verified commit head |
+| **`~/receipts`** | `receipts @ cac9697` | Verified commit head |
+| **`/Users/sac/glaw`** | `glaw @ 78497a4` | Verified commit head |
+| **`C0` (`EmitRust.lean`)** | `10/10` | `C0` `EmitRust.lean` |
+| **`spar` Kani** | `0/203` | `spar` Kani (`ga_eligible = false`) |
+

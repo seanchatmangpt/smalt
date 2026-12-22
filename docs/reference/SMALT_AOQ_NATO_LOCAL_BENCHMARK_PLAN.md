@@ -18,6 +18,7 @@ Source: [`aoq_wire_batched_bench.rs`](file:///Users/sac/smalt/crates/aoq-wire/te
 | **`decode`** | `9.791 ns` | **`9.875 ns`** | `10.083 ns` | `10.209 ns` | `9.892 ns` | `101.27M ops/s` (`19.44 GB/s`) |
 | **`validation_refusal`** (`BadProfile`) | `2.666 ns` | **`2.708 ns`** | `2.709 ns` | `3.334 ns` | `2.712 ns` | `369.28M ops/s` (`70.90 GB/s`) |
 
+- **Measured `--release` (`lto=fat`, `env -i`) Single-Core Floors (`AoqPrefix`, `192 B`):** `encode p50 = 7.875 ns` · `decode p50 = 10.042 ns` · `refusal p50 = 1.417 ns`.
 - **Red Witness in Loop:** `bad_buf` flips `profile_id` bytes `24..25` to `0x9999`, asserting `Err(WireError::BadProfile)` before sampling.
 - **Scope Caveat:** In-memory `192 B` prefix codec only; excludes socket I/O, `AES-256-GMAC` verification, TLS 1.3 handshake, and disk durability.
 
@@ -80,3 +81,18 @@ Source: [`initcwnd_budget.ex`](file:///Users/sac/smalt/lib/smalt/aoq/initcwnd_bu
 - **Kingman Queueing Guard (`0xE210`):** `rho_max = 0.80` (`rho / (1 - rho) = 4.00×` wait multiplier; enforced via exact cross-multiplication `5 * lambda <= 4 * mu`).
 - **Exact `Decimal(prec=80)` `N_iid` Floors (`C = 0.95`):** `4n` (`10⁻⁴`) = `29,956` · `6n` (`10⁻⁶`) = `2,995,731` · `8n` (`10⁻⁸`) = `299,573,226`.
 - **Execution Discipline:** Single foreground builder/compiler (`build_ceiling = 1`), pinned OTP `29.2.1` (`erts-17.1.4`) + Elixir `1.20.5-otp-29` inside `env -i`, ABI v2 `sha512:` (full 128 lowercase hex chars), and paired non-zero Red Witnesses for every positive claim.
+
+---
+
+## 6. Hermetic `env -i` Court, Fuzz & Formal Verification Results
+
+- **`B2` Broker Court (`kafka_vs_aoq_court.erl`, `BURN_IN=30000`):**
+  - `aoq_drain = 15,058.54 ops/s` · `alloc = 57.01 B/op` (vs `128.00 B/op` ceiling)
+  - `kaf_acked = 41.44 ops/s` · `kaf_ff = 98,372.46 ops/s` · `R = 363.40` (`NON-PARITY` disclosed)
+- **Differential Wire Fuzzing (Elixir vs Rust):**
+  - `100,000`-frame Elixir fuzz: `50,000` valid + `50,000` invalid refused, `disagree = 0` (`92 ms`)
+  - `1.2M` Rust fuzz: `0.05s`
+- **`aoq-wire` `--release` (`lto=fat`):**
+  - `encode p50 = 7.875 ns` · `decode p50 = 10.042 ns` · `refusal p50 = 1.417 ns`
+- **`spar` Kani Verification (`ct_page_mux_4096_selects`):**
+  - `0/203 failed` · `2/2 cover satisfied` (`608.5s`)
