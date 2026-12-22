@@ -822,3 +822,63 @@ fn encode_decode_preserves_profile_id_and_flags() {
         assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::UnknownFlags));
     }
 }
+
+#[test]
+fn encode_decode_preserves_gleif_elf_and_aead_iv() {
+    let aead_iv = seq_array::<12>(0x10);
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0005,
+        gleif_elf: *b"ABCD",
+        payload_len: 0x0000_1234,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv,
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x20..0x24], b"ABCD");
+    assert_eq!(&wire[0x24..0x30], &aead_iv);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.gleif_elf, *b"ABCD");
+    assert_eq!(decoded.aead_iv, aead_iv);
+    assert_eq!(decoded, prefix);
+
+    // 0x20..0x24: valid uppercase XOR (0x10 -> QRST) isolates gleif_elf; lowercase XOR (0x20) fails closed.
+    for i in 0..4 {
+        let mut mutated = wire;
+        mutated[0x20 + i] ^= 0x10;
+        let dec = AoqPrefix::decode(&mutated).expect("valid gleif_elf mutation must decode");
+        let mut expected_elf = prefix.gleif_elf;
+        expected_elf[i] ^= 0x10;
+        assert_eq!(dec.gleif_elf, expected_elf);
+        assert_eq!(dec.payload_len, prefix.payload_len);
+        assert_eq!(dec.aead_iv, aead_iv);
+        assert_eq!(dec.prefix_tag, prefix.prefix_tag);
+
+        let mut bad = wire;
+        bad[0x20 + i] ^= 0x20;
+        assert_eq!(AoqPrefix::decode(&bad), Err(WireError::BadGleifElf));
+    }
+
+    // 0x24..0x30: every byte of aead_iv mutates in isolation without disturbing neighbors.
+    for i in 0..12 {
+        let mut mutated = wire;
+        mutated[0x24 + i] ^= 0x55;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated aead_iv must decode");
+        let mut expected_iv = aead_iv;
+        expected_iv[i] ^= 0x55;
+        assert_eq!(dec.aead_iv, expected_iv);
+        assert_eq!(dec.gleif_elf, prefix.gleif_elf);
+        assert_eq!(dec.payload_len, prefix.payload_len);
+        assert_eq!(dec.prefix_tag, prefix.prefix_tag);
+    }
+}

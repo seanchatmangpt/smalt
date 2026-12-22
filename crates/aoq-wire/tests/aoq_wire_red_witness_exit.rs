@@ -450,3 +450,28 @@ fn red_witness_bad_gleif_elf_each_byte_refused() {
         }
     }
 }
+
+#[test]
+fn red_witness_bad_flags_each_byte_refused() {
+    let buf = canonical_prefix(64);
+    for byte in 26..28 {
+        let reserved_mask = if byte == 26 { 0xFFu8 } else { 0xF0u8 };
+        for bit in 0..8 {
+            let mask = 1u8 << bit;
+            if reserved_mask & mask == 0 {
+                continue;
+            }
+            for base_known in [0x00u8, 0x0Fu8] {
+                let mut bad = buf;
+                bad[26] = 0x00;
+                bad[27] = base_known;
+                bad[byte] |= mask;
+                assert_eq!(
+                    AoqPrefix::decode(&bad),
+                    Err(WireError::UnknownFlags),
+                    "reserved flag bit 0x{mask:02X} at byte {byte} (known=0x{base_known:02X}) must fail decode with UnknownFlags"
+                );
+            }
+        }
+    }
+}
