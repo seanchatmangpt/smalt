@@ -6,8 +6,8 @@
 %%
 %% Shape:
 %%   Paired ALTERNATING rounds: KAF round r, then AOQ round r, 7 measured
-%%   rounds + 1 discarded warmup round + 10k burn-in ops per leg. Headline
-%%   = min-of-N per leg (ratio-fence law).
+%%   rounds + 1 discarded warmup round + 30k burn-in ops per leg
+%%   (>= 4n = 29,956 at C = 0.95). Headline = min-of-N per leg (ratio-fence law).
 %%
 %%   KAF leg: raw :gen_tcp Produce v3 (v2-shaped body - no
 %%     transactional_id; the served parser reads acks-first, KD-174

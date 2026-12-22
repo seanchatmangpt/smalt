@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# NON-BINDING EXTERNAL COMPARISON DEMO — NOT PRODUCTION SLA PROOF
 # Smalt AoQ 3-AZ netem court node bootstrap (Terraform .tftpl)
 # CalVer: ${calver} | Profile: ${profile_id} | Role: ${node_role} | AZ: ${az}
 
@@ -44,6 +45,10 @@ ip -4 route change $${CLEAN_ROUTE} initcwnd 10 initrwnd 10
 
 # 3. Detect, format (if unformatted), and mount local NVMe SSD
 ROOT_SRC="$(findmnt -n -o SOURCE / || true)"
+if [[ -z "$${ROOT_SRC}" ]]; then
+  echo "ERROR: could not determine root filesystem source (findmnt -n -o SOURCE / returned empty)" >&2
+  exit 1
+fi
 NVME_DEV=""
 for dev in $(lsblk -dn -o NAME,TYPE | awk '$2=="disk" && $1 ~ /^nvme/ {print "/dev/"$1}'); do
   if [[ "$${ROOT_SRC}" == "$${dev}"* ]]; then
@@ -76,7 +81,7 @@ fi
 KERNEL_VER="$(uname -r)"
 ARCH="$(uname -m)"
 BOOT_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-ROOT_FS_DEV="$${ROOT_SRC:-unknown}"
+ROOT_FS_DEV="$${ROOT_SRC}"
 NVME_DEV_VAL="$${NVME_DEV:-none}"
 
 cat > "$${NODE_META}" <<EOF

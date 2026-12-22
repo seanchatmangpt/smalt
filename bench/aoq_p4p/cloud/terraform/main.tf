@@ -1,23 +1,5 @@
-terraform {
-  required_version = ">= 1.6.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 5.40.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = var.aws_region
-}
-
-variable "aws_region" {
-  description = "AWS region for the 3-AZ AoQ P4P benchmark topology."
-  type        = string
-  default     = "us-east-1"
-}
+# NOTICE: This Terraform stack is strictly a non-binding external comparison demo
+# and is NOT production SLA infrastructure.
 
 variable "name_prefix" {
   description = "Resource name prefix."
@@ -86,6 +68,10 @@ data "aws_ami" "ubuntu_arm64" {
 
 locals {
   azs = slice(data.aws_availability_zones.available.names, 0, 3)
+
+  # Matches versions.tf default_tags (variables.tf does not declare calver/profile_id).
+  calver     = "26.12.21"
+  profile_id = "0x0014"
 
   common_tags = {
     Project = "smalt-aoq-p4p"
@@ -254,6 +240,13 @@ resource "aws_instance" "server" {
   vpc_security_group_ids = [aws_security_group.bench.id]
   iam_instance_profile   = aws_iam_instance_profile.ssm.name
 
+  user_data = templatefile("${path.module}/cloud_init_netem.sh.tftpl", {
+    calver     = local.calver
+    profile_id = local.profile_id
+    node_role  = "server"
+    az         = local.azs[count.index]
+  })
+
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
@@ -283,6 +276,13 @@ resource "aws_instance" "client" {
   subnet_id              = aws_subnet.bench[count.index % 3].id
   vpc_security_group_ids = [aws_security_group.bench.id]
   iam_instance_profile   = aws_iam_instance_profile.ssm.name
+
+  user_data = templatefile("${path.module}/cloud_init_netem.sh.tftpl", {
+    calver     = local.calver
+    profile_id = local.profile_id
+    node_role  = "client"
+    az         = local.azs[count.index % 3]
+  })
 
   metadata_options {
     http_endpoint               = "enabled"

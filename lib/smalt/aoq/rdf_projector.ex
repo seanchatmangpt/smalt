@@ -147,7 +147,7 @@ defmodule Smalt.Aoq.RdfProjector do
 
   # Content-addressed blank-node identity: a frame's label is a function of
   # its epoch:seq identity, a source's label a function of its guid
-  # (sha256-prefix hex). Labels are stable across batches and record order —
+  # (sha512-prefix hex). Labels are stable across batches and record order —
   # the projected graph is a pure function of the record CONTENT, which is
   # what the order/identity courts prove.
   defp source_index(records) do
@@ -157,7 +157,7 @@ defmodule Smalt.Aoq.RdfProjector do
   end
 
   defp source_label(guid) do
-    hex = Base.encode16(:crypto.hash(:sha256, guid), case: :lower)
+    hex = Base.encode16(:crypto.hash(:sha512, guid), case: :lower)
     "_:s" <> binary_part(hex, 0, 10)  # AOQ-FENCE-OK: prose/Turtle text build, not AoQ frame egress
   end
 

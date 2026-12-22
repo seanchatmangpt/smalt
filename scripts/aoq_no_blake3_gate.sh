@@ -2,6 +2,7 @@
 # K06 / REQ-NO-BLAKE3: Fail-closed gate rejecting executable/dependency BLAKE3
 # in active AOQ surfaces. Supports --dir <path> for isolated temp RW testing.
 set -euo pipefail
+export PATH="/usr/bin:/bin"
 
 CUSTOM_DIR=""
 if [[ "${1:-}" == "--dir" ]]; then
@@ -9,8 +10,8 @@ if [[ "${1:-}" == "--dir" ]]; then
 fi
 
 PATTERN='blake3|b3sum'
-# Tight allowlist: formal ban/refusal rule files, Audit.lean:68 negative-control ban rule, and the gate itself.
-ALLOWLIST_REGEX='(verify/aoq-wire-lean/AoqWire/Profile\.lean|verify/aoq-wire-lean/AoqWire/Audit\.lean:68:|scripts/aoq_no_blake3_gate\.sh)'
+# Tight allowlist: formal ban/refusal rule lines in Profile.lean, Audit.lean:68 negative-control ban rule, and the gate itself.
+ALLOWLIST_REGEX='(verify/aoq-wire-lean/AoqWire/Profile\.lean:(20|35|42):|verify/aoq-wire-lean/AoqWire/Audit\.lean:68:|scripts/aoq_no_blake3_gate\.sh)'
 
 if [[ -n "$CUSTOM_DIR" ]]; then
   TARGETS=("$CUSTOM_DIR")
@@ -30,6 +31,8 @@ RAW_HITS="$(grep -rniE \
   --exclude-dir=.git \
   --exclude-dir=.lake \
   --exclude-dir=target \
+  --exclude-dir=_build \
+  --exclude-dir=deps \
   -- "$PATTERN" "${TARGETS[@]}")"
 GREP_RC=$?
 set -e
@@ -40,7 +43,14 @@ if [[ "$GREP_RC" -ge 2 ]]; then
 fi
 
 if [[ -n "$RAW_HITS" ]]; then
-  HITS="$(printf '%s\n' "$RAW_HITS" | grep -vE "$ALLOWLIST_REGEX" || true)"
+  set +e
+  HITS="$(printf '%s\n' "$RAW_HITS" | grep -vE "$ALLOWLIST_REGEX")"
+  FILTER_RC=$?
+  set -e
+  if [[ "$FILTER_RC" -ge 2 ]]; then
+    echo "REQ-NO-BLAKE3 ERROR: allowlist filter grep failed with exit code $FILTER_RC" >&2
+    exit 2
+  fi
 else
   HITS=""
 fi

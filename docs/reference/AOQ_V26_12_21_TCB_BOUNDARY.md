@@ -2,7 +2,7 @@
 
 **Document Status:** Phase 1 Specification (`PHASE1_SPEC_ONLY_NO_AUTO_EXTRACT`)
 **Scope:** Closed-world Lean 4 formal model `M` for `AoQ v26.12.21` (`crates/aoq-wire/` and `~/smalt`)
-**Standing Limits:** `ga_eligible = false`, `crypto_mode = "SHA-512-CHAIN-PHASE0"`, `extraction_mode = "PHASE1_SPEC_ONLY_NO_AUTO_EXTRACT"`
+**Standing Limits:** `ga_eligible = false`, `crypto_mode = "SHA-512-CHAIN-PHASE0"`, `extraction_mode = "PHASE1_SPEC_ONLY_NO_AUTO_EXTRACT"`, `DCAT = false` (`dcat_enabled = false`)
 
 ---
 
@@ -19,6 +19,14 @@ This document defines the exact boundary between what the closed-world Lean 4 mo
 - Abstract state transitions, frame invariants, and fail-closed refusal conditions expressed in Lean 4 (v4.37.1 absolute toolchain path where pinned).
 - Profile purity rules (`0x0014` `cnsa2-nss`): `SHA-512`, `AES-256-GCM/GMAC`, `HKDF-SHA-512`, `ML-KEM-1024`, `ML-DSA-87`, and stateful `RFC 8554 LMS`/`XMSS` (`SP 800-208`) verify-only (`0x02`); excluding stateless `SLH-DSA` (`FIPS 205`), `ML-DSA-65`, `ML-KEM-768`, and non-approved hash algorithms (`0xE820`).
 - ABI v2 `*_sha512` digest format: full 64-byte (128 lowercase hex char) `sha512:` prefix only.
+- **Public Ontology & `DCAT = false` Invariant:** `DCAT = false` / `dcat_enabled = false`; only public W3C/IEEE ontologies are permitted, with zero private HTTP IRIs.
+
+---
+
+## 2A. Physically Controlled, Air-Gappable Appliance Boundary
+
+- Authoritative TCB commitments stop at **hardware that is physically owned, controlled, and air-gappable (disconnectable)** by the operator.
+- Rented or third-party cloud runs operate outside physical ownership and disconnectability guarantees and are **non-binding external comparison demos only** — never evidence of physical TCB confinement or production standing.
 
 ---
 
@@ -35,11 +43,13 @@ The following components lie **outside** model `M` and are trusted without forma
 
 ---
 
-## 4. Extraction & Evidence Standing
+## 4. Extraction, Ontology & Evidence Standing
 
 - `extraction_mode = "PHASE1_SPEC_ONLY_NO_AUTO_EXTRACT"`: Lean 4 specs serve as normative reference models only; production Rust/Elixir implementations are verified independently via compiler checks, `anti-cheat scan`, and paired Red Witness courts.
+- `DCAT = false` (`dcat_enabled = false`): public W3C/IEEE ontologies only; zero private HTTP IRIs.
 - `ga_eligible = false`: General Availability requires real 3-AZ Linux `netem` evidence, physical FIPS 140-3 HSM validation, `BIS CCATS`, and `11n` evidence.
 - `crypto_mode = "SHA-512-CHAIN-PHASE0"`: Phase 0 hash-chain mode only.
+- **Standing Ladder Cross-Link:** Monotonic progression across `PARTIAL_ALIVE -> ALIVE_PHASE0 -> ALIVE -> GA` is governed by [AOQ_V26_12_21_STANDING_LADDER.md](./AOQ_V26_12_21_STANDING_LADDER.md); claims on any rung must satisfy both this TCB boundary and the rung's paired physical/operational evidence gates.
 
 ---
 

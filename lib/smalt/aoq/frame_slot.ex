@@ -37,7 +37,7 @@ defmodule Smalt.Aoq.FrameSlot do
   """
   @spec pack(binary()) :: {:ok, binary()} | {:error, :invalid_prefix_length}
   def pack(prefix) when is_binary(prefix) and byte_size(prefix) == @prefix_bytes do
-    {:ok, <<prefix::binary-size(@prefix_bytes), @zero_pad::binary-size(@pad_bytes)>>}
+    {:ok, <<prefix::binary-size(@prefix_bytes), @zero_pad>>}
   end
 
   def pack(prefix) when is_binary(prefix) do
@@ -65,7 +65,7 @@ defmodule Smalt.Aoq.FrameSlot do
   """
   @spec unpack(binary()) ::
           {:ok, binary()} | {:error, :invalid_slot_length | :nonzero_padding}
-  def unpack(<<prefix::binary-size(@prefix_bytes), @zero_pad::binary-size(@pad_bytes)>>) do
+  def unpack(<<prefix::binary-size(@prefix_bytes), @zero_pad>>) do
     {:ok, prefix}
   end
 

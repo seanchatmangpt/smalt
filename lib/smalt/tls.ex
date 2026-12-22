@@ -141,15 +141,24 @@ defmodule Smalt.TLS do
   end
 
   @doc """
-  `:https` when TLS is enabled and a cert is available, else `:http`.
+  `:https` when TLS is enabled and a cert is available, `:http` when `:tls`
+  is disabled, or raises on cert setup failure.
   """
   @spec scheme() :: :https | :http
   def scheme(lane_key \\ nil) do
     case ensure_dev_cert(lane_key) do
-      {:ok, _cert, _key} -> :https
-      {:error, :tls_disabled} -> :http
-      {:error, :lock_contended} -> raise "Smalt.TLS.scheme/1: lock contended during TLS setup"
-      _ -> :http
+      {:ok, _cert, _key} ->
+        :https
+
+      {:error, :tls_disabled} ->
+        :http
+
+      {:error, :lock_contended} ->
+        raise "Smalt.TLS.scheme/1: lock contended during TLS setup"
+
+      {:error, reason} ->
+        raise ArgumentError,
+              "Smalt.TLS.scheme/1: TLS setup failed: #{inspect(reason)}"
     end
   end
 
@@ -283,7 +292,6 @@ defmodule Smalt.TLS do
   @cnsa2_ciphers [
     %{cipher: :aes_256_gcm, key_exchange: :any, mac: :aead, prf: :sha384}
   ]
-  @cnsa2_forbidden_groups [:x25519mlkem768, :secp384r1, :secp521r1]
 
   @doc """
   Returns true when the given profile (or `config :smalt, :crypto_profile`) is
@@ -366,31 +374,27 @@ defmodule Smalt.TLS do
   end
 
   @doc """
-  Enforces the `0x0014` (`cnsa2-nss`) TLS 1.3 group restriction on `:ssl` options.
+  Enforces the `0x0014` (`cnsa2-nss`) TLS 1.3 profile policy on `:ssl` options.
 
   When the active profile is `0x0014`:
-  - Raises `ArgumentError` (citing `0xE820`) if `:x25519mlkem768` is explicitly
-    present in `:supported_groups` or `:groups`.
-  - Sets `supported_groups: #{inspect(@cnsa2_groups)}` so OTP 29 `:ssl` does not
-    fall back to its default `:x25519mlkem768` key exchange.
+  - Raises `ArgumentError` (citing `0xE820`) if caller passes any non-`[:mlkem1024]`
+    `:supported_groups` or `:groups`, any non-`[:"tlsv1.3"]` `:versions`, or any
+    non-`[:mldsa87]` `:signature_algs` / `:signature_algs_cert`.
+  - Explicitly pins `:versions`, `:supported_groups`, `:signature_algs`,
+    `:signature_algs_cert`, `:ciphers`, `verify: :verify_peer`, and
+    `verify_fun: cnsa2_verify_fun()` so OTP 29 `:ssl` does not fall back to
+    its default `:x25519mlkem768` key exchange.
 
   For non-`0x0014` profiles (e.g. default or `0x0015`), returns `ssl_opts` unchanged.
   """
   @spec enforce_cnsa2_groups(keyword(), term()) :: keyword()
   def enforce_cnsa2_groups(ssl_opts, profile \\ nil) when is_list(ssl_opts) do
     if cnsa2_profile?(profile) do
-      groups =
-        Keyword.get(ssl_opts, :supported_groups, []) ++
-          Keyword.get(ssl_opts, :groups, [])
-
-      case Enum.find(groups, &(&1 in @cnsa2_forbidden_groups)) do
-        nil ->
-          :ok
-
-        forbidden ->
-          raise ArgumentError,
-                "0xE820: #{inspect(forbidden)} is forbidden under 0x0014 (cnsa2-nss) TLS 1.3 profile"
-      end
+      validate_cnsa2_opt!(ssl_opts, :supported_groups, @cnsa2_groups)
+      validate_cnsa2_opt!(ssl_opts, :groups, @cnsa2_groups)
+      validate_cnsa2_opt!(ssl_opts, :versions, @cnsa2_versions)
+      validate_cnsa2_opt!(ssl_opts, :signature_algs, @cnsa2_signature_algs)
+      validate_cnsa2_opt!(ssl_opts, :signature_algs_cert, @cnsa2_signature_algs)
 
       ssl_opts
       |> Keyword.put(:versions, @cnsa2_versions)
@@ -398,10 +402,20 @@ defmodule Smalt.TLS do
       |> Keyword.put(:signature_algs, @cnsa2_signature_algs)
       |> Keyword.put(:signature_algs_cert, @cnsa2_signature_algs)
       |> Keyword.put(:ciphers, @cnsa2_ciphers)
+      |> Keyword.put(:verify, :verify_peer)
       |> Keyword.put(:verify_fun, cnsa2_verify_fun())
     else
       ssl_opts
     end
+  end
+
+  defp validate_cnsa2_opt!(ssl_opts, key, allowed) do
+    for value <- Keyword.get_values(ssl_opts, key), value != allowed do
+      raise ArgumentError,
+            "0xE820: #{key} #{inspect(value)} is forbidden under 0x0014 (cnsa2-nss) TLS 1.3 profile (expected #{inspect(allowed)})"
+    end
+
+    :ok
   end
 
   # Version pin seam. Default is TLS 1.3 + 1.2 fallback (IMPL-14F flip,
@@ -418,6 +432,7 @@ defmodule Smalt.TLS do
         signature_algs: @cnsa2_signature_algs,
         signature_algs_cert: @cnsa2_signature_algs,
         ciphers: @cnsa2_ciphers,
+        verify: :verify_peer,
         verify_fun: cnsa2_verify_fun()
       ]
     else
@@ -809,22 +824,28 @@ defmodule Smalt.TLS do
   defp sync_dir(dir) do
     case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
       {:ok, fd} ->
-        case :file.sync(fd) do
-          :ok ->
-            :ok
+        res =
+          case :file.sync(fd) do
+            :ok ->
+              :ok
 
-          {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
-            :ok
+            {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup] ->
+              :ok
 
-          {:error, reason} ->
-            Logger.warning("tls sync_dir failed for #{dir}: #{inspect(reason)}")
-        end
+            {:error, reason} ->
+              Logger.warning("tls sync_dir failed for #{dir}: #{inspect(reason)}")
+              {:error, reason}
+          end
 
         _ = :file.close(fd)
+        res
+
+      {:error, reason} when reason in [:einval, :erofs, :ebadf, :enotsup, :eisdir] ->
         :ok
 
-      _ ->
-        :ok
+      {:error, reason} ->
+        Logger.warning("tls sync_dir failed for #{dir}: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 

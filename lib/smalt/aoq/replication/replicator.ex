@@ -19,7 +19,7 @@ defmodule Smalt.Aoq.Replication.Replicator do
   Replicates `entries` (list of bodies, ≥1 byte each) to the node
   endpoint at `{host, port}`, producing the chain-linked AoQ stream.
 
-  Returns `{:ok, %{source_id:, sent: n, head: raw32}}` — `head` is the
+  Returns `{:ok, %{source_id:, sent: n, head: raw64}}` — `head` is the
   final chain root the target node's head MUST equal after applying the
   whole stream — or a typed refusal: `{:error, :empty_entries}` for an
   empty list, `{:error, {:empty_body, index}}` when an entry body is
@@ -30,7 +30,7 @@ defmodule Smalt.Aoq.Replication.Replicator do
            %{
              source_id: Chain.source_id(),
              sent: non_neg_integer(),
-             head: <<_::256>>,
+             head: <<_::512>>,
              lease_epoch: non_neg_integer(),
              last_seq: non_neg_integer()
            }}
@@ -68,7 +68,7 @@ defmodule Smalt.Aoq.Replication.Replicator do
 
   @doc """
   Builds the chain-linked AoQ stream WITHOUT sending: returns
-  `{:ok, %{frames: [iolist], head: raw32, segments: [binary], lease_epoch: u64, last_seq: u64}}`
+  `{:ok, %{frames: [iolist], head: raw64, segments: [binary], lease_epoch: u64, last_seq: u64}}`
   or a typed refusal (`:empty_entries`, `{:empty_body, index}`,
   `{0xE104, :duplicate_sequence}`). Exposed for the mutated-byte court
   and cold-restart replay court.
@@ -77,7 +77,7 @@ defmodule Smalt.Aoq.Replication.Replicator do
           {:ok,
            %{
              frames: [iolist()],
-             head: <<_::256>>,
+             head: <<_::512>>,
              segments: [binary()],
              lease_epoch: non_neg_integer(),
              last_seq: non_neg_integer()

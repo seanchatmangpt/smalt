@@ -8,7 +8,7 @@ defmodule Smalt.Aoq.Arrow.Loader do
   bundled digest is a pinned claim, never trusted as truth. On any
   refusal the load fails closed with the court verdict.
 
-  Result: `{:ok, %{schema_id => %{schema: %Schema{}, digest: <<_::256>>}}}`.
+  Result: `{:ok, %{schema_id => %{schema: %Schema{}, digest: <<_::512>>}}}`.
 
   An empty bundle is lawful and yields `%{}` — byte-identical with the
   current compile-time `@arrow_schemas %{}` in `Smalt.Aoq.Tables`.

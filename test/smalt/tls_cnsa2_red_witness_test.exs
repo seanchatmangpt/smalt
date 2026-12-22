@@ -6,7 +6,7 @@ defmodule Smalt.TLSCnsa2RedWitnessTest do
   ]
 
   describe "RW-B6: 0x0014 (cnsa2-nss) TLS 1.3 profile enforcement" do
-    test "enforce_cnsa2_groups/2 pins versions, groups, sigalgs, ciphers, and verify_fun" do
+    test "enforce_cnsa2_groups/2 pins versions, groups, sigalgs, ciphers, verify, and verify_fun" do
       opts = Smalt.TLS.enforce_cnsa2_groups([], 0x0014)
 
       assert Keyword.fetch!(opts, :versions) == [:"tlsv1.3"]
@@ -14,16 +14,17 @@ defmodule Smalt.TLSCnsa2RedWitnessTest do
       assert Keyword.fetch!(opts, :signature_algs) == [:mldsa87]
       assert Keyword.fetch!(opts, :signature_algs_cert) == [:mldsa87]
       assert Keyword.fetch!(opts, :ciphers) == @expected_ciphers
+      assert Keyword.fetch!(opts, :verify) == :verify_peer
 
       {fun, state} = Keyword.fetch!(opts, :verify_fun)
       assert is_function(fun, 3)
       assert state == []
     end
 
-    test "enforce_cnsa2_groups/2 rejects forbidden groups with 0xE820" do
+    test "enforce_cnsa2_groups/2 rejects non-CNSA2 and forbidden groups with 0xE820" do
       hybrid_group = String.to_atom("x25519" <> "mlkem768")
 
-      for forbidden <- [hybrid_group, :secp384r1, :secp521r1] do
+      for forbidden <- [hybrid_group, :secp384r1, :secp521r1, :x25519, :mlkem768] do
         assert_raise ArgumentError, ~r/0xE820/, fn ->
           Smalt.TLS.enforce_cnsa2_groups([supported_groups: [forbidden]], 0x0014)
         end

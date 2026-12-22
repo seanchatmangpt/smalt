@@ -25,45 +25,25 @@ variable "availability_zones" {
   }
 }
 
-variable "instance_type_broker" {
-  description = "EC2 instance type for NVMe-backed broker/storage nodes (c8gd.4xlarge)."
+variable "server_instance_type" {
+  description = "EC2 instance type for the 3 NVMe-backed broker/server nodes (c8gd.4xlarge)."
   type        = string
   default     = "c8gd.4xlarge"
 
   validation {
-    condition     = contains(["c8gd.4xlarge", "c8g.4xlarge"], var.instance_type_broker)
-    error_message = "instance_type_broker must be c8gd.4xlarge or c8g.4xlarge."
+    condition     = contains(["c8gd.4xlarge", "c8g.4xlarge"], var.server_instance_type)
+    error_message = "server_instance_type must be c8gd.4xlarge or c8g.4xlarge."
   }
 }
 
-variable "instance_type_client" {
-  description = "EC2 instance type for benchmark client/generator nodes (c8g.4xlarge)."
+variable "client_instance_type" {
+  description = "EC2 instance type for the load-generator client nodes (c8g.4xlarge)."
   type        = string
   default     = "c8g.4xlarge"
 
   validation {
-    condition     = contains(["c8g.4xlarge", "c8gd.4xlarge"], var.instance_type_client)
-    error_message = "instance_type_client must be c8g.4xlarge or c8gd.4xlarge."
-  }
-}
-
-variable "smalt_artifact_sha512" {
-  description = "ABI v2 SHA-512 digest of the smalt release artifact (128 lowercase hex chars, optional sha512: prefix rejected)."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[0-9a-f]{128}$", var.smalt_artifact_sha512))
-    error_message = "0xE820: smalt_artifact_sha512 must be exactly 128 lowercase hexadecimal characters (full 64-byte SHA-512)."
-  }
-}
-
-variable "aoq_golden_sha512" {
-  description = "ABI v2 SHA-512 digest of the AoQ golden vector artifact (128 lowercase hex chars)."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[0-9a-f]{128}$", var.aoq_golden_sha512))
-    error_message = "0xE820: aoq_golden_sha512 must be exactly 128 lowercase hexadecimal characters (full 64-byte SHA-512)."
+    condition     = contains(["c8g.4xlarge", "c8gd.4xlarge"], var.client_instance_type)
+    error_message = "client_instance_type must be c8g.4xlarge or c8gd.4xlarge."
   }
 }
 

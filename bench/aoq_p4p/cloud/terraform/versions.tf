@@ -12,11 +12,12 @@ terraform {
 provider "aws" {
   default_tags {
     tags = {
-      CalVer      = "26.12.21"
-      ProfileID   = "0x0014"
-      Standing    = "PARTIAL_ALIVE"
-      GaEligible  = "false"
-      DcatEnabled = "false"
+      CalVer         = "26.12.21"
+      ProfileID      = "0x0014"
+      NonBindingDemo = "true"
+      Standing       = "PARTIAL_ALIVE"
+      GaEligible     = "false"
+      DcatEnabled    = "false"
     }
   }
 }

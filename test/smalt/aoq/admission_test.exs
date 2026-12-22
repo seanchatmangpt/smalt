@@ -35,13 +35,12 @@ defmodule Smalt.Aoq.AdmissionTest do
     end)
 
     Application.put_env(:smalt, :aoq_admission, enabled: true, ledger_ttl_ms: 500)
+    Application.put_env(:smalt, :graphlaw_shacl, manifest_path: @manifest_path)
 
     case ShaclAdmission.pin() do
       nil -> flunk("MANIFEST.json unreadable at #{@manifest_path} - fail-closed, refusing to run")
       digest -> assert is_binary(digest) and byte_size(digest) == 64
     end
-
-    Application.put_env(:smalt, :graphlaw_shacl, manifest_path: @manifest_path)
 
     name =
       Module.concat([to_string(__MODULE__), "Host", Integer.to_string(System.unique_integer([:positive]))])
@@ -145,9 +144,10 @@ defmodule Smalt.Aoq.AdmissionTest do
     two = uniquify([@conforming, @conforming])
     {:ok, r2} = Admission.admit_batch(two, engine_opts: engine_opts())
 
-    assert ra.receipt_sha256 != rb.receipt_sha256
-    assert byte_size(ra.receipt_sha256) == 64
-    assert ra.receipt_sha256 != r2.receipt_sha256
+    assert ra.receipt_sha512 != rb.receipt_sha512
+    assert is_binary(ra.receipt_sha512) and byte_size(ra.receipt_sha512) == 128 and
+             ra.receipt_sha512 =~ ~r/\A[0-9a-f]{128}\z/
+    assert ra.receipt_sha512 != r2.receipt_sha512
     assert ra.frame_count == 1
     assert r2.frame_count == 2 and length(r2.frame_hashes) == 2
   end
@@ -156,15 +156,15 @@ defmodule Smalt.Aoq.AdmissionTest do
     frames = uniquify([@conforming])
     assert {:ok, _} = Admission.admit_batch(frames, engine_opts: engine_opts())
 
-    assert {:refused, :smalt_receipt_replay_fail, %{receipt_blake3: r}} =
+    assert {:refused, :smalt_receipt_replay_fail, %{receipt_sha512: r}} =
              Admission.admit_batch(frames, engine_opts: engine_opts())
 
-    assert is_binary(r) and byte_size(r) == 64
+    assert is_binary(r) and byte_size(r) == 128 and r =~ ~r/\A[0-9a-f]{128}\z/
   end
 
   test "ledger TTL window lets a stale entry re-admit" do
     frames = uniquify([@conforming])
-    {:ok, %{receipt_sha256: receipt}} = Admission.admit_batch(frames, engine_opts: engine_opts())
+    {:ok, %{receipt_sha512: receipt}} = Admission.admit_batch(frames, engine_opts: engine_opts())
 
     # age the single entry past the 500 ms TTL window (setup pins ledger_ttl_ms: 500)
     :ets.insert(:smalt_aoq_admission_ledger, {receipt, System.system_time(:millisecond) - 5_000})

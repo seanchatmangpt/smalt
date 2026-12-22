@@ -350,9 +350,9 @@ defmodule Smalt.Aoq.DecoyScheduler do
   Decoy generation and silent receive-side shunting for the constant-rate AoQ v26.12.21 pacer.
 
   Wire format authority is fmam `bank_06_transport.rs` (`CONST1350` / `DECOY1350`, 1350 B
-  frames: 64 B AoQ v26.12.21 header, 40 B `AQ13` sub-header with kind/version/payload_len/32 B MAC,
+  frames: 64 B AoQ v26.12.21 header, 40 B `AQ13` sub-header with kind/version/payload_len/64 B SHA-512,
   payload <= 1246 B, deterministic pad). This module does NOT implement that codec or its
-  SHA-512 MAC: encoding and decoding are delegated to a `Smalt.Aoq.DecoyScheduler.Codec`
+  64 B SHA-512: encoding and decoding are delegated to a `Smalt.Aoq.DecoyScheduler.Codec`
   implementation (production: the fmam wafer `0x0601 TransportAoqFrame`; `Smalt.Cgap.Bridge`
   currently exposes no CONST1350/DECOY1350 entry point).
   """

@@ -77,7 +77,7 @@ defmodule Smalt.Aoq.RdfProjectorCourtTest do
     {"_:f1_0", :cimi_frame_version, 1},
     {"_:f1_0", :dcterms_identifier, "1:0"},
     {"_:f1_0", :prov_started_at_time, "2026-11-04T00:00:00Z"},
-    {"_:f1_0", :prov_used, "_:se6e63e99f4"},
+    {"_:f1_0", :prov_used, "_:s44be77c802"},
     {"_:f1_0", :rdf_type, :prov_activity},
     {"_:f1_1", :cimi_frame_crc32, "0BADF00D"},
     {"_:f1_1", :cimi_frame_epoch, 1},
@@ -89,14 +89,14 @@ defmodule Smalt.Aoq.RdfProjectorCourtTest do
     {"_:f1_1", :cimi_frame_version, 1},
     {"_:f1_1", :dcterms_identifier, "1:1"},
     {"_:f1_1", :prov_started_at_time, "2026-11-04T00:00:01Z"},
-    {"_:f1_1", :prov_used, "_:sb4e9679027"},
+    {"_:f1_1", :prov_used, "_:s43f3d5593f"},
     {"_:f1_1", :rdf_type, :prov_activity},
-    {"_:sb4e9679027", :dcterms_identifier, @guid2},
-    {"_:sb4e9679027", :dcterms_title, @guid2},
-    {"_:sb4e9679027", :rdf_type, :cimi_stream_source},
-    {"_:se6e63e99f4", :dcterms_identifier, @guid},
-    {"_:se6e63e99f4", :dcterms_title, @guid},
-    {"_:se6e63e99f4", :rdf_type, :cimi_stream_source}
+    {"_:s43f3d5593f", :dcterms_identifier, @guid2},
+    {"_:s43f3d5593f", :dcterms_title, @guid2},
+    {"_:s43f3d5593f", :rdf_type, :cimi_stream_source},
+    {"_:s44be77c802", :dcterms_identifier, @guid},
+    {"_:s44be77c802", :dcterms_title, @guid},
+    {"_:s44be77c802", :rdf_type, :cimi_stream_source}
   ]
 
   setup ctx do
@@ -104,11 +104,6 @@ defmodule Smalt.Aoq.RdfProjectorCourtTest do
       bindings: %{@guid => "arrow-schema-42", @guid2 => "arrow-schema-43"},
       schemas: %{"arrow-schema-42" => :a, "arrow-schema-43" => :b}
     )
-
-    case ShaclAdmission.pin() do
-      nil -> flunk("MANIFEST.json unreadable at #{@manifest_path} — fail-closed, refusing to run")
-      digest -> assert is_binary(digest) and byte_size(digest) == 64
-    end
 
     shacl_prev = Application.get_env(:smalt, :graphlaw_shacl)
 
@@ -121,6 +116,11 @@ defmodule Smalt.Aoq.RdfProjectorCourtTest do
     end)
 
     Application.put_env(:smalt, :graphlaw_shacl, manifest_path: @manifest_path)
+
+    case ShaclAdmission.pin() do
+      nil -> flunk("MANIFEST.json unreadable at #{@manifest_path} — fail-closed, refusing to run")
+      digest -> assert is_binary(digest) and byte_size(digest) == 64
+    end
 
     name =
       Module.concat([to_string(__MODULE__), "Host", Integer.to_string(System.unique_integer([:positive]))])
@@ -177,13 +177,13 @@ defmodule Smalt.Aoq.RdfProjectorCourtTest do
     assert is_list(results) and results != []
   end
 
-  # Batch-local blank-node identity: blank node labels are per-batch, so the
-  # 1-batch-vs-2-batches form of this court is UNSOUND (splitting duplicates
-  # the shared StreamSource node under batch-local labels). The lawful
-  # invariants are: (a) ORDER invariance within one batch — same records in
+  # Content-addressed blank-node identity: frame labels (`_:f<epoch>_<seq>`)
+  # and source labels (`_:s<sha256-prefix(guid)>`) are deterministic functions
+  # of record content in `rdf_projector.ex`, not batch-local labels. The
+  # invariants are: (a) order invariance within one batch — same records in
   # any order yield the same sorted triple multiset; (b) document
-  # determinism — same records, same bytes. LANE-16 premise adjustment,
-  # disclosed in the receipt.
+  # determinism — same records, same order -> byte-identical Turtle; and
+  # (c) batch invariance — one batch vs split batches yield the same multiset.
   test "order invariance: same records in any order == same triple multiset", %{
     engine_opts: engine_opts
   } do
