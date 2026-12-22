@@ -40,7 +40,7 @@ defmodule Smalt.Security.LedgerWriter do
 
   @link_domain "SMALT/AOQ-LINK/v2"
   @chain_gen 2
-  @zero_hash String.duplicate("0", 64)
+  @zero_hash String.duplicate("0", 128)
   @call_timeout 30_000
 
   @doc """

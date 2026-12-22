@@ -67,7 +67,7 @@ defmodule Smalt.Aoq.Arrow.LoaderTest do
   test "court refusal at load: schema in bundle fails semantic tier" do
     id = :bad_decimal
     fields = [{"d", {:decimal128, 5, 9}, true, %{}}]
-    digest = <<0::256>>
+    digest = <<0::512>>
 
     path =
       write_bundle!([
@@ -87,7 +87,7 @@ defmodule Smalt.Aoq.Arrow.LoaderTest do
         {:aoq_arrow_bundle, @format_version},
         {:schema, :a, fields},
         {:schema, :a, fields},
-        {:digest, :a, <<0::256>>}
+        {:digest, :a, <<0::512>>}
       ])
 
     assert {:error, {:bundle_duplicate_schema, :a}} = Loader.load(path)

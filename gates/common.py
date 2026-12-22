@@ -160,7 +160,7 @@ def spawn_substrate(ports, shared_key=None, tries=3):
         env["SMALT_TLS_CERTFILE"] = DEV_CERT
         env["SMALT_TLS_KEYFILE"] = DEV_KEY
         cmd = [
-            "mix", "run", "--no-start", "-e",
+            "mix", "run", "--no-deps-check", "--no-start", "-e",
             # put_env BEFORE app start: :mcp_port has no SMALT_TEST_* env override
             # (config/test.exs covers arm/arm_tls/egress/amqp/event_hubs only), and
             # another lane's substrate may hold the default 9545.
@@ -382,7 +382,7 @@ def run_amqp_driver(mode, extra_env, timeout_s=300):
             "SMALT_SB_SHARED_KEY",
             "Z0FhdGVzLXNoYXJlZC1rZXktbXVzdC1iZS1hdC1sZWFzdC0zMi1ieXRlcy1sb25nIQ==")
     env.update({k: str(v) for k, v in extra_env.items()})
-    r = subprocess.run(["mix", "run", "--no-start", DRIVER], cwd=REPO, env=env,
+    r = subprocess.run(["mix", "run", "--no-deps-check", "--no-start", DRIVER], cwd=REPO, env=env,
                        capture_output=True, text=True, timeout=timeout_s)
     line = None
     for raw in (r.stdout or "").splitlines():

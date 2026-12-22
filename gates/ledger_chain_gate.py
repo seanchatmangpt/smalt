@@ -29,7 +29,7 @@ Positive: append three distinct entries + one duplicate (same contents as
 the first) via POST /app/transactions on a live substrate, then verify:
   per-tx fetch of every minted transactionId -> 200
   merkle_root == sha256(prev_hash <> data_hash)      (hex, lowercase)
-  receipt[i].prev_hash == receipt[i-1].merkle_root  (first prev = 64 zeros)
+  receipt[i].prev_hash == receipt[i-1].merkle_root  (first prev = 128-hex SHA-512 genesis zero hash)
   transactionId == "<seq>.1", monotonic seqs (duplicate extends to <n+1>.1)
   duplicate contents -> 201 with a NEW transactionId (no txid reuse)
   GET /app/transactions/latest -> the duplicate (highest seq)
@@ -48,7 +48,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common
 
-ZERO_HASH = "0" * 64
+ZERO_HASH = "0" * 128
 LINK_DOMAIN = "SMALT/AOQ-LINK/v2"
 ENTRIES = [{"k": "gate-a"}, {"k": "gate-b"}, {"k": "gate-c"}]
 
