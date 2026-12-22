@@ -406,3 +406,17 @@ fn red_witness_bad_magic_each_byte_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_bad_calver_each_byte_refused() {
+    let buf = canonical_prefix(64);
+    for byte in 4..8 {
+        let mut bad = buf;
+        bad[byte] ^= 0x01;
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::BadCalver),
+            "calver mutation at byte {byte} must fail decode with BadCalver"
+        );
+    }
+}

@@ -617,3 +617,65 @@ fn encode_decode_preserves_slab_sha512_and_lease_nonce() {
         assert_eq!(dec.label_binding, prefix.label_binding);
     }
 }
+
+#[test]
+fn encode_decode_preserves_prefix_tag_and_slab_sha512() {
+    let prefix_tag = seq_array::<16>(0x10);
+    let slab_sha512 = seq_array::<64>(0x80);
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag,
+        slab_sha512,
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x30..0x40], &prefix_tag);
+    assert_eq!(&wire[0x40..0x80], &slab_sha512);
+    for i in 0..16 {
+        assert_eq!(wire[0x30 + i], 0x10u8.wrapping_add(i as u8));
+        assert_ne!(wire[0x30 + i], wire[0x40 + i]);
+    }
+    for i in 0..64 {
+        assert_eq!(wire[0x40 + i], 0x80u8.wrapping_add(i as u8));
+    }
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.prefix_tag, prefix_tag);
+    assert_eq!(decoded.slab_sha512, slab_sha512);
+    assert_eq!(decoded, prefix);
+
+    for i in 0..16 {
+        let mut mutated = wire;
+        mutated[0x30 + i] ^= 0x55;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated prefix_tag must decode");
+        let mut expected_tag = prefix_tag;
+        expected_tag[i] ^= 0x55;
+        assert_eq!(dec.prefix_tag, expected_tag);
+        assert_eq!(dec.aead_iv, prefix.aead_iv);
+        assert_eq!(dec.slab_sha512, slab_sha512);
+        assert_eq!(dec.lease_nonce, prefix.lease_nonce);
+    }
+
+    for i in 0..64 {
+        let mut mutated = wire;
+        mutated[0x40 + i] ^= 0xA5;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated slab_sha512 must decode");
+        let mut expected_slab = slab_sha512;
+        expected_slab[i] ^= 0xA5;
+        assert_eq!(dec.slab_sha512, expected_slab);
+        assert_eq!(dec.prefix_tag, prefix_tag);
+        assert_eq!(dec.aead_iv, prefix.aead_iv);
+        assert_eq!(dec.lease_nonce, prefix.lease_nonce);
+    }
+}

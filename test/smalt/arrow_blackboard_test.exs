@@ -569,4 +569,19 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "abs_diff_u64/2" do
+    test "returns the absolute difference of two u64 values" do
+      for {a, b, expected} <- [
+            {0, 0, 0},
+            {10, 3, 7},
+            {3, 10, 7},
+            {0, 0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF},
+            {0xFFFF_FFFF_FFFF_FFFF, 0, 0xFFFF_FFFF_FFFF_FFFF},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF, 0}
+          ] do
+        assert ArrowBlackboard.abs_diff_u64(a, b) == expected
+      end
+    end
+  end
 end

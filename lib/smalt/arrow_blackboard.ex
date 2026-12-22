@@ -383,6 +383,17 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless unsigned absolute difference of two `u64`-masked integers.
+
+  Returns `|band(a, @u64_max) - band(b, @u64_max)|`.
+  Matches `ArrowBbCore.abs_diff_u64/2`.
+  """
+  @spec abs_diff_u64(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def abs_diff_u64(a, b) when is_integer(a) and is_integer(b) do
+    saturating_sub_u64(a, b) + saturating_sub_u64(b, a)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
