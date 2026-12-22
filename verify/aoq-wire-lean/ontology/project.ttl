@@ -41,3 +41,19 @@
 <urn:smalt:verify:aoq-wire-lean:module:Audit>
     a lb:Module ;
     lb:moduleName "AoqWire.Audit" .
+
+<urn:smalt:verify:aoq-wire-lean:decl:Bounds.u64Max_eq_pow_sub_one>
+    a lb:AuditedDecl ;
+    lb:declName "AoqWire.Bounds.u64Max_eq_pow_sub_one" .
+
+<urn:smalt:verify:aoq-wire-lean:decl:Bounds.u64AddChecked_overflow_none>
+    a lb:AuditedDecl ;
+    lb:declName "AoqWire.Bounds.u64AddChecked_overflow_none" .
+
+<urn:smalt:verify:aoq-wire-lean:decl:Bounds.u64AddChecked_max_succ_none>
+    a lb:AuditedDecl ;
+    lb:declName "AoqWire.Bounds.u64AddChecked_max_succ_none" .
+
+<urn:smalt:verify:aoq-wire-lean:decl:Bounds.u64AddChecked_sound>
+    a lb:AuditedDecl ;
+    lb:declName "AoqWire.Bounds.u64AddChecked_sound" .

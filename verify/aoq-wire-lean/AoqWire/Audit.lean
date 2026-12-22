@@ -1,3 +1,4 @@
+import ChatmanCore.Audit
 import AoqWire.Header
 import AoqWire.Codec
 import AoqWire.CalVer
@@ -8,8 +9,7 @@ import AoqWire.Bounds
 
 namespace AoqWire.Audit
 
-def standardAxioms : List String :=
-  ["propext", "Classical.choice", "Quot.sound"]
+abbrev standardAxioms : List String := ChatmanCore.Audit.standardAxioms
 
 inductive AuditError where
   | fuelExhausted (remaining : Nat)

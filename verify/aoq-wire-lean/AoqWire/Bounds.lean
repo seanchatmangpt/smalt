@@ -1,3 +1,5 @@
+import ChatmanCore.Bounds
+
 namespace AoqWire.Bounds
 
 /-- Deferred cold-flight byte count under `initcwnd=10`. -/
@@ -30,33 +32,26 @@ theorem ws4_header_overhead_eq :
     ws4FrameCount * ws4HeaderBytes = 49344 :=
   rfl
 
-/-- Maximum value of an unsigned 64-bit integer (`2^64 - 1`). -/
-def u64Max : Nat := 18446744073709551615
+/-- Maximum value of an unsigned 64-bit integer (`2^64 - 1`), reused from `ChatmanCore.Bounds`. -/
+abbrev u64Max : Nat := ChatmanCore.Bounds.u64Max
 
 theorem u64Max_eq_pow_sub_one : u64Max = 2 ^ 64 - 1 :=
-  rfl
+  ChatmanCore.Bounds.u64Max_eq_pow_sub_one
 
-/-- Overflow-checked `u64` addition. -/
-def u64AddChecked (a b : Nat) : Option Nat :=
-  if a + b ≤ u64Max then some (a + b) else none
+/-- Overflow-checked `u64` addition, reused from `ChatmanCore.Bounds`. -/
+abbrev u64AddChecked (a b : Nat) : Option Nat :=
+  ChatmanCore.Bounds.u64AddChecked a b
 
 theorem u64AddChecked_overflow_none {a b : Nat} (h : u64Max < a + b) :
-    u64AddChecked a b = none := by
-  unfold u64AddChecked
-  have hle : ¬ (a + b ≤ u64Max) := Nat.not_le_of_gt h
-  simp [hle]
+    u64AddChecked a b = none :=
+  ChatmanCore.Bounds.u64AddChecked_overflow_none a b h
 
 theorem u64AddChecked_max_succ_none :
     u64AddChecked u64Max 1 = none := by
   decide
 
 theorem u64AddChecked_sound {a b c : Nat} (h : u64AddChecked a b = some c) :
-    c = a + b ∧ c ≤ u64Max := by
-  unfold u64AddChecked at h
-  split at h
-  · rename_i hle
-    injection h with hc
-    exact ⟨hc.symm, hc ▸ hle⟩
-  · cases h
+    c = a + b ∧ c ≤ u64Max :=
+  ChatmanCore.Bounds.u64AddChecked_sound a b c h
 
 end AoqWire.Bounds
