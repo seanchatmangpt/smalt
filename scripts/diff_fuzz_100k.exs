@@ -119,7 +119,7 @@ defmodule Smalt.Scripts.DiffFuzz100k do
       actual = Wire261221.decode(mutant)
 
       case {expected, actual} do
-        {{:error, reason}, {:error, ^reason}} ->
+        {{:error, reason}, {:error, reason}} ->
           {ref_acc + 1, dis_acc, st2}
 
         _ ->
@@ -175,7 +175,7 @@ defmodule Smalt.Scripts.DiffFuzz100k do
     {r2, st2} = next_u64(st1)
 
     mutant =
-      case rem(idx, 7) do
+      case rem(idx, 8) do
         0 ->
           if rem(r2, 5) == 0 do
             frame <> :binary.copy(<<0xAA>>, 1 + rem(r1, 8))
@@ -219,6 +219,9 @@ defmodule Smalt.Scripts.DiffFuzz100k do
           pos = 32 + rem(r1, 4)
           bad_byte = elem(@bad_gleif_bytes, rem(r2, tuple_size(@bad_gleif_bytes)))
           put_bytes(frame, pos, <<bad_byte>>)
+
+        7 ->
+          put_bytes(frame, 24, <<0x0016::big-unsigned-integer-size(16)>>)
       end
 
     {mutant, st2}

@@ -1,0 +1,252 @@
+use aoq_wire::{
+    AoqPrefix, WireError, AOQ_CALVER_BCD, AOQ_MAGIC, AOQ_MAX_PAYLOAD, AOQ_PREFIX_LEN,
+    FLAG_KNOWN_MASK, PROFILE_CNSA2_NSS, PROFILE_EU_NATO_HYBRID,
+};
+
+fn seq_array<const N: usize>(start: u8) -> [u8; N] {
+    let mut out = [0u8; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = start.wrapping_add(i as u8);
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn encode_exact_be_offsets_0x00_to_0xc0() {
+    assert_eq!(AOQ_PREFIX_LEN, 0xC0);
+
+    let aead_iv = seq_array::<12>(0x30);
+    let prefix_tag = seq_array::<16>(0x40);
+    let slab_sha512 = seq_array::<64>(0x60);
+    let lease_nonce = seq_array::<32>(0xA0);
+    let label_binding = seq_array::<32>(0xC0);
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_EU_NATO_HYBRID,
+        flags: 0x000A,
+        gleif_elf: *b"9XYZ",
+        payload_len: 0x0000_ABCD,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv,
+        prefix_tag,
+        slab_sha512,
+        lease_nonce,
+        label_binding,
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x00..0x04], &AOQ_MAGIC);
+    assert_eq!(&wire[0x04..0x08], &[0x26, 0x12, 0x21, 0x00]);
+    assert_eq!(
+        &wire[0x08..0x10],
+        &[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
+    );
+    assert_eq!(
+        &wire[0x10..0x18],
+        &[0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]
+    );
+    assert_eq!(&wire[0x18..0x1A], &[0x00, 0x15]);
+    assert_eq!(&wire[0x1A..0x1C], &[0x00, 0x0A]);
+    assert_eq!(&wire[0x1C..0x20], &[0x00, 0x00, 0xAB, 0xCD]);
+    assert_eq!(&wire[0x20..0x24], b"9XYZ");
+    assert_eq!(&wire[0x24..0x30], &aead_iv);
+    assert_eq!(&wire[0x30..0x40], &prefix_tag);
+    assert_eq!(&wire[0x40..0x80], &slab_sha512);
+    assert_eq!(&wire[0x80..0xA0], &lease_nonce);
+    assert_eq!(&wire[0xA0..0xC0], &label_binding);
+
+    let mut expected = [0u8; 0xC0];
+    expected[0x00..0x04].copy_from_slice(b"AOQ\0");
+    expected[0x04..0x08].copy_from_slice(&AOQ_CALVER_BCD.to_be_bytes());
+    expected[0x08..0x10].copy_from_slice(&0x0102_0304_0506_0708u64.to_be_bytes());
+    expected[0x10..0x18].copy_from_slice(&0x1112_1314_1516_1718u64.to_be_bytes());
+    expected[0x18..0x1A].copy_from_slice(&0x0015u16.to_be_bytes());
+    expected[0x1A..0x1C].copy_from_slice(&0x000Au16.to_be_bytes());
+    expected[0x1C..0x20].copy_from_slice(&0x0000_ABCDu32.to_be_bytes());
+    expected[0x20..0x24].copy_from_slice(b"9XYZ");
+    expected[0x24..0x30].copy_from_slice(&aead_iv);
+    expected[0x30..0x40].copy_from_slice(&prefix_tag);
+    expected[0x40..0x80].copy_from_slice(&slab_sha512);
+    expected[0x80..0xA0].copy_from_slice(&lease_nonce);
+    expected[0xA0..0xC0].copy_from_slice(&label_binding);
+    assert_eq!(wire, expected);
+
+    assert_eq!(AoqPrefix::decode(&wire), Ok(prefix));
+}
+
+#[test]
+fn decode_exact_be_offsets_and_field_isolation() {
+    let mut raw = [0u8; 0xC0];
+    raw[0x00..0x04].copy_from_slice(b"AOQ\0");
+    raw[0x04..0x08].copy_from_slice(&[0x26, 0x12, 0x21, 0x00]);
+    raw[0x08..0x10].copy_from_slice(&[0x80, 0x70, 0x60, 0x50, 0x40, 0x30, 0x20, 0x10]);
+    raw[0x10..0x18].copy_from_slice(&[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10]);
+    raw[0x18..0x1A].copy_from_slice(&[0x00, 0x14]);
+    raw[0x1A..0x1C].copy_from_slice(&[0x00, 0x0D]);
+    raw[0x1C..0x20].copy_from_slice(&[0x00, 0x00, 0x12, 0x34]);
+    raw[0x20..0x24].copy_from_slice(b"US01");
+    let aead_iv = seq_array::<12>(0x01);
+    let prefix_tag = seq_array::<16>(0x21);
+    let slab_sha512 = seq_array::<64>(0x41);
+    let lease_nonce = seq_array::<32>(0x81);
+    let label_binding = seq_array::<32>(0xD0);
+    raw[0x24..0x30].copy_from_slice(&aead_iv);
+    raw[0x30..0x40].copy_from_slice(&prefix_tag);
+    raw[0x40..0x80].copy_from_slice(&slab_sha512);
+    raw[0x80..0xA0].copy_from_slice(&lease_nonce);
+    raw[0xA0..0xC0].copy_from_slice(&label_binding);
+
+    let base = AoqPrefix::decode(&raw).expect("raw 0xC0 BE frame must decode");
+    assert_eq!(base.lease_epoch, 0x8070_6050_4030_2010);
+    assert_eq!(base.frame_seq, 0xFEDC_BA98_7654_3210);
+    assert_eq!(base.profile_id, PROFILE_CNSA2_NSS);
+    assert_eq!(base.flags, 0x000D);
+    assert_eq!(base.payload_len, 0x0000_1234);
+    assert_eq!(base.gleif_elf, *b"US01");
+    assert_eq!(base.aead_iv, aead_iv);
+    assert_eq!(base.prefix_tag, prefix_tag);
+    assert_eq!(base.slab_sha512, slab_sha512);
+    assert_eq!(base.lease_nonce, lease_nonce);
+    assert_eq!(base.label_binding, label_binding);
+
+    // Every byte in 0x08..0x10 maps strictly to lease_epoch in BE order.
+    for offset in 0x08..0x10 {
+        let mut mutated = raw;
+        mutated[offset] ^= 0x01;
+        let dec = AoqPrefix::decode(&mutated).unwrap();
+        let shift = (0x0F - offset) * 8;
+        assert_eq!(dec.lease_epoch, base.lease_epoch ^ (1u64 << shift));
+        assert_eq!(dec.frame_seq, base.frame_seq);
+    }
+
+    // Every byte in 0x10..0x18 maps strictly to frame_seq in BE order.
+    for offset in 0x10..0x18 {
+        let mut mutated = raw;
+        mutated[offset] ^= 0x01;
+        let dec = AoqPrefix::decode(&mutated).unwrap();
+        let shift = (0x17 - offset) * 8;
+        assert_eq!(dec.frame_seq, base.frame_seq ^ (1u64 << shift));
+        assert_eq!(dec.lease_epoch, base.lease_epoch);
+    }
+
+    // 0x18..0x1A maps to profile_id (0x0014 <-> 0x0015).
+    {
+        let mut mutated = raw;
+        mutated[0x19] ^= 0x01;
+        let dec = AoqPrefix::decode(&mutated).unwrap();
+        assert_eq!(dec.profile_id, PROFILE_EU_NATO_HYBRID);
+        assert_eq!(dec.flags, base.flags);
+    }
+
+    // 0x1A..0x1C maps to flags (low nibble within FLAG_KNOWN_MASK).
+    {
+        let mut mutated = raw;
+        mutated[0x1B] ^= 0x02 & (FLAG_KNOWN_MASK as u8);
+        let dec = AoqPrefix::decode(&mutated).unwrap();
+        assert_eq!(dec.flags, base.flags ^ 0x0002);
+        assert_eq!(dec.profile_id, base.profile_id);
+        assert_eq!(dec.payload_len, base.payload_len);
+    }
+
+    // 0x1C..0x20 maps to payload_len in BE order, including max 65_536 at 0x1D.
+    for offset in 0x1E..0x20 {
+        let mut mutated = raw;
+        mutated[offset] ^= 0x01;
+        let dec = AoqPrefix::decode(&mutated).unwrap();
+        let shift = (0x1F - offset) * 8;
+        assert_eq!(dec.payload_len, base.payload_len ^ (1u32 << shift));
+        assert_eq!(dec.flags, base.flags);
+        assert_eq!(dec.gleif_elf, base.gleif_elf);
+    }
+    {
+        let mut max_len = raw;
+        max_len[0x1C..0x20].copy_from_slice(&(AOQ_MAX_PAYLOAD as u32).to_be_bytes());
+        assert_eq!(&max_len[0x1C..0x20], &[0x00, 0x01, 0x00, 0x00]);
+        let dec = AoqPrefix::decode(&max_len).unwrap();
+        assert_eq!(dec.payload_len, 65_536);
+    }
+
+    // 0x20..0x24 maps strictly to gleif_elf.
+    for offset in 0x20..0x24 {
+        let mut mutated = raw;
+        mutated[offset] = b'Z';
+        let dec = AoqPrefix::decode(&mutated).unwrap();
+        let mut expected_elf = base.gleif_elf;
+        expected_elf[offset - 0x20] = b'Z';
+        assert_eq!(dec.gleif_elf, expected_elf);
+        assert_eq!(dec.payload_len, base.payload_len);
+        assert_eq!(dec.aead_iv, base.aead_iv);
+    }
+
+    // 0xA0..0xC0 maps strictly to label_binding.
+    for offset in 0xA0..0xC0 {
+        let mut mutated = raw;
+        mutated[offset] ^= 0x5A;
+        let dec = AoqPrefix::decode(&mut mutated).unwrap();
+        let mut expected_lb = base.label_binding;
+        expected_lb[offset - 0xA0] ^= 0x5A;
+        assert_eq!(dec.label_binding, expected_lb);
+        assert_eq!(dec.lease_nonce, base.lease_nonce);
+    }
+}
+
+#[test]
+fn be_endianness_and_offset_red_witnesses() {
+    let mut raw = [0u8; 0xC0];
+    raw[0x00..0x04].copy_from_slice(&AOQ_MAGIC);
+    raw[0x04..0x08].copy_from_slice(&AOQ_CALVER_BCD.to_be_bytes());
+    raw[0x08..0x10].copy_from_slice(&0x0102_0304_0506_0708u64.to_be_bytes());
+    raw[0x10..0x18].copy_from_slice(&0x1112_1314_1516_1718u64.to_be_bytes());
+    raw[0x18..0x1A].copy_from_slice(&PROFILE_CNSA2_NSS.to_be_bytes());
+    raw[0x1A..0x1C].copy_from_slice(&0x0001u16.to_be_bytes());
+    raw[0x1C..0x20].copy_from_slice(&64u32.to_be_bytes());
+    raw[0x20..0x24].copy_from_slice(b"ABCD");
+
+    // Truncation at 0xBF must fail closed.
+    assert_eq!(AoqPrefix::decode(&raw[..0xBF]), Err(WireError::Truncated));
+
+    // Little-endian calver at 0x04..0x08 must fail closed.
+    let mut le_calver = raw;
+    le_calver[0x04..0x08].copy_from_slice(&AOQ_CALVER_BCD.to_le_bytes());
+    assert_eq!(AoqPrefix::decode(&le_calver), Err(WireError::BadCalver));
+
+    // Little-endian profile_id (0x1400) at 0x18..0x1A must fail closed.
+    let mut le_profile = raw;
+    le_profile[0x18..0x1A].copy_from_slice(&PROFILE_CNSA2_NSS.to_le_bytes());
+    assert_eq!(AoqPrefix::decode(&le_profile), Err(WireError::BadProfile));
+
+    // Little-endian flags (0x0100) at 0x1A..0x1C must fail closed.
+    let mut le_flags = raw;
+    le_flags[0x1A..0x1C].copy_from_slice(&0x0001u16.to_le_bytes());
+    assert_eq!(AoqPrefix::decode(&le_flags), Err(WireError::UnknownFlags));
+
+    // Little-endian payload_len (64 -> 0x4000_0000) at 0x1C..0x20 must fail closed.
+    let mut le_len = raw;
+    le_len[0x1C..0x20].copy_from_slice(&64u32.to_le_bytes());
+    assert_eq!(AoqPrefix::decode(&le_len), Err(WireError::PayloadTooLarge));
+
+    // Little-endian lease_epoch and frame_seq must NOT decode as the BE values.
+    let mut le_counters = raw;
+    le_counters[0x08..0x10].copy_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
+    le_counters[0x10..0x18].copy_from_slice(&0x1112_1314_1516_1718u64.to_le_bytes());
+    let dec = AoqPrefix::decode(&le_counters).unwrap();
+    assert_eq!(dec.lease_epoch, 0x0807_0605_0403_0201);
+    assert_eq!(dec.frame_seq, 0x1817_1615_1413_1211);
+
+    // Every byte of magic (0x00..0x04) and gleif_elf (0x20..0x24) is checked.
+    for offset in 0x00..0x04 {
+        let mut bad_magic = raw;
+        bad_magic[offset] ^= 0xFF;
+        assert_eq!(AoqPrefix::decode(&bad_magic), Err(WireError::BadMagic));
+    }
+    for offset in 0x20..0x24 {
+        let mut bad_elf = raw;
+        bad_elf[offset] = b'a';
+        assert_eq!(AoqPrefix::decode(&bad_elf), Err(WireError::BadGleifElf));
+    }
+}
