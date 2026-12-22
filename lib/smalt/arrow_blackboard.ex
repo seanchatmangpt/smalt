@@ -640,6 +640,26 @@ defmodule Smalt.ArrowBlackboard do
   def parity_u64(v) when is_integer(v), do: band(popcount_u64(v), 1)
 
   @doc """
+  Branchless even-popcount predicate (`1` if popcount is even, else `0`).
+
+  Matches `ArrowBbCore.popcount_even_u64/1`.
+  """
+  @spec popcount_even_u64(non_neg_integer()) :: 0 | 1
+  def popcount_even_u64(v) when is_integer(v), do: bxor(parity_u64(v), 1)
+
+  @doc """
+  Branchless single-bit predicate (returns `@u64_max` iff `popcount(v) == 1`, else `0`).
+
+  Matches `ArrowBbCore.has_single_bit_u64/1`.
+  """
+  @spec has_single_bit_u64(non_neg_integer()) :: non_neg_integer()
+  def has_single_bit_u64(v) when is_integer(v) do
+    d = band(bxor(popcount_u64(v), 1), @u64_max)
+    nz = band(bsr(bor(d, band(-d, @u64_max)), 63), 1)
+    band(nz - 1, @u64_max)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

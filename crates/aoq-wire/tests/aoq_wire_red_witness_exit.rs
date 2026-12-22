@@ -689,3 +689,22 @@ fn red_witness_first_byte_magic_corrupt_rejected() {
         );
     }
 }
+
+#[test]
+fn red_witness_magic_ff_and_mid_nul_rejected() {
+    for magic in [*b"AOQ\xFF", *b"A\x00Q\0"] {
+        let mut wire = canonical_prefix(64);
+        wire[0..4].copy_from_slice(&magic);
+        assert_eq!(&wire[0..4], &magic);
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadMagic),
+            "magic {magic:?} must fail decode with BadMagic"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0xE812,
+            "magic {magic:?} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
