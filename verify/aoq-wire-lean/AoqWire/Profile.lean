@@ -1,3 +1,17 @@
+/-!
+  AoqWire.Profile — Wire compliance profiles `0x0014` (`cnsa2Nss`) and `0x0015` (`euNatoHybrid`).
+
+  NOTE (verified cross-repo divergence on `0x0015`, unresolved):
+  - Here, `allowed .euNatoHybrid .blake3` is `true` (together with `.mlDsa65`, `.mlKem768`, and
+    `.slhDsa`, while `cnsa2Nss` algorithms return `false`), making `0x0014` and `0x0015` strictly
+    disjoint (`theorem profiles_disjoint`).
+  - In `chatman-lean-core/tks/lean/Tks/Profile.lean`, `0x0015` is named `dualHybrid`, sets
+    `allowed .dualHybrid .BLAKE3 = false` (line 71), and proves `blake3_always_forbidden` across
+    all profiles. It also permits `SHA512`, `MLKEM1024`, `MLDSA87`, `LMS`, and `XMSS` alongside
+    `SLHDSA`, `MLDSA65`, and `MLKEM768` (so `0x0014` and `0x0015` are not disjoint there).
+  No theorem or `allowed` match arm is altered by this documentation note.
+-/
+
 namespace AoqWire.Profile
 
 inductive Profile where

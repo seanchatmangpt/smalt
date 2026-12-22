@@ -369,7 +369,7 @@ defmodule Smalt.Storage.AODTest do
       assert {:error, :truncated} = AOD.identify_format(binary_part(envelope, 0, 415))
       assert {:error, :truncated} = AOD.inspect_envelope(binary_part(envelope, 0, 415))
 
-      # Printable 4-byte ASCII run refused even when BLAKE3 digest & seal are recomputed!
+      # Printable 4-byte ASCII run refused even when legacy 0x9F1AC401 digest & seal are recomputed!
       ascii_envelope = build_ascii_tainted_affidavit_envelope()
       assert {:error, :printable_ascii_run} = AOD.identify_format(ascii_envelope)
       assert {:error, :printable_ascii_run} = AOD.inspect_envelope(ascii_envelope)
@@ -446,7 +446,7 @@ defmodule Smalt.Storage.AODTest do
     end
   end
 
-  # --- Helpers for constructing valid 0x9F1AC401 envelopes using real BLAKE3 ---
+  # --- Helpers for legacy FMAM 0x9F1AC401 envelope fixtures (note: still calls Smalt.Posh.Blake3.digest/1 to match lib/smalt/storage/aod.ex; not SHA-512 ABI v2) ---
 
   defp build_valid_affidavit_envelope(0) do
     ontology_hash = :binary.copy(<<0x81>>, 32)
@@ -510,7 +510,7 @@ defmodule Smalt.Storage.AODTest do
   end
 
   defp build_ascii_tainted_affidavit_envelope do
-    # Embed "TEST" inside ontology_hash while still sealing with real BLAKE3
+    # Embed "TEST" inside ontology_hash while still sealing with legacy 0x9F1AC401 digest (Smalt.Posh.Blake3.digest/1)
     ontology_hash = <<"TEST", :binary.copy(<<0x81>>, 28)::binary>>
     lease_nullifier = :binary.copy(<<0x82>>, 32)
     folded_receipt = :binary.copy(<<0x83>>, 32)
