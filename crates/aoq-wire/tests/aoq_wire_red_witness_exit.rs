@@ -597,3 +597,19 @@ fn red_witness_validate_header_ct_payload_len_boundaries() {
         );
     }
 }
+
+#[test]
+fn red_witness_validate_header_ct_all_zero_and_all_ff_refused() {
+    let zeros = [0u8; AOQ_PREFIX_LEN];
+    assert_eq!(
+        aoq_wire::validate_header_ct(&zeros),
+        0xE812,
+        "validate_header_ct must refuse all-zero prefix"
+    );
+    let ones = [0xFFu8; AOQ_PREFIX_LEN];
+    assert_eq!(
+        aoq_wire::validate_header_ct(&ones),
+        0xE812,
+        "validate_header_ct must refuse all-0xFF prefix"
+    );
+}

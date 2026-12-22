@@ -1112,3 +1112,89 @@ fn encode_decode_preserves_frame_seq_and_profile_id() {
         assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadProfile));
     }
 }
+
+#[test]
+fn encode_is_deterministic_and_full_192b_layout_exact() {
+    assert_eq!(AOQ_PREFIX_LEN, 192);
+
+    let fixtures = [
+        (
+            PROFILE_CNSA2_NSS,
+            0x0000u16,
+            *b"0000",
+            0u32,
+            0u64,
+            0u64,
+            0x01u8,
+        ),
+        (
+            PROFILE_EU_NATO_HYBRID,
+            FLAG_KNOWN_MASK,
+            *b"US01",
+            1_024u32,
+            0x0102_0304_0506_0708u64,
+            0x1112_1314_1516_1718u64,
+            0x20u8,
+        ),
+        (
+            PROFILE_CNSA2_NSS,
+            0x0005u16,
+            *b"9XYZ",
+            AOQ_MAX_PAYLOAD as u32,
+            u64::MAX,
+            u64::MAX - 1,
+            0x80u8,
+        ),
+    ];
+
+    for (profile_id, flags, gleif_elf, payload_len, lease_epoch, frame_seq, seed) in fixtures {
+        let aead_iv = seq_array::<12>(seed);
+        let prefix_tag = seq_array::<16>(seed.wrapping_add(12));
+        let slab_sha512 = seq_array::<64>(seed.wrapping_add(28));
+        let lease_nonce = seq_array::<32>(seed.wrapping_add(92));
+        let label_binding = seq_array::<32>(seed.wrapping_add(124));
+
+        let prefix = AoqPrefix {
+            profile_id,
+            flags,
+            gleif_elf,
+            payload_len,
+            lease_epoch,
+            frame_seq,
+            aead_iv,
+            prefix_tag,
+            slab_sha512,
+            lease_nonce,
+            label_binding,
+        };
+
+        let mut wire_a = [0xAAu8; AOQ_PREFIX_LEN];
+        let mut wire_b = [0x55u8; AOQ_PREFIX_LEN];
+        prefix.encode(&mut wire_a).expect("first encode must succeed");
+        prefix.encode(&mut wire_b).expect("second encode must succeed");
+
+        assert_eq!(wire_a, wire_b);
+        assert_eq!(aoq_wire::validate_header_ct(&wire_a), 0);
+
+        let mut expected = [0u8; 192];
+        expected[0x00..0x04].copy_from_slice(&AOQ_MAGIC);
+        expected[0x04..0x08].copy_from_slice(&AOQ_CALVER_BCD.to_be_bytes());
+        expected[0x08..0x10].copy_from_slice(&lease_epoch.to_be_bytes());
+        expected[0x10..0x18].copy_from_slice(&frame_seq.to_be_bytes());
+        expected[0x18..0x1A].copy_from_slice(&profile_id.to_be_bytes());
+        expected[0x1A..0x1C].copy_from_slice(&flags.to_be_bytes());
+        expected[0x1C..0x20].copy_from_slice(&payload_len.to_be_bytes());
+        expected[0x20..0x24].copy_from_slice(&gleif_elf);
+        expected[0x24..0x30].copy_from_slice(&aead_iv);
+        expected[0x30..0x40].copy_from_slice(&prefix_tag);
+        expected[0x40..0x80].copy_from_slice(&slab_sha512);
+        expected[0x80..0xA0].copy_from_slice(&lease_nonce);
+        expected[0xA0..0xC0].copy_from_slice(&label_binding);
+        assert_eq!(wire_a, expected);
+
+        let decoded_a = AoqPrefix::decode(&wire_a).expect("first decode must succeed");
+        let decoded_b = AoqPrefix::decode(&wire_b).expect("second decode must succeed");
+        assert_eq!(decoded_a, decoded_b);
+        assert_eq!(decoded_a, prefix);
+    }
+}

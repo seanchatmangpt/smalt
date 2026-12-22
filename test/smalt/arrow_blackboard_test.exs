@@ -794,4 +794,65 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "rotl_u64/2 and rotr_u64/2" do
+    test "rotl_u64/2 rotates u64 values left for n = 0, 1, 4, 8, 63, 64" do
+      pattern = 0x0123_4567_89AB_CDEF
+
+      for {value, n, expected} <- [
+            {pattern, 0, 0x0123_4567_89AB_CDEF},
+            {pattern, 1, 0x0246_8ACF_1357_9BDE},
+            {pattern, 4, 0x1234_5678_9ABC_DEF0},
+            {pattern, 8, 0x2345_6789_ABCD_EF01},
+            {pattern, 63, 0x8091_A2B3_C4D5_E6F7},
+            # n = 64 wraps mod 64 to 0
+            {pattern, 64, 0x0123_4567_89AB_CDEF},
+            {1, 0, 0x0000_0000_0000_0001},
+            {1, 1, 0x0000_0000_0000_0002},
+            {1, 4, 0x0000_0000_0000_0010},
+            {1, 8, 0x0000_0000_0000_0100},
+            {1, 63, 0x8000_0000_0000_0000},
+            {1, 64, 0x0000_0000_0000_0001}
+          ] do
+        assert ArrowBlackboard.rotl_u64(value, n) == expected
+      end
+    end
+
+    test "rotr_u64/2 rotates u64 values right for n = 0, 1, 4, 8, 63, 64" do
+      pattern = 0x0123_4567_89AB_CDEF
+
+      for {value, n, expected} <- [
+            {pattern, 0, 0x0123_4567_89AB_CDEF},
+            {pattern, 1, 0x8091_A2B3_C4D5_E6F7},
+            {pattern, 4, 0xF012_3456_789A_BCDE},
+            {pattern, 8, 0xEF01_2345_6789_ABCD},
+            {pattern, 63, 0x0246_8ACF_1357_9BDE},
+            # n = 64 wraps mod 64 to 0
+            {pattern, 64, 0x0123_4567_89AB_CDEF},
+            {0x8000_0000_0000_0000, 0, 0x8000_0000_0000_0000},
+            {0x8000_0000_0000_0000, 1, 0x4000_0000_0000_0000},
+            {0x8000_0000_0000_0000, 4, 0x0800_0000_0000_0000},
+            {0x8000_0000_0000_0000, 8, 0x0080_0000_0000_0000},
+            {0x8000_0000_0000_0000, 63, 0x0000_0000_0000_0001},
+            {0x8000_0000_0000_0000, 64, 0x8000_0000_0000_0000}
+          ] do
+        assert ArrowBlackboard.rotr_u64(value, n) == expected
+      end
+    end
+
+    test "rotl_u64/2 and rotr_u64/2 round-trip for n = 0, 1, 4, 8, 63, 64" do
+      values = [
+        0,
+        1,
+        0x8000_0000_0000_0000,
+        0x0123_4567_89AB_CDEF,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values, n <- [0, 1, 4, 8, 63, 64] do
+        assert ArrowBlackboard.rotr_u64(ArrowBlackboard.rotl_u64(x, n), n) == x
+        assert ArrowBlackboard.rotl_u64(ArrowBlackboard.rotr_u64(x, n), n) == x
+      end
+    end
+  end
 end

@@ -504,6 +504,30 @@ defmodule Smalt.ArrowBlackboard do
     do: band(bsr(band(v, @u64_max), band(bit, 63)), 1)
 
   @doc """
+  Branchless 64-bit rotate left by `n & 63`.
+
+  Matches `ArrowBbCore.rotl_u64/2`.
+  """
+  @spec rotl_u64(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def rotl_u64(v, n) when is_integer(v) and is_integer(n) do
+    v = band(v, @u64_max)
+    k = band(n, 63)
+    band(bor(v <<< k, bsr(v, band(64 - k, 63))), @u64_max)
+  end
+
+  @doc """
+  Branchless 64-bit rotate right by `n & 63`.
+
+  Matches `ArrowBbCore.rotr_u64/2`.
+  """
+  @spec rotr_u64(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def rotr_u64(v, n) when is_integer(v) and is_integer(n) do
+    v = band(v, @u64_max)
+    k = band(n, 63)
+    band(bor(bsr(v, k), v <<< band(64 - k, 63)), @u64_max)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
