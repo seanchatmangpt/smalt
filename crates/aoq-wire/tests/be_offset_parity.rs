@@ -945,3 +945,45 @@ fn encode_decode_preserves_payload_len_and_gleif_elf() {
         assert_eq!(AoqPrefix::decode(&bad), Err(WireError::BadGleifElf));
     }
 }
+
+#[test]
+fn encode_decode_preserves_magic_and_calver() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0005,
+        gleif_elf: *b"ABCD",
+        payload_len: 0x0000_1234,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x00..0x04], &AOQ_MAGIC);
+    assert_eq!(&wire[0x00..0x04], b"AOQ\0");
+    assert_eq!(&wire[0x04..0x08], &AOQ_CALVER_BCD.to_be_bytes());
+    assert_eq!(&wire[0x04..0x08], &[0x26, 0x12, 0x21, 0x00]);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded, prefix);
+
+    // 0x00..0x04: every byte of magic is checked; single-byte XOR fails closed.
+    for offset in 0x00..0x04 {
+        let mut mutated = wire;
+        mutated[offset] ^= 0x55;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadMagic));
+    }
+
+    // 0x04..0x08: every byte of calver (BE) is checked; single-byte XOR fails closed.
+    for offset in 0x04..0x08 {
+        let mut mutated = wire;
+        mutated[offset] ^= 0xA5;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadCalver));
+    }
+}

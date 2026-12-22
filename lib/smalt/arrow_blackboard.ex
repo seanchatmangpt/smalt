@@ -452,6 +452,22 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless clear of the lowest set bit (`v & (v - 1)` masked to `u64`).
+
+  Matches `ArrowBbCore.clear_lsb_u64/1`.
+  """
+  @spec clear_lsb_u64(non_neg_integer()) :: non_neg_integer()
+  def clear_lsb_u64(v) when is_integer(v), do: band(band(v, @u64_max), band(v - 1, @u64_max))
+
+  @doc """
+  Branchless isolation of the lowest set bit (`v & (-v)` masked to `u64`).
+
+  Matches `ArrowBbCore.isolate_lsb_u64/1`.
+  """
+  @spec isolate_lsb_u64(non_neg_integer()) :: non_neg_integer()
+  def isolate_lsb_u64(v) when is_integer(v), do: band(band(v, @u64_max), band(-v, @u64_max))
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

@@ -496,3 +496,34 @@ fn red_witness_payload_len_over_max_each_byte_refused() {
         }
     }
 }
+
+#[test]
+fn red_witness_zero_payload_round_trips_and_max_plus_one_refused() {
+    let zero = canonical_prefix(0);
+    let decoded = AoqPrefix::decode(&zero).expect("decode zero-payload prefix");
+    assert_eq!(decoded.payload_len, 0);
+    assert_eq!(aoq_wire::validate_header_ct(&zero), 0);
+
+    let over_len = AOQ_MAX_PAYLOAD as u32 + 1;
+    let mut over_prefix = decoded;
+    over_prefix.payload_len = over_len;
+    let mut out = [0u8; AOQ_PREFIX_LEN];
+    assert_eq!(
+        over_prefix.encode(&mut out),
+        Err(WireError::PayloadTooLarge),
+        "encode with payload_len={over_len} must fail with PayloadTooLarge"
+    );
+
+    let mut over_buf = zero;
+    over_buf[28..32].copy_from_slice(&over_len.to_be_bytes());
+    assert_eq!(
+        AoqPrefix::decode(&over_buf),
+        Err(WireError::PayloadTooLarge),
+        "decode with payload_len={over_len} must fail with PayloadTooLarge"
+    );
+    assert_eq!(
+        aoq_wire::validate_header_ct(&over_buf),
+        0xE812,
+        "validate_header_ct with payload_len={over_len} must return 0xE812"
+    );
+}

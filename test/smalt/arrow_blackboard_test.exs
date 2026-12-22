@@ -676,4 +676,36 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "clear_lsb_u64/1 and isolate_lsb_u64/1" do
+    test "clear_lsb_u64/1 clears the lowest set bit of u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0},
+            {6, 4},
+            {8, 0},
+            {12, 8},
+            {64, 0},
+            {128, 0},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFE}
+          ] do
+        assert ArrowBlackboard.clear_lsb_u64(input) == expected
+      end
+    end
+
+    test "isolate_lsb_u64/1 isolates the lowest set bit of u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 1},
+            {6, 2},
+            {8, 8},
+            {12, 4},
+            {64, 64},
+            {128, 128},
+            {0xFFFF_FFFF_FFFF_FFFF, 1}
+          ] do
+        assert ArrowBlackboard.isolate_lsb_u64(input) == expected
+      end
+    end
+  end
 end
