@@ -250,3 +250,53 @@ fn be_endianness_and_offset_red_witnesses() {
         assert_eq!(AoqPrefix::decode(&bad_elf), Err(WireError::BadGleifElf));
     }
 }
+
+#[test]
+fn validate_header_ct_accepts_valid_and_refuses_bad_fields() {
+    let mut raw = [0u8; AOQ_PREFIX_LEN];
+    raw[0x00..0x04].copy_from_slice(&AOQ_MAGIC);
+    raw[0x04..0x08].copy_from_slice(&AOQ_CALVER_BCD.to_be_bytes());
+    raw[0x08..0x10].copy_from_slice(&0x0102_0304_0506_0708u64.to_be_bytes());
+    raw[0x10..0x18].copy_from_slice(&0x1112_1314_1516_1718u64.to_be_bytes());
+    raw[0x18..0x1A].copy_from_slice(&PROFILE_CNSA2_NSS.to_be_bytes());
+    raw[0x1A..0x1C].copy_from_slice(&FLAG_KNOWN_MASK.to_be_bytes());
+    raw[0x1C..0x20].copy_from_slice(&(AOQ_MAX_PAYLOAD as u32).to_be_bytes());
+    raw[0x20..0x24].copy_from_slice(b"US01");
+
+    // Valid 0x0014 (cnsa2-nss) and 0x0015 (eu-nato-hybrid) prefixes return 0.
+    assert_eq!(aoq_wire::validate_header_ct(&raw), 0);
+
+    let mut hybrid = raw;
+    hybrid[0x18..0x1A].copy_from_slice(&PROFILE_EU_NATO_HYBRID.to_be_bytes());
+    assert_eq!(aoq_wire::validate_header_ct(&hybrid), 0);
+
+    // Bad magic.
+    let mut bad_magic = raw;
+    bad_magic[0x00] = b'X';
+    assert_eq!(aoq_wire::validate_header_ct(&bad_magic), 0xE812);
+
+    // Bad calver.
+    let mut bad_calver = raw;
+    bad_calver[0x04..0x08].copy_from_slice(&0x2612_2000u32.to_be_bytes());
+    assert_eq!(aoq_wire::validate_header_ct(&bad_calver), 0xE812);
+
+    // Unsupported profile 0x0016.
+    let mut bad_profile = raw;
+    bad_profile[0x18..0x1A].copy_from_slice(&0x0016u16.to_be_bytes());
+    assert_eq!(aoq_wire::validate_header_ct(&bad_profile), 0xE812);
+
+    // Unknown flag 0x0010.
+    let mut bad_flag = raw;
+    bad_flag[0x1A..0x1C].copy_from_slice(&0x0010u16.to_be_bytes());
+    assert_eq!(aoq_wire::validate_header_ct(&bad_flag), 0xE812);
+
+    // Oversize payload_len = 65_537.
+    let mut bad_len = raw;
+    bad_len[0x1C..0x20].copy_from_slice(&65_537u32.to_be_bytes());
+    assert_eq!(aoq_wire::validate_header_ct(&bad_len), 0xE812);
+
+    // Lowercase gleif_elf.
+    let mut bad_elf = raw;
+    bad_elf[0x20..0x24].copy_from_slice(b"us01");
+    assert_eq!(aoq_wire::validate_header_ct(&bad_elf), 0xE812);
+}

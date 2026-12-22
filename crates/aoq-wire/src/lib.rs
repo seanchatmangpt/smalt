@@ -18,6 +18,8 @@
 //! - `0x80..0xA0` `lease_nonce`   `[u8; 32]`
 //! - `0xA0..0xC0` `label_binding` `[u8; 32]`
 
+use core::hint::black_box;
+
 pub const AOQ_MAGIC: [u8; 4] = *b"AOQ\0";
 pub const AOQ_CALVER_BCD: u32 = 0x2612_2100;
 pub const AOQ_PREFIX_LEN: usize = 192;
@@ -167,6 +169,82 @@ impl AoqPrefix {
     }
 }
 
+/// Branchless, constant-time fixed-size header validator.
+///
+/// Returns `0` when all header fields are valid and `0xE812` on any invalid
+/// `magic`, `calver`, `profile_id`, `flags`, `payload_len`, or `gleif_elf`.
+#[inline(never)]
+pub fn validate_header_ct(bytes: &[u8; AOQ_PREFIX_LEN]) -> u32 {
+    let magic_diff = (black_box(bytes[0] ^ AOQ_MAGIC[0]) as u32)
+        | (black_box(bytes[1] ^ AOQ_MAGIC[1]) as u32)
+        | (black_box(bytes[2] ^ AOQ_MAGIC[2]) as u32)
+        | (black_box(bytes[3] ^ AOQ_MAGIC[3]) as u32);
+    let bad_magic = (magic_diff | magic_diff.wrapping_neg()) >> 31;
+
+    let calver = u32::from_be_bytes([
+        black_box(bytes[4]),
+        black_box(bytes[5]),
+        black_box(bytes[6]),
+        black_box(bytes[7]),
+    ]);
+    let calver_diff = calver ^ AOQ_CALVER_BCD;
+    let bad_calver = (calver_diff | calver_diff.wrapping_neg()) >> 31;
+
+    let profile_id = u16::from_be_bytes([black_box(bytes[24]), black_box(bytes[25])]) as u32;
+    let p0_diff = profile_id ^ (PROFILE_CNSA2_NSS as u32);
+    let p1_diff = profile_id ^ (PROFILE_EU_NATO_HYBRID as u32);
+    let bad_p0 = (p0_diff | p0_diff.wrapping_neg()) >> 31;
+    let bad_p1 = (p1_diff | p1_diff.wrapping_neg()) >> 31;
+    let bad_profile = bad_p0 & bad_p1;
+
+    let flags = u16::from_be_bytes([black_box(bytes[26]), black_box(bytes[27])]) as u32;
+    let flags_diff = flags & (!(FLAG_KNOWN_MASK as u32) & 0xFFFF);
+    let bad_flags = (flags_diff | flags_diff.wrapping_neg()) >> 31;
+
+    let payload_len = u32::from_be_bytes([
+        black_box(bytes[28]),
+        black_box(bytes[29]),
+        black_box(bytes[30]),
+        black_box(bytes[31]),
+    ]);
+    let bad_payload = ((AOQ_MAX_PAYLOAD as u64).wrapping_sub(payload_len as u64) >> 63) as u32;
+
+    let elf_b0 = black_box(bytes[32]) as u32;
+    let elf_b1 = black_box(bytes[33]) as u32;
+    let elf_b2 = black_box(bytes[34]) as u32;
+    let elf_b3 = black_box(bytes[35]) as u32;
+
+    let bad_elf_b0 = (((!(elf_b0.wrapping_sub(b'A' as u32) >> 31))
+        & (!((b'Z' as u32).wrapping_sub(elf_b0) >> 31)))
+        | ((!(elf_b0.wrapping_sub(b'0' as u32) >> 31))
+            & (!((b'9' as u32).wrapping_sub(elf_b0) >> 31))))
+        & 1
+        ^ 1;
+    let bad_elf_b1 = (((!(elf_b1.wrapping_sub(b'A' as u32) >> 31))
+        & (!((b'Z' as u32).wrapping_sub(elf_b1) >> 31)))
+        | ((!(elf_b1.wrapping_sub(b'0' as u32) >> 31))
+            & (!((b'9' as u32).wrapping_sub(elf_b1) >> 31))))
+        & 1
+        ^ 1;
+    let bad_elf_b2 = (((!(elf_b2.wrapping_sub(b'A' as u32) >> 31))
+        & (!((b'Z' as u32).wrapping_sub(elf_b2) >> 31)))
+        | ((!(elf_b2.wrapping_sub(b'0' as u32) >> 31))
+            & (!((b'9' as u32).wrapping_sub(elf_b2) >> 31))))
+        & 1
+        ^ 1;
+    let bad_elf_b3 = (((!(elf_b3.wrapping_sub(b'A' as u32) >> 31))
+        & (!((b'Z' as u32).wrapping_sub(elf_b3) >> 31)))
+        | ((!(elf_b3.wrapping_sub(b'0' as u32) >> 31))
+            & (!((b'9' as u32).wrapping_sub(elf_b3) >> 31))))
+        & 1
+        ^ 1;
+    let bad_elf = bad_elf_b0 | bad_elf_b1 | bad_elf_b2 | bad_elf_b3;
+
+    let bad = black_box(bad_magic | bad_calver | bad_profile | bad_flags | bad_payload | bad_elf);
+    let mask = bad.wrapping_neg();
+    black_box(mask & 0xE812)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +292,52 @@ mod tests {
         let mut bad = buf;
         bad[28..32].copy_from_slice(&(65_537u32).to_be_bytes());
         assert_eq!(AoqPrefix::decode(&bad), Err(WireError::PayloadTooLarge));
+    }
+
+    #[test]
+    fn validate_header_ct_accepts_valid_and_rejects_tamper() {
+        let mut buf = [0u8; AOQ_PREFIX_LEN];
+        sample().encode(&mut buf).unwrap();
+        assert_eq!(validate_header_ct(&buf), 0);
+
+        let mut p_eu = sample();
+        p_eu.profile_id = PROFILE_EU_NATO_HYBRID;
+        p_eu.flags = FLAG_KNOWN_MASK;
+        p_eu.gleif_elf = *b"0Z9A";
+        p_eu.payload_len = AOQ_MAX_PAYLOAD as u32;
+        p_eu.encode(&mut buf).unwrap();
+        assert_eq!(validate_header_ct(&buf), 0);
+
+        let mut bad = buf;
+        bad[0] = b'X';
+        assert_eq!(validate_header_ct(&bad), 0xE812);
+
+        let mut bad = buf;
+        bad[7] = 0x01;
+        assert_eq!(validate_header_ct(&bad), 0xE812);
+
+        let mut bad = buf;
+        bad[25] = 0x16;
+        assert_eq!(validate_header_ct(&bad), 0xE812);
+
+        let mut bad = buf;
+        bad[27] = 0x10;
+        assert_eq!(validate_header_ct(&bad), 0xE812);
+
+        let mut bad = buf;
+        bad[28..32].copy_from_slice(&(65_537u32).to_be_bytes());
+        assert_eq!(validate_header_ct(&bad), 0xE812);
+
+        let mut bad = buf;
+        bad[28..32].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(validate_header_ct(&bad), 0xE812);
+
+        let mut bad = buf;
+        bad[32] = b'a';
+        assert_eq!(validate_header_ct(&bad), 0xE812);
+
+        let mut bad = buf;
+        bad[35] = b'-';
+        assert_eq!(validate_header_ct(&bad), 0xE812);
     }
 }
