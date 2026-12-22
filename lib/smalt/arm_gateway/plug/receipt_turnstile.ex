@@ -1,7 +1,7 @@
 defmodule Smalt.ArmGateway.Plug.ReceiptTurnstile do
   @moduledoc """
   DoD Gate 4: `X-Smalt-Receipt-Turnstile` =
-  BLAKE3("arm.request" || u64BE(ts_ns) || raw body) on every membrane-served
+  SHA-512("arm.request" || u64BE(ts_ns) || raw body) on every membrane-served
   ARM operation. Mounted above `Smalt.Auth.Bearer` (SHIM-COURT X1: moved from
   below `Plug.Parsers`) so pre-membrane rejections — Bearer 401s and
   XArrCert refusals — also carry receipts. The raw body is read INSIDE the
@@ -19,8 +19,8 @@ defmodule Smalt.ArmGateway.Plug.ReceiptTurnstile do
   Parsers raises, the error handler sends without this plug's callback).
 
   Byte contract shared with the Go verifier (`posh/internal/receipt`):
-  op || u64BE(ts_ns) || raw_body — no length prefixes, no separators.
-  Cross-language pinned vector: 0c39d201b2fc87a2171046f1e76f8afc5398263d888381ee9f24cae4cabdb834.
+  op || u64BE(ts_ns) || raw_body — no length prefixes, no separators
+  (128-hex lowercase SHA-512 digest via `Smalt.Posh.Egress.Settlement.digest/3`).
   """
 
   @op "arm.request"

@@ -3,7 +3,7 @@ defmodule Smalt.Posh.Turnstile do
   The S3 turnstile (POSH-002): no unreceipted delta passes.
 
   admit(route, payload, state_root) validates via Admission (let-it-crash task
-  admission), then settles via Settlement into a 32-byte receipt. Typed refusal
+  admission), then settles via Settlement into a 64-byte SHA-512 receipt. Typed refusal
   short-circuits before any settlement — the type signature is the fence:
   an `{:ok, %{delta, receipt}}` exists only for a receipted delta.
   """
@@ -13,9 +13,9 @@ defmodule Smalt.Posh.Turnstile do
   against `state_root`.
 
   Opts: `:timestamp_ns`, `:node_id`, `:log_name`, `:op`, and `:payload_body`
-  (the raw request body, threaded to Settlement for the BLAKE3 digest).
+  (the raw request body, threaded to Settlement for the SHA-512 digest).
 
-      {:ok, %{delta: delta, receipt: <<_::256>>, ...}}
+      {:ok, %{delta: delta, receipt: <<_::512>>, ...}}
       {:refused, :no_admission_policy}
       {:refused, {:shape_violation, details}}
       {:refused, {:admission_crash, reason}}

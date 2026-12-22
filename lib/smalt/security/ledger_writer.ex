@@ -13,10 +13,10 @@ defmodule Smalt.Security.LedgerWriter do
   exiting cannot take the writer down); the name registration race resolves
   with exactly one writer.
 
-  ## Chain generations (v26.11.6 BLAKE3 retarget)
+  ## Chain generations (SHA-512 retarget)
 
   New appends are chain generation 2: the Merkle link digest is
-  `BLAKE3(domain || raw32(prev_root) || seq::u64-BE || raw32(data_hash) ||
+  `SHA-512(domain || raw(prev_root) || seq::u64-BE || raw32(data_hash) ||
   sub_ledger_id)` with domain `SMALT/AOQ-LINK/v2` (see `link_digest/4`).
   Unlike the legacy gen-1 sha256 hex-fold, the gen-2 link binds the sequence
   number and the sub-ledger id into the digest itself, so reordering links
@@ -51,18 +51,17 @@ defmodule Smalt.Security.LedgerWriter do
   """
 
   @doc """
-  Chain-generation-2 Merkle link digest (lowercase hex, 64 chars):
+  Chain-generation-2 Merkle link digest (lowercase hex, 128 chars):
 
-      BLAKE3(domain_utf8 || raw32(prev_root) || seq::u64-big-endian ||
-             raw32(data_hash) || sub_ledger_id)
+      SHA-512(domain_utf8 || raw(prev_root) || seq::u64-big-endian ||
+              raw32(data_hash) || sub_ledger_id)
 
-  with `@link_domain "SMALT/AOQ-LINK/v2"`. `prev_root` and `data_hash` enter
-  as RAW 32-byte decodes of their lowercase-hex wire forms (folding the hex
-  TEXT instead is the canonical mutant class — killed by the shared
-  golden-vector encoding-spec assertions in
-  `test/smalt/security/ledger_writer_blake3_test.exs` and
-  `posh/internal/receipt/chain_link_test.go`). Byte-exact with the posh Go
-  twin over `verification/chain_link_vectors.json`.
+  with `@link_domain "SMALT/AOQ-LINK/v2"`. `prev_root` (32 or 64 bytes) and
+  `data_hash` (32 bytes) enter as RAW decodes of their lowercase-hex wire
+  forms (folding the hex TEXT instead is the canonical mutant class — killed
+  by the shared golden-vector encoding-spec assertions in the ledger writer
+  chain-link tests and `posh/internal/receipt/chain_link_test.go`). Byte-exact
+  with the posh Go twin over `verification/chain_link_vectors.json`.
   """
   @spec link_digest(String.t(), pos_integer(), String.t(), String.t()) ::
           String.t()
@@ -303,7 +302,7 @@ defmodule Smalt.Security.LedgerWriter do
       # so it is deliberately NOT minted qualified — any cross-ledger consumer
       # (semantic projection, tests) must match on {subLedgerId, transactionId}.
     tx_id = "#{seq}.1"
-    # Chain-gen-2 link: BLAKE3 over domain || raw32(prev) || u64BE(seq) ||
+    # Chain-gen-2 link: SHA-512 over domain || raw(prev) || u64BE(seq) ||
     # raw32(data_hash) || sub_ledger_id — binds seq and ledger id into the
     # digest. prev_hash may be a legacy gen-1 sha256 hex root (seam
     # continuity: raw-decoded the same way); data_hash stays sha256.

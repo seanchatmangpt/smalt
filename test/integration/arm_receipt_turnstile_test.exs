@@ -1,7 +1,7 @@
 # DoD Gate 4 integration court — turnstile receipt headers on the ARM gateway.
 #
 # Chicago discipline: real in-process dispatch through Smalt.ArmGateway.Router,
-# real BodyCache raw-body capture, real pure-Elixir BLAKE3 (Settlement.digest/3).
+# real BodyCache raw-body capture, real pure-Elixir SHA-512 (Settlement.digest/3).
 # Falsifier: if the plug is removed from the router pipeline, the header
 # disappears and these tests fail — presence of the header IS the state flip.
 defmodule Smalt.Internal.ArmReceiptTurnstileTest do
@@ -26,7 +26,7 @@ defmodule Smalt.Internal.ArmReceiptTurnstileTest do
     assert ts =~ ~r/^\d+$/
     assert receipt =~ ~r/^[0-9a-f]{64}$/
 
-    # Cross-language byte contract: BLAKE3("arm.request" || u64BE(ts) || body)
+    # Cross-language byte contract: SHA-512("arm.request" || u64BE(ts) || body)
     expected =
       Smalt.Posh.Egress.Settlement.digest("arm.request", String.to_integer(ts), "")
 

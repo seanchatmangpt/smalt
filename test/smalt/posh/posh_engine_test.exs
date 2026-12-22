@@ -70,7 +70,7 @@ defmodule Smalt.Posh.PoshEngineTest do
     assert hex == Base.encode16(result.receipt, case: :lower)
   end
 
-  test "receipt digest is BLAKE3(op || u64BE(ts) || payload_body): fixed cross-language vector", %{
+  test "receipt digest is SHA-512(op || u64BE(ts) || payload_body): fixed cross-language vector", %{
     log: log
   } do
     delta = %{"route" => "arm/read", "payload" => %{"path" => "/x"}}
@@ -127,7 +127,7 @@ defmodule Smalt.Posh.PoshEngineTest do
     assert a.receipt != e.receipt
 
     # Fixed vector: pins the exact cross-language byte string
-    # BLAKE3("arm.request" <> <<1730000000000000000::unsigned-big-integer-size(64)>> <> ~s({"k":"v"}))
+    # SHA-512("arm.request" <> <<1730000000000000000::unsigned-big-integer-size(64)>> <> ~s({"k":"v"}))
     # — byte-identical with the Go lane's pinned digest (no length prefixes,
     # no separators).
     expected =
