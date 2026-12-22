@@ -5,6 +5,22 @@ defmodule Smalt.Aoq.Wire261221 do
 
   Also emits the canonical `0xE607` refusal tuple for `PccfV2` 768 B size
   mismatches (leaving `0xE501` untouched).
+
+  ## Canonical `aoq_wire::AoqPrefix` Field Mapping (`0x08..0xC0`)
+
+  | Offset       | Elixir Field  | `aoq_wire::AoqPrefix` |
+  | ------------ | ------------- | --------------------- |
+  | `0x08..0x10` | `sequence`    | `lease_epoch`         |
+  | `0x10..0x18` | `timestamp`   | `frame_seq`           |
+  | `0x18..0x1A` | `flags`       | `profile_id`          |
+  | `0x1A..0x1C` | `kind`        | `flags`               |
+  | `0x1C..0x20` | `payload_len` | `payload_len`         |
+  | `0x20..0x24` | `tag`         | `gleif_elf`           |
+  | `0x24..0x30` | `nonce`       | `aead_iv`             |
+  | `0x30..0x40` | `session_id`  | `prefix_tag`          |
+  | `0x40..0x80` | `sig_block`   | `slab_sha512`         |
+  | `0x80..0xA0` | `digest_a`    | `lease_nonce`         |
+  | `0xA0..0xC0` | `digest_b`    | `label_binding`       |
   """
 
   @magic <<0x41, 0x4F, 0x51, 0x00>>
