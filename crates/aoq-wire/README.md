@@ -49,3 +49,8 @@ All other `profile_id` values fail closed with `WireError::BadProfile`.
 
 Validated against `chatman-lean-core @ 11c223b` (`71,057`-vector 3-way parity across Lean/Rust/Elixir).
 Open convergence plans for shared wire/kernel alignment are tracked in `affidavit`, `cgap`, `planlaw`, and `graphlaw`.
+
+## Constant-Time Disassembly Gate
+
+- `ct_profile_ok`: verified `0/0/0/0/0` on ARM64 `-O3` (`disasm_ct_gate.py`).
+- `validate_header_ct`: open disassembly gate check (`PARTIAL_ALIVE`, `ga_eligible = false`).
