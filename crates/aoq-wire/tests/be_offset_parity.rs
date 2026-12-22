@@ -371,3 +371,34 @@ fn ct_gleif_elf_ok_digit_and_upper_edges() {
         assert_eq!(aoq_wire::ct_gleif_elf_ok([rejected; 4]), 0);
     }
 }
+
+#[test]
+fn encode_decode_preserves_full_64b_slab_sha512() {
+    let slab_sha512 = seq_array::<64>(0x00);
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512,
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x40..0x80], &slab_sha512);
+    for i in 0..64 {
+        assert_eq!(wire[0x40 + i], i as u8);
+    }
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.slab_sha512, slab_sha512);
+    assert_eq!(decoded, prefix);
+}

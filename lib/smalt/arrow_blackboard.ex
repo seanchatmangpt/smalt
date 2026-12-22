@@ -30,7 +30,7 @@ defmodule Smalt.ArrowBlackboard do
     * Standing: `PARTIAL_ALIVE`, `ga_eligible = false`
   """
 
-  import Bitwise, only: [<<<: 2, band: 2, bnot: 1, bor: 2, bsr: 2]
+  import Bitwise, only: [<<<: 2, band: 2, bnot: 1, bor: 2, bsr: 2, bxor: 2]
 
   @magic <<"AOSL">>
   @header_bytes 64
@@ -303,6 +303,23 @@ defmodule Smalt.ArrowBlackboard do
     v = band(x, @u64_max)
     nz = band(bsr(bor(v, band(-v, @u64_max)), 63), 1)
     band(nz - 1, @u64_max)
+  end
+
+  @doc """
+  Branchless maximum of two `u64`-masked integers (wrapping mod 2^64).
+
+  Matches `ArrowBbCore.max_u64/2`.
+  """
+  @spec max_u64(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def max_u64(a, b) when is_integer(a) and is_integer(b) do
+    a = band(a, @u64_max)
+    b = band(b, @u64_max)
+    diff = band(a - b, @u64_max)
+    not_a = band(bnot(a), @u64_max)
+    eq_hi = band(bnot(bxor(a, b)), @u64_max)
+    borrow = band(bsr(bor(band(not_a, b), band(eq_hi, diff)), 63), 1)
+    mask = band(-borrow, @u64_max)
+    band(bxor(a, band(bxor(b, a), mask)), @u64_max)
   end
 
   @doc """

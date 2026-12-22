@@ -502,4 +502,17 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "max_u64/2" do
+    test "returns the maximum of two u64 values" do
+      for {a, b, expected} <- [
+            {0, 0, 0},
+            {0, 1, 1},
+            {5, 3, 5},
+            {0xFFFF_FFFF_FFFF_FFFE, 0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.max_u64(a, b) == expected
+      end
+    end
+  end
 end

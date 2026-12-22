@@ -355,3 +355,17 @@ fn red_witness_all_7_ct_preds_fail_on_corrupted_prefix() {
     );
     assert_eq!(aoq_wire::validate_header_ct(&bad), 0xE812);
 }
+
+#[test]
+fn red_witness_prefix_truncated_rejected() {
+    assert_eq!(
+        AoqPrefix::decode(&[]),
+        Err(WireError::Truncated),
+        "empty slice must fail decode with Truncated"
+    );
+    assert_eq!(
+        AoqPrefix::decode(&[0u8; 191]),
+        Err(WireError::Truncated),
+        "191-byte slice must fail decode with Truncated"
+    );
+}
