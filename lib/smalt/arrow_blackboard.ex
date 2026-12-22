@@ -618,6 +618,28 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless 64-bit population count (pure integer SWAR).
+
+  Matches `ArrowBbCore.popcount_u64/1`.
+  """
+  @spec popcount_u64(non_neg_integer()) :: non_neg_integer()
+  def popcount_u64(v) when is_integer(v) do
+    x = band(v, @u64_max)
+    x = band(x - band(bsr(x, 1), 0x5555_5555_5555_5555), @u64_max)
+    x = band(band(x, 0x3333_3333_3333_3333) + band(bsr(x, 2), 0x3333_3333_3333_3333), @u64_max)
+    x = band(x + bsr(x, 4), 0x0F0F_0F0F_0F0F_0F0F)
+    bsr(band(x * 0x0101_0101_0101_0101, @u64_max), 56)
+  end
+
+  @doc """
+  Branchless 64-bit parity (`popcount(v) & 1`, returns `0` or `1`).
+
+  Matches `ArrowBbCore.parity_u64/1`.
+  """
+  @spec parity_u64(non_neg_integer()) :: 0 | 1
+  def parity_u64(v) when is_integer(v), do: band(popcount_u64(v), 1)
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

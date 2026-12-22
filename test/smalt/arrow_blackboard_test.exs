@@ -1007,4 +1007,30 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "popcount_u64/1 and parity_u64/1" do
+    test "popcount_u64/1 counts set bits in u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 1},
+            {3, 2},
+            {0x0123_4567_89AB_CDEF, 32},
+            {0xFFFF_FFFF_FFFF_FFFF, 64}
+          ] do
+        assert ArrowBlackboard.popcount_u64(input) == expected
+      end
+    end
+
+    test "parity_u64/1 returns 1 for odd popcount and 0 for even popcount" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 1},
+            {3, 0},
+            {0x0123_4567_89AB_CDEF, 0},
+            {0xFFFF_FFFF_FFFF_FFFF, 0}
+          ] do
+        assert ArrowBlackboard.parity_u64(input) == expected
+      end
+    end
+  end
 end
