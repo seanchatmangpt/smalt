@@ -893,4 +893,42 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "swap_halves_u64/1 and swap_nibbles_u64/1" do
+    test "swap_halves_u64/1 swaps the upper and lower 32-bit halves of u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0x0000_0001_0000_0000},
+            {0x0123_4567_89AB_CDEF, 0x89AB_CDEF_0123_4567},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.swap_halves_u64(input) == expected
+      end
+    end
+
+    test "swap_nibbles_u64/1 swaps the two 4-bit nibbles in each byte of u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0x0000_0000_0000_0010},
+            {0x0123_4567_89AB_CDEF, 0x1032_5476_98BA_DCFE},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.swap_nibbles_u64(input) == expected
+      end
+    end
+
+    test "swap_halves_u64/1 and swap_nibbles_u64/1 are involutions" do
+      values = [
+        0,
+        1,
+        0x0123_4567_89AB_CDEF,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert ArrowBlackboard.swap_halves_u64(ArrowBlackboard.swap_halves_u64(x)) == x
+        assert ArrowBlackboard.swap_nibbles_u64(ArrowBlackboard.swap_nibbles_u64(x)) == x
+      end
+    end
+  end
 end

@@ -629,3 +629,15 @@ fn red_witness_validate_header_ct_alternating_55_aa_refused() {
         "validate_header_ct must refuse alternating 0xAA prefix"
     );
 }
+
+#[test]
+fn red_witness_decode_uniform_patterns_bad_magic() {
+    for pattern in [0x00u8, 0xFFu8, 0x55u8, 0xAAu8] {
+        let buf = [pattern; AOQ_PREFIX_LEN];
+        assert_eq!(
+            AoqPrefix::decode(&buf),
+            Err(WireError::BadMagic),
+            "decode must refuse uniform 0x{pattern:02X} prefix with BadMagic"
+        );
+    }
+}

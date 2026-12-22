@@ -555,6 +555,25 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless swap of upper and lower 32-bit halves.
+
+  Matches `ArrowBbCore.swap_halves_u64/1`.
+  """
+  @spec swap_halves_u64(non_neg_integer()) :: non_neg_integer()
+  def swap_halves_u64(v) when is_integer(v), do: rotl_u64(v, 32)
+
+  @doc """
+  Branchless swap of nibbles within each byte.
+
+  Matches `ArrowBbCore.swap_nibbles_u64/1`.
+  """
+  @spec swap_nibbles_u64(non_neg_integer()) :: non_neg_integer()
+  def swap_nibbles_u64(v) when is_integer(v) do
+    v = band(v, @u64_max)
+    band(bor(bsr(band(v, 0xF0F0_F0F0_F0F0_F0F0), 4), band(v, 0x0F0F_0F0F_0F0F_0F0F) <<< 4), @u64_max)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

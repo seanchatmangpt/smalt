@@ -1241,3 +1241,46 @@ fn encode_decode_preserves_label_binding_tail_bytes() {
         assert_eq!(dec.slab_sha512, prefix.slab_sha512);
     }
 }
+
+#[test]
+fn encode_decode_preserves_label_binding_head_bytes() {
+    let label_binding = seq_array::<32>(0xC0);
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding,
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(wire[0xA0], label_binding[0]);
+    assert_eq!(wire[0xA1], label_binding[1]);
+    assert_eq!(wire[0xA0], 0xC0);
+    assert_eq!(wire[0xA1], 0xC1);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.label_binding[0], label_binding[0]);
+    assert_eq!(decoded.label_binding[1], label_binding[1]);
+    assert_eq!(decoded, prefix);
+
+    for (offset, idx, mask) in [(0xA0, 0usize, 0x55u8), (0xA1, 1usize, 0xA5u8)] {
+        let mut mutated = wire;
+        mutated[offset] ^= mask;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated label_binding head must decode");
+        let mut expected_label = label_binding;
+        expected_label[idx] ^= mask;
+        assert_eq!(dec.label_binding, expected_label);
+        assert_eq!(dec.lease_nonce, prefix.lease_nonce);
+        assert_eq!(dec.slab_sha512, prefix.slab_sha512);
+    }
+}
