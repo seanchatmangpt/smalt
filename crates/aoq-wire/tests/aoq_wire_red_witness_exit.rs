@@ -185,3 +185,23 @@ fn red_witness_oversize_payload_ct_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_bad_profile_ct_refused() {
+    let buf = canonical_prefix(64);
+    assert_eq!(aoq_wire::validate_header_ct(&buf), 0);
+    for profile_id in [0x0000u16, 0x0013, 0x0016, 0xFFFF] {
+        let mut bad = buf;
+        bad[24..26].copy_from_slice(&profile_id.to_be_bytes());
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::BadProfile),
+            "bad profile_id 0x{profile_id:04X} must fail decode"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&bad),
+            0xE812,
+            "bad profile_id 0x{profile_id:04X} must return 0xE812 from validate_header_ct"
+        );
+    }
+}

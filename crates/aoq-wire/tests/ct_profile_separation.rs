@@ -111,3 +111,40 @@ fn ct_profile_ok_masks_allowed_and_disallowed_profiles() {
         );
     }
 }
+
+#[test]
+fn ct_flags_ok_matches_header_decoder() {
+    const FLAGS_OFFSET_START: usize = 26;
+    const FLAGS_OFFSET_END: usize = 28;
+
+    let mut base_buf = [0u8; AOQ_PREFIX_LEN];
+    sample_prefix(PROFILE_CNSA2_NSS)
+        .encode(&mut base_buf)
+        .expect("base 0x0014 frame must encode");
+
+    for flags in [0x0000u16, 0x0001, 0x000F, 0x0010, 0x8000, 0xFFFF] {
+        let mut wire = base_buf;
+        wire[FLAGS_OFFSET_START..FLAGS_OFFSET_END].copy_from_slice(&flags.to_be_bytes());
+
+        let ct_mask = aoq_wire::ct_flags_ok(flags);
+        match AoqPrefix::decode(&wire) {
+            Ok(decoded) => {
+                assert_eq!(decoded.flags, flags);
+                assert_eq!(
+                    ct_mask,
+                    u64::MAX,
+                    "ct_flags_ok must return u64::MAX when AoqPrefix::decode accepts flags {flags:#06x}"
+                );
+                assert_eq!(validate_header_ct(&wire), 0);
+            }
+            Err(WireError::UnknownFlags) => {
+                assert_eq!(
+                    ct_mask, 0,
+                    "ct_flags_ok must return 0 when AoqPrefix::decode rejects flags {flags:#06x}"
+                );
+                assert_eq!(validate_header_ct(&wire), REFUSAL_HEADER_CT);
+            }
+            Err(other) => panic!("unexpected decode error for flags {flags:#06x}: {other:?}"),
+        }
+    }
+}

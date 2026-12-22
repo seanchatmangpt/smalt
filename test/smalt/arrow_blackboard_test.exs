@@ -415,4 +415,25 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "align_up_64/1 and align_up_128/1" do
+    test "align_up_64/1 rounds byte counts up to the next 64-byte boundary" do
+      for {input, expected} <- [{0, 0}, {1, 64}, {63, 64}, {64, 64}, {65, 128}] do
+        assert ArrowBlackboard.align_up_64(input) == expected
+      end
+    end
+
+    test "align_up_128/1 rounds byte counts up to the next 128-byte boundary" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 128},
+            {64, 128},
+            {127, 128},
+            {128, 128},
+            {129, 256}
+          ] do
+        assert ArrowBlackboard.align_up_128(input) == expected
+      end
+    end
+  end
 end

@@ -320,3 +320,14 @@ fn ct_flags_ok_allows_known_mask_and_refuses_reserved() {
         assert_eq!(aoq_wire::ct_flags_ok(reserved), 0);
     }
 }
+
+#[test]
+fn ct_payload_len_ok_boundaries() {
+    for accepted in [0u32, 1, 64, 65_536] {
+        assert_eq!(aoq_wire::ct_payload_len_ok(accepted), u64::MAX);
+    }
+
+    for rejected in [65_537u32, 131_072, u32::MAX] {
+        assert_eq!(aoq_wire::ct_payload_len_ok(rejected), 0);
+    }
+}

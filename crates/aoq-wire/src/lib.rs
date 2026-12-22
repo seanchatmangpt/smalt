@@ -272,6 +272,20 @@ pub fn ct_flags_ok(flags: u16) -> u64 {
     black_box(ok.wrapping_neg())
 }
 
+/// Branchless, constant-time payload length predicate.
+///
+/// Returns `0xFFFF_FFFF_FFFF_FFFF` iff `len <= AOQ_MAX_PAYLOAD as u32`,
+/// else `0`.
+#[inline(never)]
+pub fn ct_payload_len_ok(len: u32) -> u64 {
+    let l = black_box(len as u64);
+    let max = black_box(AOQ_MAX_PAYLOAD as u64);
+    let diff = black_box(max.wrapping_sub(l));
+    let bad = black_box(diff >> 63);
+    let ok = black_box(bad ^ 1);
+    black_box(ok.wrapping_neg())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,5 +401,17 @@ mod tests {
         assert_eq!(ct_flags_ok(0x0011), 0);
         assert_eq!(ct_flags_ok(0x8000), 0);
         assert_eq!(ct_flags_ok(u16::MAX), 0);
+    }
+
+    #[test]
+    fn ct_payload_len_ok_accepts_bounded_and_rejects_oversize() {
+        assert_eq!(ct_payload_len_ok(0), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_payload_len_ok(64), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(
+            ct_payload_len_ok(AOQ_MAX_PAYLOAD as u32),
+            0xFFFF_FFFF_FFFF_FFFF
+        );
+        assert_eq!(ct_payload_len_ok(AOQ_MAX_PAYLOAD as u32 + 1), 0);
+        assert_eq!(ct_payload_len_ok(u32::MAX), 0);
     }
 }

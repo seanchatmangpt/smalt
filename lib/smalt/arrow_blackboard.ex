@@ -30,7 +30,7 @@ defmodule Smalt.ArrowBlackboard do
     * Standing: `PARTIAL_ALIVE`, `ga_eligible = false`
   """
 
-  import Bitwise, only: [<<<: 2]
+  import Bitwise, only: [<<<: 2, band: 2, bnot: 1]
 
   @magic <<"AOSL">>
   @header_bytes 64
@@ -216,6 +216,26 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   def validate_align128(_bytes), do: {:error, @refusal_code}
+
+  @doc """
+  Round a `u64` byte value up to the next 64-byte boundary (wrapping mod 2^64).
+
+  Matches `ArrowBbCore.align_up_64/1`.
+  """
+  @spec align_up_64(non_neg_integer()) :: non_neg_integer()
+  def align_up_64(n) when is_integer(n) do
+    band(band(band(n, @u64_max) + 63, bnot(63)), @u64_max)
+  end
+
+  @doc """
+  Round a `u64` byte value up to the next 128-byte boundary (wrapping mod 2^64).
+
+  Matches `ArrowBbCore.align_up_128/1`.
+  """
+  @spec align_up_128(non_neg_integer()) :: non_neg_integer()
+  def align_up_128(n) when is_integer(n) do
+    band(band(band(n, @u64_max) + 127, bnot(127)), @u64_max)
+  end
 
   @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
