@@ -340,3 +340,12 @@ fn ct_calver_ok_accepts_only_26122100() {
         assert_eq!(aoq_wire::ct_calver_ok(rejected), 0);
     }
 }
+
+#[test]
+fn ct_magic_ok_accepts_only_aoq_nul() {
+    assert_eq!(aoq_wire::ct_magic_ok(*b"AOQ\0"), u64::MAX);
+
+    for rejected in [*b"AOQ1", *b"aoq\0", *b"\0\0\0\0", *b"XXXX"] {
+        assert_eq!(aoq_wire::ct_magic_ok(rejected), 0);
+    }
+}

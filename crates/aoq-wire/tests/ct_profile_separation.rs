@@ -188,3 +188,47 @@ fn ct_payload_len_ok_matches_header_decoder() {
         }
     }
 }
+
+#[test]
+fn ct_calver_ok_matches_header_decoder() {
+    const CALVER_OFFSET_START: usize = 4;
+    const CALVER_OFFSET_END: usize = 8;
+
+    let mut base_buf = [0u8; AOQ_PREFIX_LEN];
+    sample_prefix(PROFILE_CNSA2_NSS)
+        .encode(&mut base_buf)
+        .expect("base 0x0014 frame must encode");
+
+    for calver in [
+        0x2612_2100u32,
+        0x0000_0000,
+        0x2612_2000,
+        0x2612_2101,
+        0xFFFF_FFFF,
+    ] {
+        let mut wire = base_buf;
+        wire[CALVER_OFFSET_START..CALVER_OFFSET_END].copy_from_slice(&calver.to_be_bytes());
+
+        let ct_mask = aoq_wire::ct_calver_ok(calver);
+        match AoqPrefix::decode(&wire) {
+            Ok(_) => {
+                assert_eq!(
+                    ct_mask,
+                    u64::MAX,
+                    "ct_calver_ok must return u64::MAX when AoqPrefix::decode accepts calver {calver:#010x}"
+                );
+                assert_eq!(validate_header_ct(&wire), 0);
+            }
+            Err(WireError::BadCalver) => {
+                assert_eq!(
+                    ct_mask, 0,
+                    "ct_calver_ok must return 0 when AoqPrefix::decode rejects calver {calver:#010x}"
+                );
+                assert_eq!(validate_header_ct(&wire), REFUSAL_HEADER_CT);
+            }
+            Err(other) => {
+                panic!("unexpected decode error for calver {calver:#010x}: {other:?}")
+            }
+        }
+    }
+}

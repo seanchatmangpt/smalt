@@ -254,6 +254,19 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless check whether a `u64` integer is a multiple of 64 (wrapping mod 2^64).
+
+  Returns `0xFFFF_FFFF_FFFF_FFFF` (`@u64_max`) if `band(band(n, @u64_max), 63) == 0`,
+  else `0`. Matches `ArrowBbCore.is_multiple_of_64_u64/1`.
+  """
+  @spec is_multiple_of_64_u64(non_neg_integer()) :: non_neg_integer()
+  def is_multiple_of_64_u64(n) when is_integer(n) do
+    r = band(band(n, @u64_max), 63)
+    is_zero = bsr(band(r - 1, @u64_max), 63)
+    band(-is_zero, @u64_max)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

@@ -225,3 +225,23 @@ fn red_witness_unknown_flags_ct_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_bad_calver_ct_refused() {
+    let buf = canonical_prefix(64);
+    assert_eq!(aoq_wire::validate_header_ct(&buf), 0);
+    for calver in [0x0000_0000u32, 0x2612_2000, 0x2612_2101, 0xFFFF_FFFF] {
+        let mut bad = buf;
+        bad[4..8].copy_from_slice(&calver.to_be_bytes());
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::BadCalver),
+            "bad calver 0x{calver:08X} must fail decode"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&bad),
+            0xE812,
+            "bad calver 0x{calver:08X} must return 0xE812 from validate_header_ct"
+        );
+    }
+}

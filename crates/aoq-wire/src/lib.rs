@@ -300,6 +300,20 @@ pub fn ct_calver_ok(calver: u32) -> u64 {
     black_box(ok.wrapping_neg())
 }
 
+/// Branchless, constant-time magic prefix predicate.
+///
+/// Returns `0xFFFF_FFFF_FFFF_FFFF` iff `magic == AOQ_MAGIC`,
+/// else `0`.
+#[inline(never)]
+pub fn ct_magic_ok(magic: [u8; 4]) -> u64 {
+    let m = black_box(u32::from_be_bytes(magic) as u64);
+    let expected = black_box(u32::from_be_bytes(AOQ_MAGIC) as u64);
+    let diff = black_box(m ^ expected);
+    let nz = black_box((diff | diff.wrapping_neg()) >> 63);
+    let ok = black_box(nz ^ 1);
+    black_box(ok.wrapping_neg())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,5 +452,16 @@ mod tests {
         assert_eq!(ct_calver_ok(AOQ_CALVER_BCD ^ 1), 0);
         assert_eq!(ct_calver_ok(0x2512_2100), 0);
         assert_eq!(ct_calver_ok(u32::MAX), 0);
+    }
+
+    #[test]
+    fn ct_magic_ok_accepts_expected_and_rejects_others() {
+        assert_eq!(ct_magic_ok(AOQ_MAGIC), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_magic_ok(*b"AOQ\0"), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_magic_ok(*b"AOQ1"), 0);
+        assert_eq!(ct_magic_ok(*b"aoq\0"), 0);
+        assert_eq!(ct_magic_ok(*b"BOQ\0"), 0);
+        assert_eq!(ct_magic_ok([0u8; 4]), 0);
+        assert_eq!(ct_magic_ok([0xFFu8; 4]), 0);
     }
 }
