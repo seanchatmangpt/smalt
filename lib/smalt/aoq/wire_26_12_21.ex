@@ -10,6 +10,7 @@ defmodule Smalt.Aoq.Wire261221 do
   @magic <<0x41, 0x4F, 0x51, 0x00>>
   @version <<0x26, 0x12, 0x21, 0x00>>
   @header_bytes 192
+  @slot256_bytes 256
   @max_payload 65_536
   @profile_cnsa2_nss 0x0014
   @profile_eu_nato_hybrid 0x0015
@@ -57,6 +58,12 @@ defmodule Smalt.Aoq.Wire261221 do
 
   @spec header_bytes() :: pos_integer()
   def header_bytes, do: @header_bytes
+
+  @doc """
+  Return the `256`-byte slot size (`2 x 128 B` ARM64 cacheline-aligned slot).
+  """
+  @spec slot256_bytes() :: pos_integer()
+  def slot256_bytes, do: @slot256_bytes
 
   @spec pccf_v2_bytes() :: pos_integer()
   def pccf_v2_bytes, do: @pccf_v2_bytes

@@ -5,6 +5,8 @@ defmodule Smalt.Aoq.PccfV2Envelope do
   Layout:
     * Bytes `0..703` (`704` bytes): opaque envelope body
     * Bytes `704..767` (`64` bytes): `:crypto.hash(:sha512, body)`
+
+  Cacheline alignment: `768 B = 12 x 64 B x86 = 6 x 128 B ARM64`.
   """
 
   @envelope_bytes 768
