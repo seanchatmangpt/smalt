@@ -969,4 +969,42 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "swap_bytes_16_u64/1 and swap_bytes_8_u64/1" do
+    test "swap_bytes_16_u64/1 swaps adjacent 16-bit lanes within each 32-bit half" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0x0000_0000_0001_0000},
+            {0x0123_4567_89AB_CDEF, 0x4567_0123_CDEF_89AB},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.swap_bytes_16_u64(input) == expected
+      end
+    end
+
+    test "swap_bytes_8_u64/1 swaps adjacent bytes within each 16-bit lane" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0x0000_0000_0000_0100},
+            {0x0123_4567_89AB_CDEF, 0x2301_6745_AB89_EFCD},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.swap_bytes_8_u64(input) == expected
+      end
+    end
+
+    test "swap_bytes_16_u64/1 and swap_bytes_8_u64/1 are involutions" do
+      values = [
+        0,
+        1,
+        0x0123_4567_89AB_CDEF,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert ArrowBlackboard.swap_bytes_16_u64(ArrowBlackboard.swap_bytes_16_u64(x)) == x
+        assert ArrowBlackboard.swap_bytes_8_u64(ArrowBlackboard.swap_bytes_8_u64(x)) == x
+      end
+    end
+  end
 end

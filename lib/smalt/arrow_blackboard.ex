@@ -596,6 +596,28 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless swap of adjacent 16-bit lanes within each 32-bit half.
+
+  Matches `ArrowBbCore.swap_bytes_16_u64/1`.
+  """
+  @spec swap_bytes_16_u64(non_neg_integer()) :: non_neg_integer()
+  def swap_bytes_16_u64(v) when is_integer(v) do
+    v = band(v, @u64_max)
+    band(bor(bsr(band(v, 0xFFFF_0000_FFFF_0000), 16), band(v, 0x0000_FFFF_0000_FFFF) <<< 16), @u64_max)
+  end
+
+  @doc """
+  Branchless swap of adjacent bytes within each 16-bit lane.
+
+  Matches `ArrowBbCore.swap_bytes_8_u64/1`.
+  """
+  @spec swap_bytes_8_u64(non_neg_integer()) :: non_neg_integer()
+  def swap_bytes_8_u64(v) when is_integer(v) do
+    v = band(v, @u64_max)
+    band(bor(bsr(band(v, 0xFF00_FF00_FF00_FF00), 8), band(v, 0x00FF_00FF_00FF_00FF) <<< 8), @u64_max)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 

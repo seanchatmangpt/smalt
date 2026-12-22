@@ -651,3 +651,22 @@ fn red_witness_aoq1_magic_rejected() {
     assert_eq!(AoqPrefix::decode(&wire), Err(WireError::BadMagic));
     assert_eq!(aoq_wire::validate_header_ct(&wire), 0xE812);
 }
+
+#[test]
+fn red_witness_aoq2_and_aoq01_magic_rejected() {
+    for magic in [*b"AOQ2", *b"AOQ\x01"] {
+        let mut wire = canonical_prefix(64);
+        wire[0..4].copy_from_slice(&magic);
+        assert_eq!(&wire[0..4], &magic);
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadMagic),
+            "magic {magic:?} must fail decode with BadMagic"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&wire),
+            0xE812,
+            "magic {magic:?} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
