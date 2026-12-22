@@ -3,7 +3,7 @@
 
   NOTE (0x0015 aligned on legacy-hash prohibition; PQC-set disjointness intentional):
   - Both here (`euNatoHybrid`) and in `chatman-lean-core/tks/lean/Tks/Profile.lean`
-    (`dualHybrid`, line 84), `0x0015` forbids the legacy hash (`allowed .euNatoHybrid .blake3 = false`,
+    (`dualHybrid`, line 79), `0x0015` forbids the legacy hash (`allowed .euNatoHybrid .blake3 = false`,
     `theorem blake3_always_forbidden`).
   - `euNatoHybrid` intentionally stays strictly disjoint from `cnsa2Nss` (`0x0014`)
     via `theorem profiles_disjoint` (permitting only `.mlDsa65`, `.mlKem768`, `.slhDsa`),
