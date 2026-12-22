@@ -44,3 +44,8 @@ All other `profile_id` values fail closed with `WireError::BadProfile`.
 - `AoqPrefix::encode(&self, &mut [u8; 192]) -> Result<(), WireError>` — validates profile, flags, `gleif_elf`, and `payload_len`, then encodes into a caller-supplied 192 B buffer.
 - `AoqPrefix::check_alignment(payload_len, pad_len) -> Result<usize, WireError>` — verifies `(payload_len + pad_len) % 64 == 0` and `payload_len <= 65_536`, returning the 64-byte morsel count.
 - `WireError`: `Truncated`, `BadMagic`, `BadCalver`, `BadProfile`, `UnknownFlags`, `BadGleifElf`, `PayloadTooLarge`, `BadAlignment`.
+
+## Cross-Repo Convergence
+
+Validated against `chatman-lean-core @ 11c223b` (`71,057`-vector 3-way parity across Lean/Rust/Elixir).
+Open convergence plans for shared wire/kernel alignment are tracked in `affidavit`, `cgap`, `planlaw`, and `graphlaw`.
