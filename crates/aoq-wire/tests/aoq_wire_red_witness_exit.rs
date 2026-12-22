@@ -527,3 +527,46 @@ fn red_witness_zero_payload_round_trips_and_max_plus_one_refused() {
         "validate_header_ct with payload_len={over_len} must return 0xE812"
     );
 }
+
+#[test]
+fn red_witness_validate_header_ct_single_field_mutations_refused() {
+    let valid = canonical_prefix(64);
+    assert_eq!(aoq_wire::validate_header_ct(&valid), 0);
+
+    let mut bad_magic = valid;
+    bad_magic[0] ^= 0x01;
+
+    let mut bad_calver = valid;
+    bad_calver[7] ^= 0x01;
+
+    let mut bad_profile = valid;
+    bad_profile[25] ^= 0x02;
+
+    let mut bad_flags = valid;
+    bad_flags[26] ^= 0x01;
+
+    let mut bad_payload_len = valid;
+    bad_payload_len[28..32].copy_from_slice(&(AOQ_MAX_PAYLOAD as u32 + 1).to_be_bytes());
+
+    let mut bad_gleif_elf = valid;
+    bad_gleif_elf[32] ^= 0x20;
+
+    for (field, mutated) in [
+        ("magic", bad_magic),
+        ("calver", bad_calver),
+        ("profile", bad_profile),
+        ("flags", bad_flags),
+        ("payload_len", bad_payload_len),
+        ("gleif_elf", bad_gleif_elf),
+    ] {
+        let code = aoq_wire::validate_header_ct(&mutated);
+        assert_ne!(
+            code, 0,
+            "validate_header_ct must return non-zero refusal code on mutated {field}"
+        );
+        assert_eq!(
+            code, 0xE812,
+            "validate_header_ct must return 0xE812 on mutated {field}"
+        );
+    }
+}

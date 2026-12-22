@@ -708,4 +708,38 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "set_bit_u64/2 and clear_bit_u64/2" do
+    test "set_bit_u64/2 sets the target bit (mod-64 wrap for bit = 64)" do
+      for {value, bit, expected} <- [
+            {0, 0, 0x0000_0000_0000_0001},
+            {0, 1, 0x0000_0000_0000_0002},
+            {0, 7, 0x0000_0000_0000_0080},
+            {0, 63, 0x8000_0000_0000_0000},
+            # bit = 64 wraps mod 64 to bit 0
+            {0, 64, 0x0000_0000_0000_0001},
+            {0x0000_0000_0000_0001, 0, 0x0000_0000_0000_0001},
+            {0x0000_0000_0000_0002, 64, 0x0000_0000_0000_0003}
+          ] do
+        assert ArrowBlackboard.set_bit_u64(value, bit) == expected
+      end
+    end
+
+    test "clear_bit_u64/2 clears the target bit (mod-64 wrap for bit = 64)" do
+      all_ones = 0xFFFF_FFFF_FFFF_FFFF
+
+      for {value, bit, expected} <- [
+            {all_ones, 0, 0xFFFF_FFFF_FFFF_FFFE},
+            {all_ones, 1, 0xFFFF_FFFF_FFFF_FFFD},
+            {all_ones, 7, 0xFFFF_FFFF_FFFF_FF7F},
+            {all_ones, 63, 0x7FFF_FFFF_FFFF_FFFF},
+            # bit = 64 wraps mod 64 to bit 0
+            {all_ones, 64, 0xFFFF_FFFF_FFFF_FFFE},
+            {0, 0, 0},
+            {0x0000_0000_0000_0003, 64, 0x0000_0000_0000_0002}
+          ] do
+        assert ArrowBlackboard.clear_bit_u64(value, bit) == expected
+      end
+    end
+  end
 end
