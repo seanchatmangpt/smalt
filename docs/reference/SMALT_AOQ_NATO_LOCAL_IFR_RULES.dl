@@ -1,0 +1,97 @@
+// SMALT AoQ NATO-Local IFR Stratified Datalog Rules
+// Stratum 0: EDB facts (wave_precedes, wave_step, refusal_slot, emitted_refusal, writes)
+// Stratum 1: Positive IDB closures & collisions (wave_reach, wave_cycle_violation, overlap, slot collisions)
+// Stratum 2: Stratified negation checks (!wave_reach, !refusal_slot) & aggregated ifr_violation
+
+.decl wave_precedes(before: symbol, after: symbol)
+.decl wave_step(wave: symbol, step: number)
+.decl refusal_slot(slot: symbol, sense: symbol, scope: symbol)
+.decl emitted_refusal(slot: symbol)
+.decl writes(writer: symbol, file: symbol)
+
+.decl wave_reach(before: symbol, after: symbol)
+.decl wave_cycle_violation(wave: symbol)
+.decl wave_order_violation(before: symbol, after: symbol)
+.decl wave_exec_violation(before: symbol, after: symbol)
+
+.decl refusal_slot_collision(slot: symbol, sense1: symbol, sense2: symbol)
+.decl refusal_sense_collision(sense: symbol, slot1: symbol, slot2: symbol)
+.decl refusal_slot_invariant_violation(slot: symbol, reason: symbol)
+.decl unregistered_refusal_emitted(slot: symbol)
+
+.decl overlap(w1: symbol, w2: symbol)
+.decl overlap_file(w1: symbol, w2: symbol, file: symbol)
+.decl ifr_violation(category: symbol, subject: symbol)
+
+// --- Base Invariant Facts ---
+wave_precedes("P13", "P11").
+refusal_slot("0xE607", "ERR_PCCFV2_768B_CONSERVATION_MISMATCH", "PccfV2_768B").
+refusal_slot("0xE501", "UNGROUNDED_FACT", "strict_ungrounded_fact").
+
+// --- 1. Acyclic Wave Order (P13 before P11) ---
+wave_reach(A, B) :- wave_precedes(A, B).
+wave_reach(A, C) :- wave_reach(A, B), wave_precedes(B, C).
+
+wave_cycle_violation(W) :- wave_reach(W, W).
+wave_order_violation("P13", "P11") :- !wave_reach("P13", "P11").
+wave_exec_violation(W1, W2) :-
+    wave_reach(W1, W2),
+    wave_step(W1, S1),
+    wave_step(W2, S2),
+    S1 >= S2.
+
+// --- 2. Unique Refusal Slot Invariants ---
+// Unique slot <-> sense bijection
+refusal_slot_collision(Slot, S1, S2) :-
+    refusal_slot(Slot, S1, _),
+    refusal_slot(Slot, S2, _),
+    S1 != S2.
+
+refusal_sense_collision(Sense, Slot1, Slot2) :-
+    refusal_slot(Slot1, Sense, _),
+    refusal_slot(Slot2, Sense, _),
+    Slot1 != Slot2.
+
+// 0xE607 strictly for 768 B PccfV2
+refusal_slot_invariant_violation("0xE607", "sense_mismatch") :-
+    refusal_slot("0xE607", Sense, _),
+    Sense != "ERR_PCCFV2_768B_CONSERVATION_MISMATCH".
+refusal_slot_invariant_violation("0xE607", "scope_mismatch") :-
+    refusal_slot("0xE607", _, Scope),
+    Scope != "PccfV2_768B".
+refusal_slot_invariant_violation("0xE607", "missing_binding") :-
+    !refusal_slot("0xE607", "ERR_PCCFV2_768B_CONSERVATION_MISMATCH", "PccfV2_768B").
+
+// 0xE501 strictly UNGROUNDED_FACT
+refusal_slot_invariant_violation("0xE501", "sense_mismatch") :-
+    refusal_slot("0xE501", Sense, _),
+    Sense != "UNGROUNDED_FACT".
+refusal_slot_invariant_violation("0xE501", "scope_mismatch") :-
+    refusal_slot("0xE501", _, Scope),
+    Scope != "strict_ungrounded_fact".
+refusal_slot_invariant_violation("0xE501", "missing_binding") :-
+    !refusal_slot("0xE501", "UNGROUNDED_FACT", "strict_ungrounded_fact").
+
+// 0xE304 unregistered and never emitted
+refusal_slot_invariant_violation("0xE304", "registered_forbidden") :-
+    refusal_slot("0xE304", _, _).
+refusal_slot_invariant_violation("0xE304", "emitted_forbidden") :-
+    emitted_refusal("0xE304").
+
+unregistered_refusal_emitted(Slot) :-
+    emitted_refusal(Slot),
+    !refusal_slot(Slot, _, _).
+
+// --- 3. Disjoint Writer Sets ---
+overlap(W1, W2) :- writes(W1, F), writes(W2, F), W1 != W2.
+overlap_file(W1, W2, F) :- writes(W1, F), writes(W2, F), W1 != W2.
+
+// --- Summary Violation Predicate ---
+ifr_violation("wave_cycle", W) :- wave_cycle_violation(W).
+ifr_violation("wave_order_p13_before_p11", B) :- wave_order_violation("P13", B).
+ifr_violation("wave_exec_order", W2) :- wave_exec_violation(_, W2).
+ifr_violation("refusal_slot_collision", Slot) :- refusal_slot_collision(Slot, _, _).
+ifr_violation("refusal_sense_collision", Sense) :- refusal_sense_collision(Sense, _, _).
+ifr_violation("refusal_slot_invariant", Slot) :- refusal_slot_invariant_violation(Slot, _).
+ifr_violation("unregistered_refusal_emitted", Slot) :- unregistered_refusal_emitted(Slot).
+ifr_violation("writer_overlap", F) :- overlap_file(_, _, F).

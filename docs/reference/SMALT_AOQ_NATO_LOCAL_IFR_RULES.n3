@@ -1,0 +1,201 @@
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix earl: <http://www.w3.org/ns/earl#> .
+@prefix log:  <http://www.w3.org/2000/10/swap/log#> .
+@prefix math: <http://www.w3.org/2000/10/swap/math#> .
+@prefix aoq:  <urn:aoq:> .
+
+# SMALT AoQ v26.12.21 Local IFR Standing & GA Eligibility Rules
+# Invariants: DCAT = false, zero private HTTP IRIs (urn:aoq: and ni:///sha-512; only),
+# public W3C/IEEE prefixes only, fail-closed on missing env -i receipt or Red Witness.
+
+aoq:StandingPolicy a prov:Entity ;
+    aoq:dcatEnabled "false"^^xsd:boolean ;
+    aoq:digestPrefix "ni:///sha-512;"^^xsd:string ;
+    rdfs:comment "DCAT = false; zero private HTTP IRIs." .
+
+# Rule 0: Refuse any claim that enables DCAT (DCAT = false invariant)
+{
+    ?claim a earl:Assertion ;
+           aoq:dcatEnabled "true"^^xsd:boolean .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        sh:resultMessage "Blocked: DCAT = false invariant violated."
+    ] .
+} .
+
+# Rule 1a: Block ALIVE if any required local gate lacks a hermetic env -i receipt (SHA-512)
+{
+    ?claim a earl:Assertion ;
+           aoq:targetStanding "ALIVE"^^xsd:string ;
+           prov:hadPrimarySource ?evidence ;
+           aoq:requiresLocalGate ?gate .
+    ?evidence log:notIncludes {
+        ?receipt a prov:Entity ;
+                 aoq:verifiesGate ?gate ;
+                 aoq:digestScheme "ni:///sha-512;"^^xsd:string ;
+                 prov:wasGeneratedBy ?act .
+        ?act a prov:Activity ;
+             aoq:hermeticEnv "env -i"^^xsd:string .
+    } .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        aoq:blockedStanding "ALIVE"^^xsd:string ;
+        aoq:missingGate ?gate ;
+        sh:resultMessage "Blocked ALIVE: required local gate lacks hermetic env -i SHA-512 receipt."
+    ] .
+} .
+
+# Rule 1b: Block ALIVE if any required local gate lacks a paired non-zero Red Witness
+{
+    ?claim a earl:Assertion ;
+           aoq:targetStanding "ALIVE"^^xsd:string ;
+           prov:hadPrimarySource ?evidence ;
+           aoq:requiresLocalGate ?gate .
+    ?evidence log:notIncludes {
+        ?witness a aoq:RedWitness ;
+                 aoq:verifiesGate ?gate ;
+                 aoq:hermeticEnv "env -i"^^xsd:string ;
+                 aoq:exitCode ?rc .
+        ?rc math:greaterThan 0 .
+    } .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        aoq:blockedStanding "ALIVE"^^xsd:string ;
+        aoq:missingGate ?gate ;
+        sh:resultMessage "Blocked ALIVE: required local gate lacks non-zero Red Witness in env -i."
+    ] .
+} .
+
+# Rule 1c: Fail closed if a Red Witness exits 0 (vacuous/non-failing witness)
+{
+    ?claim a earl:Assertion ;
+           aoq:targetStanding "ALIVE"^^xsd:string ;
+           aoq:requiresLocalGate ?gate .
+    ?witness a aoq:RedWitness ;
+             aoq:verifiesGate ?gate ;
+             aoq:exitCode 0 .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        aoq:blockedStanding "ALIVE"^^xsd:string ;
+        aoq:failedWitness ?witness ;
+        sh:resultMessage "Blocked ALIVE: Red Witness exited 0 (non-zero exit required)."
+    ] .
+} .
+
+# Rule 2a: Block ga_eligible = true whenever physical FIPS 140-3 HSM evidence is absent
+{
+    ?claim a earl:Assertion ;
+           aoq:gaEligible "true"^^xsd:boolean ;
+           prov:hadPrimarySource ?evidence .
+    ?evidence log:notIncludes {
+        ?claim aoq:hasPhysicalHSM "true"^^xsd:boolean .
+    } .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        sh:resultPath aoq:gaEligible ;
+        sh:resultMessage "Blocked ga_eligible=true: physical FIPS 140-3 HSM evidence absent."
+    ] .
+} .
+
+# Rule 2b: Block ga_eligible = true whenever BIS CCATS evidence is absent
+{
+    ?claim a earl:Assertion ;
+           aoq:gaEligible "true"^^xsd:boolean ;
+           prov:hadPrimarySource ?evidence .
+    ?evidence log:notIncludes {
+        ?claim aoq:hasBisCcats "true"^^xsd:boolean .
+    } .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        sh:resultPath aoq:gaEligible ;
+        sh:resultMessage "Blocked ga_eligible=true: BIS CCATS evidence absent."
+    ] .
+} .
+
+# Rule 2c: Block ga_eligible = true whenever multi-node Linux evidence is absent
+{
+    ?claim a earl:Assertion ;
+           aoq:gaEligible "true"^^xsd:boolean ;
+           prov:hadPrimarySource ?evidence .
+    ?evidence log:notIncludes {
+        ?claim aoq:hasMultiNodeLinux "true"^^xsd:boolean .
+    } .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        sh:resultPath aoq:gaEligible ;
+        sh:resultMessage "Blocked ga_eligible=true: multi-node Linux evidence absent."
+    ] .
+} .
+
+# Rule 2d: Block ga_eligible = true when sample-floor terms (N, N_iid, DEFF) are absent
+{
+    ?claim a earl:Assertion ;
+           aoq:gaEligible "true"^^xsd:boolean ;
+           prov:hadPrimarySource ?evidence .
+    ?evidence log:notIncludes {
+        ?claim aoq:sampleCountN ?n ;
+               aoq:nIidFloor ?niid ;
+               aoq:deff ?deff .
+    } .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        sh:resultPath aoq:gaEligible ;
+        sh:resultMessage "Blocked ga_eligible=true: N, N_iid, or DEFF sample-floor telemetry absent."
+    ] .
+} .
+
+# Rule 2e: Block ga_eligible = true when N < N_iid * DEFF
+{
+    ?claim a earl:Assertion ;
+           aoq:gaEligible "true"^^xsd:boolean ;
+           aoq:sampleCountN ?n ;
+           aoq:nIidFloor ?niid ;
+           aoq:deff ?deff .
+    ( ?niid ?deff ) math:product ?requiredN .
+    ?n math:lessThan ?requiredN .
+} => {
+    ?claim earl:result [
+        a sh:ValidationResult ;
+        sh:resultSeverity sh:Violation ;
+        earl:outcome earl:failed ;
+        sh:focusNode ?claim ;
+        sh:resultPath aoq:gaEligible ;
+        sh:resultMessage "Blocked ga_eligible=true: sample count N < N_iid * DEFF."
+    ] .
+} .
