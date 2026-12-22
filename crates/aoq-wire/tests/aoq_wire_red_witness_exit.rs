@@ -1,0 +1,147 @@
+use aoq_wire::{
+    AoqPrefix, WireError, AOQ_MAX_PAYLOAD, AOQ_PREFIX_LEN, PROFILE_CNSA2_NSS,
+    PROFILE_EU_NATO_HYBRID,
+};
+
+fn canonical_prefix(payload_len: u32) -> [u8; AOQ_PREFIX_LEN] {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"ABCD",
+        payload_len,
+        lease_epoch: 1,
+        frame_seq: 42,
+        aead_iv: [0x11; 12],
+        prefix_tag: [0x22; 16],
+        slab_sha512: [0x33; 64],
+        lease_nonce: [0x44; 32],
+        label_binding: [0x55; 32],
+    };
+    let mut buf = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut buf).expect("encode canonical prefix");
+    assert_eq!(AoqPrefix::decode(&buf), Ok(prefix));
+    buf
+}
+
+#[test]
+fn red_witness_one_bit_flip_magic_refused() {
+    let buf = canonical_prefix(64);
+    for byte in 0..4 {
+        for bit in 0..8 {
+            let mut bad = buf;
+            bad[byte] ^= 1u8 << bit;
+            assert_eq!(
+                AoqPrefix::decode(&bad),
+                Err(WireError::BadMagic),
+                "magic flip at byte {byte} bit {bit} must fail"
+            );
+        }
+    }
+}
+
+#[test]
+fn red_witness_one_bit_flip_calver_refused() {
+    let buf = canonical_prefix(64);
+    for byte in 4..8 {
+        for bit in 0..8 {
+            let mut bad = buf;
+            bad[byte] ^= 1u8 << bit;
+            assert_eq!(
+                AoqPrefix::decode(&bad),
+                Err(WireError::BadCalver),
+                "calver flip at byte {byte} bit {bit} must fail"
+            );
+        }
+    }
+}
+
+#[test]
+fn red_witness_one_bit_flip_profile_id_refused() {
+    let buf = canonical_prefix(64);
+    for byte in 24..26 {
+        for bit in 0..8 {
+            let mut bad = buf;
+            bad[byte] ^= 1u8 << bit;
+            let flipped = u16::from_be_bytes([bad[24], bad[25]]);
+            if flipped == PROFILE_EU_NATO_HYBRID {
+                assert_eq!(AoqPrefix::decode(&bad).unwrap().profile_id, PROFILE_EU_NATO_HYBRID);
+            } else {
+                assert_eq!(
+                    AoqPrefix::decode(&bad),
+                    Err(WireError::BadProfile),
+                    "profile_id flip at byte {byte} bit {bit} (0x{flipped:04X}) must fail"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn red_witness_one_bit_flip_reserved_flags_refused() {
+    let buf = canonical_prefix(64);
+    // Byte 26 holds bits 15..8 (all reserved); byte 27 holds bits 7..4 (reserved) and 3..0 (known).
+    for bit in 0..8 {
+        let mut bad = buf;
+        bad[26] ^= 1u8 << bit;
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::UnknownFlags),
+            "reserved flag flip at byte 26 bit {bit} must fail"
+        );
+    }
+    for bit in 4..8 {
+        let mut bad = buf;
+        bad[27] ^= 1u8 << bit;
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::UnknownFlags),
+            "reserved flag flip at byte 27 bit {bit} must fail"
+        );
+    }
+}
+
+#[test]
+fn red_witness_one_bit_flip_payload_len_refused() {
+    // At the exact max boundary (65_536 = 0x0001_0000), every 1-bit flip except
+    // clearing bit 0 of byte 29 yields a value strictly greater than AOQ_MAX_PAYLOAD.
+    let buf = canonical_prefix(AOQ_MAX_PAYLOAD as u32);
+    let mut refused = 0usize;
+    for byte in 28..32 {
+        for bit in 0..8 {
+            let mut bad = buf;
+            bad[byte] ^= 1u8 << bit;
+            let val = u32::from_be_bytes([bad[28], bad[29], bad[30], bad[31]]) as usize;
+            if val > AOQ_MAX_PAYLOAD {
+                assert_eq!(
+                    AoqPrefix::decode(&bad),
+                    Err(WireError::PayloadTooLarge),
+                    "payload_len flip at byte {byte} bit {bit} ({val}) must fail"
+                );
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!(refused, 31);
+}
+
+#[test]
+fn red_witness_one_bit_flip_gleif_elf_refused() {
+    let buf = canonical_prefix(64);
+    let mut refused = 0usize;
+    for byte in 32..36 {
+        for bit in 0..8 {
+            let mut bad = buf;
+            bad[byte] ^= 1u8 << bit;
+            let ch = bad[byte];
+            if !(ch.is_ascii_uppercase() || ch.is_ascii_digit()) {
+                assert_eq!(
+                    AoqPrefix::decode(&bad),
+                    Err(WireError::BadGleifElf),
+                    "gleif_elf flip at byte {byte} bit {bit} (0x{ch:02X}) must fail"
+                );
+                refused += 1;
+            }
+        }
+    }
+    assert!(refused > 0, "expected at least one refused gleif_elf 1-bit flip");
+}
