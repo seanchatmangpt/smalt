@@ -1040,3 +1040,75 @@ fn encode_decode_preserves_calver_and_lease_epoch() {
         assert_eq!(dec.gleif_elf, prefix.gleif_elf);
     }
 }
+
+#[test]
+fn encode_decode_preserves_frame_seq_and_profile_id() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0005,
+        gleif_elf: *b"ABCD",
+        payload_len: 0x0000_1234,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce: [0xCC; 32],
+        label_binding: [0xDD; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x10..0x18], &prefix.frame_seq.to_be_bytes());
+    assert_eq!(
+        &wire[0x10..0x18],
+        &[0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]
+    );
+    assert_eq!(&wire[0x18..0x1A], &prefix.profile_id.to_be_bytes());
+    assert_eq!(&wire[0x18..0x1A], &[0x00, 0x14]);
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.frame_seq, prefix.frame_seq);
+    assert_eq!(decoded.profile_id, PROFILE_CNSA2_NSS);
+    assert_eq!(decoded, prefix);
+
+    // 0x10..0x18: every byte of frame_seq mutates strictly in BE order without disturbing neighbors.
+    for offset in 0x10..0x18 {
+        let mut mutated = wire;
+        mutated[offset] ^= 0xA5;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated frame_seq must decode");
+        let shift = (0x17 - offset) * 8;
+        assert_eq!(dec.frame_seq, prefix.frame_seq ^ (0xA5u64 << shift));
+        assert_eq!(dec.lease_epoch, prefix.lease_epoch);
+        assert_eq!(dec.profile_id, prefix.profile_id);
+        assert_eq!(dec.flags, prefix.flags);
+        assert_eq!(dec.payload_len, prefix.payload_len);
+        assert_eq!(dec.gleif_elf, prefix.gleif_elf);
+    }
+
+    // 0x18: high byte of profile_id must fail closed.
+    {
+        let mut mutated = wire;
+        mutated[0x18] ^= 0x01;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadProfile));
+    }
+
+    // 0x19: 0x0014 <-> 0x0015 toggles profile_id in isolation; unknown profiles fail closed.
+    {
+        let mut mutated = wire;
+        mutated[0x19] ^= 0x01;
+        let dec = AoqPrefix::decode(&mutated).expect("valid profile mutation must decode");
+        assert_eq!(dec.profile_id, PROFILE_EU_NATO_HYBRID);
+        assert_eq!(dec.lease_epoch, prefix.lease_epoch);
+        assert_eq!(dec.frame_seq, prefix.frame_seq);
+        assert_eq!(dec.flags, prefix.flags);
+        assert_eq!(dec.payload_len, prefix.payload_len);
+        assert_eq!(dec.gleif_elf, prefix.gleif_elf);
+    }
+    {
+        let mut mutated = wire;
+        mutated[0x19] ^= 0x02;
+        assert_eq!(AoqPrefix::decode(&mutated), Err(WireError::BadProfile));
+    }
+}

@@ -570,3 +570,30 @@ fn red_witness_validate_header_ct_single_field_mutations_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_validate_header_ct_payload_len_boundaries() {
+    let min_valid = canonical_prefix(0);
+    assert_eq!(
+        aoq_wire::validate_header_ct(&min_valid),
+        0,
+        "validate_header_ct must accept payload_len=0"
+    );
+
+    let max_valid = canonical_prefix(AOQ_MAX_PAYLOAD as u32);
+    assert_eq!(
+        aoq_wire::validate_header_ct(&max_valid),
+        0,
+        "validate_header_ct must accept payload_len=AOQ_MAX_PAYLOAD"
+    );
+
+    for over_len in [AOQ_MAX_PAYLOAD as u32 + 1, u32::MAX] {
+        let mut bad = max_valid;
+        bad[28..32].copy_from_slice(&over_len.to_be_bytes());
+        assert_eq!(
+            aoq_wire::validate_header_ct(&bad),
+            0xE812,
+            "validate_header_ct must return 0xE812 for payload_len={over_len}"
+        );
+    }
+}

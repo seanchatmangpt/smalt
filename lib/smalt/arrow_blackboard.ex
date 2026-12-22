@@ -486,6 +486,24 @@ defmodule Smalt.ArrowBlackboard do
     do: band(band(v, @u64_max), band(bnot(1 <<< band(bit, 63)), @u64_max))
 
   @doc """
+  Branchless toggle bit at `bit & 63` (masked to `u64`).
+
+  Matches `ArrowBbCore.toggle_bit_u64/2`.
+  """
+  @spec toggle_bit_u64(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def toggle_bit_u64(v, bit) when is_integer(v) and is_integer(bit),
+    do: bxor(band(v, @u64_max), band(1 <<< band(bit, 63), @u64_max))
+
+  @doc """
+  Branchless test bit at `bit & 63` (returns `1` if set, else `0`).
+
+  Matches `ArrowBbCore.test_bit_u64/2`.
+  """
+  @spec test_bit_u64(non_neg_integer(), non_neg_integer()) :: 0 | 1
+  def test_bit_u64(v, bit) when is_integer(v) and is_integer(bit),
+    do: band(bsr(band(v, @u64_max), band(bit, 63)), 1)
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
