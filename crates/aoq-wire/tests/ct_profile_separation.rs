@@ -1,0 +1,99 @@
+use aoq_wire::{
+    validate_header_ct, AoqPrefix, WireError, AOQ_PREFIX_LEN, PROFILE_CNSA2_NSS,
+    PROFILE_EU_NATO_HYBRID,
+};
+
+const REFUSAL_HEADER_CT: u32 = 0xE812;
+const PROFILE_OFFSET_START: usize = 24;
+const PROFILE_OFFSET_END: usize = 26;
+
+fn sample_prefix(profile_id: u16) -> AoqPrefix {
+    AoqPrefix {
+        profile_id,
+        flags: 0x0001,
+        gleif_elf: *b"ABCD",
+        payload_len: 64,
+        lease_epoch: 1,
+        frame_seq: 42,
+        aead_iv: [0x11; 12],
+        prefix_tag: [0x22; 16],
+        slab_sha512: [0x33; 64],
+        lease_nonce: [0x44; 32],
+        label_binding: [0x55; 32],
+    }
+}
+
+#[test]
+fn allowed_profiles_roundtrip_separately() {
+    assert_eq!(PROFILE_CNSA2_NSS, 0x0014);
+    assert_eq!(PROFILE_EU_NATO_HYBRID, 0x0015);
+    assert_ne!(PROFILE_CNSA2_NSS, PROFILE_EU_NATO_HYBRID);
+
+    let cnsa = sample_prefix(PROFILE_CNSA2_NSS);
+    let mut cnsa_buf = [0u8; AOQ_PREFIX_LEN];
+    cnsa.encode(&mut cnsa_buf)
+        .expect("0x0014 must encode successfully");
+    assert_eq!(
+        &cnsa_buf[PROFILE_OFFSET_START..PROFILE_OFFSET_END],
+        &0x0014u16.to_be_bytes()
+    );
+    assert_eq!(validate_header_ct(&cnsa_buf), 0);
+    let cnsa_decoded =
+        AoqPrefix::decode(&cnsa_buf).expect("0x0014 wire buffer must decode successfully");
+    assert_eq!(cnsa_decoded, cnsa);
+    assert_eq!(cnsa_decoded.profile_id, PROFILE_CNSA2_NSS);
+
+    let eu_nato = sample_prefix(PROFILE_EU_NATO_HYBRID);
+    let mut eu_nato_buf = [0u8; AOQ_PREFIX_LEN];
+    eu_nato
+        .encode(&mut eu_nato_buf)
+        .expect("0x0015 must encode successfully");
+    assert_eq!(
+        &eu_nato_buf[PROFILE_OFFSET_START..PROFILE_OFFSET_END],
+        &0x0015u16.to_be_bytes()
+    );
+    assert_eq!(validate_header_ct(&eu_nato_buf), 0);
+    let eu_nato_decoded =
+        AoqPrefix::decode(&eu_nato_buf).expect("0x0015 wire buffer must decode successfully");
+    assert_eq!(eu_nato_decoded, eu_nato);
+    assert_eq!(eu_nato_decoded.profile_id, PROFILE_EU_NATO_HYBRID);
+
+    // Ensure the two profiles stay separated on the wire and in decoded structs.
+    assert_ne!(cnsa_buf, eu_nato_buf);
+    assert_ne!(cnsa_decoded.profile_id, eu_nato_decoded.profile_id);
+}
+
+#[test]
+fn disallowed_profiles_rejected_by_encode_decode_and_ct_validator() {
+    let disallowed_profiles: [u16; 4] = [0x0000, 0x0013, 0x0016, 0xFFFF];
+
+    let mut base_buf = [0u8; AOQ_PREFIX_LEN];
+    sample_prefix(PROFILE_CNSA2_NSS)
+        .encode(&mut base_buf)
+        .expect("base 0x0014 frame must encode");
+    assert_eq!(validate_header_ct(&base_buf), 0);
+
+    for bad_profile in disallowed_profiles {
+        let mut out = [0u8; AOQ_PREFIX_LEN];
+        assert_eq!(
+            sample_prefix(bad_profile).encode(&mut out),
+            Err(WireError::BadProfile),
+            "encode must reject profile {bad_profile:#06x}"
+        );
+
+        let mut wire = base_buf;
+        wire[PROFILE_OFFSET_START..PROFILE_OFFSET_END]
+            .copy_from_slice(&bad_profile.to_be_bytes());
+
+        assert_eq!(
+            AoqPrefix::decode(&wire),
+            Err(WireError::BadProfile),
+            "decode must reject profile {bad_profile:#06x}"
+        );
+        assert_eq!(
+            validate_header_ct(&wire),
+            REFUSAL_HEADER_CT,
+            "validate_header_ct must return 0xE812 for profile {bad_profile:#06x}"
+        );
+    }
+}

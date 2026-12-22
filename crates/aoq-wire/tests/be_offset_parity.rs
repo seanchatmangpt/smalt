@@ -300,3 +300,13 @@ fn validate_header_ct_accepts_valid_and_refuses_bad_fields() {
     bad_elf[0x20..0x24].copy_from_slice(b"us01");
     assert_eq!(aoq_wire::validate_header_ct(&bad_elf), 0xE812);
 }
+
+#[test]
+fn ct_profile_ok_accepts_only_0x0014_and_0x0015() {
+    assert_eq!(aoq_wire::ct_profile_ok(0x0014), u64::MAX);
+    assert_eq!(aoq_wire::ct_profile_ok(0x0015), u64::MAX);
+
+    for rejected in [0x0000u16, 0x0013, 0x0016, 0xFFFF] {
+        assert_eq!(aoq_wire::ct_profile_ok(rejected), 0);
+    }
+}

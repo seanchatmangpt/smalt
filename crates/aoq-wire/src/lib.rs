@@ -245,6 +245,22 @@ pub fn validate_header_ct(bytes: &[u8; AOQ_PREFIX_LEN]) -> u32 {
     black_box(mask & 0xE812)
 }
 
+/// Branchless, constant-time profile identifier predicate.
+///
+/// Returns `0xFFFF_FFFF_FFFF_FFFF` iff `profile_id` is `PROFILE_CNSA2_NSS`
+/// or `PROFILE_EU_NATO_HYBRID`, else `0`.
+#[inline(never)]
+pub fn ct_profile_ok(profile_id: u16) -> u64 {
+    let p = black_box(profile_id as u64);
+    let d0 = black_box(p ^ (PROFILE_CNSA2_NSS as u64));
+    let d1 = black_box(p ^ (PROFILE_EU_NATO_HYBRID as u64));
+    let nz0 = (d0 | d0.wrapping_neg()) >> 63;
+    let nz1 = (d1 | d1.wrapping_neg()) >> 63;
+    let bad = black_box(nz0 & nz1);
+    let ok = black_box(bad ^ 1);
+    black_box(ok.wrapping_neg())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +355,15 @@ mod tests {
         let mut bad = buf;
         bad[35] = b'-';
         assert_eq!(validate_header_ct(&bad), 0xE812);
+    }
+
+    #[test]
+    fn ct_profile_ok_accepts_allowed_and_rejects_others() {
+        assert_eq!(ct_profile_ok(PROFILE_CNSA2_NSS), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_profile_ok(PROFILE_EU_NATO_HYBRID), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_profile_ok(0x0000), 0);
+        assert_eq!(ct_profile_ok(0x0013), 0);
+        assert_eq!(ct_profile_ok(0x0016), 0);
+        assert_eq!(ct_profile_ok(u16::MAX), 0);
     }
 }
