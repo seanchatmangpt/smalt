@@ -1,7 +1,7 @@
 /-!
 # AoqWire.ExtractedEquiv (Standalone — NOT yet in `lakefile.toml` roots)
 
-Equivalence obligations linking the future ExLean-extracted shadow module
+Equivalence obligations linking the future Lean2Ex-extracted shadow module
 `AoqWire.Extracted.Wire261221` (from `/Users/sac/smalt/lib/smalt/aoq/wire_26_12_21.ex`)
 against the authoritative Lean specification in `AoqWire.*`.
 
@@ -47,7 +47,7 @@ import AoqWire.CalVer
 import AoqWire.Profile
 import AoqWire.Codec
 import AoqWire.Envelope
--- Pending ExLean output (do not enable until file exists):
+-- Pending Lean2Ex output (do not enable until file exists):
 -- import AoqWire.Extracted.Wire261221
 
 namespace AoqWire.ExtractedEquiv

@@ -20,7 +20,7 @@ This reference summarizes the unified `chatman-lean-core` (`e3bfb9f`) forward-em
 - **No automated translation validation:** `lean2rs`, `lean2ex`, and `ChatmanCore.EmitRust` are Phase-0 direct emitters from restricted Lean definitions/IR (`LeanEmitIR`). No mechanized translation-validation proof links `ChatmanCore/*` Lean theorems to emitted Rust or Elixir ASTs.
 - **Constant-time caveat:** Emitted Rust `Mask64` operations are **not** certified constant-time (CT) until compiled target disassembly passes `check_ring0_ct_disasm.sh`.
 - **Target semantic delta (`coldRestart`):** In `lean2rs` (`watermark_cold_restart`), `ChatmanCore.Watermark.coldRestart` uses `wrapping_add(1)` on `u64` `epoch` at `u64::MAX`, whereas `lean2ex` (`cold_restart/1`) and `ChatmanCore.EmitRust` (`cold_restart`) check overflow and fail closed with `{:error, :epoch_overflow}` / `Err(AdmitError::EpochOverflow)`.
-- **Separation of verifier from controller:** Enforced by `ChatmanCore.Lattice.PromotionWitness` (`verifier ≠ controller`, `not_self_verified` in [Lattice.lean](file:///Users/sac/chatman-lean-core/ChatmanCore/Lattice.lean)) and externally graded under `0xE605` (`anti-cheat`, `leanchecker`, and [axiom_audit.py](file:///Users/sac/spar/verify/lean-bridge/py/axiom_audit.py)); see [TCB_AND_EXLEAN_BOUNDARY.md](file:///Users/sac/chatman-lean-core/docs/TCB_AND_EXLEAN_BOUNDARY.md).
+- **Separation of verifier from controller:** Enforced by `ChatmanCore.Lattice.PromotionWitness` (`verifier ≠ controller`, `not_self_verified` in [Lattice.lean](file:///Users/sac/chatman-lean-core/ChatmanCore/Lattice.lean)) and externally graded under `0xE605` (`anti-cheat`, `leanchecker`, and [axiom_audit.py](file:///Users/sac/spar/verify/lean-bridge/py/axiom_audit.py)); see [TCB_AND_LEAN2EX_BOUNDARY.md](file:///Users/sac/chatman-lean-core/docs/TCB_AND_LEAN2EX_BOUNDARY.md).
 
 ---
 
@@ -36,7 +36,7 @@ LeanEmitIR (total, fail-closed IR: 6 IRTypes, 7 IROps, validateModule/validateFu
          │
          ├──► scripts/verify_lean2_emitters.sh (47-job lake build + SHA-512 idempotency + 8/8 RWs)
          ├──► tests/parity_check.py            (Python 3.13 exact u64 ≡ Rust ≡ Elixir + 0xE811 TOML seal)
-         └──► /Users/sac/exlean              (read-only reverse oracle Elixir -> Lean; 0xEB01..0xEB05)
+         └──► /Users/sac/lean2ex              (read-only reverse oracle Elixir -> Lean; 0xEB01..0xEB05)
 ```
 
 ### 2.1 Specification Core & Total IR
@@ -54,7 +54,7 @@ LeanEmitIR (total, fail-closed IR: 6 IRTypes, 7 IROps, validateModule/validateFu
 | **`lean2rs`** | [Lean2Rs.lean](file:///Users/sac/chatman-lean-core/lean2rs/Lean2Rs.lean), [Lean2RsMain.lean](file:///Users/sac/chatman-lean-core/lean2rs/Lean2RsMain.lean) | `#![no_std]`, `#![forbid(unsafe_code)]`, `// TRACE: <Decl> LEAN_EMIT_PHASE0_NO_TRANS_VALIDATOR`; emits `u64_add_checked`, `Mask64`, `mask_and/or/not`, `Watermark`, `watermark_lt`, `watermark_admit`, `watermark_cold_restart`. | Rejects forbidden Lean tokens (`Nat`..`sorry`, `admit`) and Rust heap/panic patterns (`.unwrap(`, `.expect(`, `panic!(`, `Vec<`, `String`, `Box<`, `alloc::`, `std::`). |
 | **`lean2ex`** | [Lean2Ex.lean](file:///Users/sac/chatman-lean-core/lean2ex/Lean2Ex.lean), [Lean2ExMain.lean](file:///Users/sac/chatman-lean-core/lean2ex/Lean2ExMain.lean) | Pure zero-dep `ChatmanCoreGen` with `@spec`, `# TRACE: <Decl> LEAN_EMIT_PHASE0_NO_TRANS_VALIDATOR`, and `Bitwise.band(..., 0xFFFFFFFFFFFFFFFF)` (`u64MaskHex`) wrapping to prevent BEAM arbitrary-precision integer drift. | Rejects forbidden Lean tokens and BEAM effects (`GenServer`, `Process.sleep`, `:timer.sleep`, `System.cmd`, `Port`, `:socket`, `File.`, `:ets`, `:dets`, `send(`, `receive`, `spawn`); verifies `# TRACE:`, `@spec `, and `0xFFFFFFFFFFFFFFFF`. |
 
-- **Reverse Oracle Boundary (`/Users/sac/exlean`):** [exlean/README.md](file:///Users/sac/exlean/README.md) provides the read-only reverse arrow (`Elixir pure subset -> Lean 4 v4.37.1`, `0xEB01..0xEB05`, `PHASE1_SPEC_ONLY_NO_AUTO_EXTRACT`). `chatman-lean-core` never imports or depends on `exlean`.
+- **Reverse Oracle Boundary (`/Users/sac/lean2ex`):** [lean2ex/README.md](file:///Users/sac/lean2ex/README.md) provides the read-only reverse arrow (`Elixir pure subset -> Lean 4 v4.37.1`, `0xEB01..0xEB05`, `PHASE1_SPEC_ONLY_NO_AUTO_EXTRACT`). `chatman-lean-core` never imports or depends on `lean2ex`.
 
 ---
 
