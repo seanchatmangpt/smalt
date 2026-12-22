@@ -402,3 +402,61 @@ fn encode_decode_preserves_full_64b_slab_sha512() {
     assert_eq!(decoded.slab_sha512, slab_sha512);
     assert_eq!(decoded, prefix);
 }
+
+#[test]
+fn encode_decode_preserves_32b_nonce_and_label_binding() {
+    let lease_nonce = seq_array::<32>(0x10);
+    let label_binding = seq_array::<32>(0x80);
+
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: 0x0102_0304_0506_0708,
+        frame_seq: 0x1112_1314_1516_1718,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xEE; 64],
+        lease_nonce,
+        label_binding,
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x80..0xA0], &lease_nonce);
+    assert_eq!(&wire[0xA0..0xC0], &label_binding);
+    for i in 0..32 {
+        assert_eq!(wire[0x80 + i], 0x10u8.wrapping_add(i as u8));
+        assert_eq!(wire[0xA0 + i], 0x80u8.wrapping_add(i as u8));
+        assert_ne!(wire[0x80 + i], wire[0xA0 + i]);
+    }
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.lease_nonce, lease_nonce);
+    assert_eq!(decoded.label_binding, label_binding);
+    assert_eq!(decoded, prefix);
+
+    for i in 0..32 {
+        let mut mutated = wire;
+        mutated[0x80 + i] ^= 0x55;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated lease_nonce must decode");
+        let mut expected_nonce = lease_nonce;
+        expected_nonce[i] ^= 0x55;
+        assert_eq!(dec.lease_nonce, expected_nonce);
+        assert_eq!(dec.label_binding, label_binding);
+        assert_eq!(dec.slab_sha512, prefix.slab_sha512);
+    }
+
+    for i in 0..32 {
+        let mut mutated = wire;
+        mutated[0xA0 + i] ^= 0xA5;
+        let dec = AoqPrefix::decode(&mutated).expect("mutated label_binding must decode");
+        let mut expected_label = label_binding;
+        expected_label[i] ^= 0xA5;
+        assert_eq!(dec.label_binding, expected_label);
+        assert_eq!(dec.lease_nonce, lease_nonce);
+        assert_eq!(dec.slab_sha512, prefix.slab_sha512);
+    }
+}

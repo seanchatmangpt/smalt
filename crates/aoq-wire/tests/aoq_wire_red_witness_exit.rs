@@ -369,3 +369,14 @@ fn red_witness_prefix_truncated_rejected() {
         "191-byte slice must fail decode with Truncated"
     );
 }
+
+#[test]
+fn red_witness_prefix_193_bytes_too_long() {
+    // AoqPrefix::decode checks `bytes.len() < AOQ_PREFIX_LEN` (192), so slices >= 192 bytes
+    // pass the length check and fail on the magic check (`bytes[0..4] != AOQ_MAGIC`).
+    assert_eq!(
+        AoqPrefix::decode(&[0u8; 193]),
+        Err(WireError::BadMagic),
+        "193-byte zeroed slice must pass len >= 192 check and fail decode with BadMagic"
+    );
+}

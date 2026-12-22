@@ -515,4 +515,17 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "min_u64/2" do
+    test "returns the minimum of two u64 values" do
+      for {a, b, expected} <- [
+            {0, 0, 0},
+            {0, 1, 0},
+            {5, 3, 3},
+            {0xFFFF_FFFF_FFFF_FFFE, 0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFE}
+          ] do
+        assert ArrowBlackboard.min_u64(a, b) == expected
+      end
+    end
+  end
 end

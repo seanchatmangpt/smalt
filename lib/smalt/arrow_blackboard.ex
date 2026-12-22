@@ -323,6 +323,23 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless minimum of two `u64`-masked integers (wrapping mod 2^64).
+
+  Matches `ArrowBbCore.min_u64/2`.
+  """
+  @spec min_u64(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def min_u64(a, b) when is_integer(a) and is_integer(b) do
+    a = band(a, @u64_max)
+    b = band(b, @u64_max)
+    diff = band(a - b, @u64_max)
+    not_a = band(bnot(a), @u64_max)
+    eq_hi = band(bnot(bxor(a, b)), @u64_max)
+    borrow = band(bsr(bor(band(not_a, b), band(eq_hi, diff)), 63), 1)
+    mask = band(-borrow, @u64_max)
+    band(bxor(b, band(bxor(a, b), mask)), @u64_max)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
