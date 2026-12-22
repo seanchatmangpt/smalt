@@ -442,3 +442,19 @@ kind-prune` when `kind-images` refuses. Design, orders and receipts: `docs/jira/
 | Last commit date | 2026-12-05 (`git -C ~/smalt log -1 --format=%cI` → `2026-12-05T23:03:14-08:00`) |
 | Status | active |
 | Status evidence | Last commit 2026-12-05, three days before this README was drafted (2026-12-08); the five preceding commits are all 2026-12-05 (`git log -5 --format='%h %cI'`) |
+
+## Release status — `v26.12.21`
+
+| Field | Value |
+|---|---|
+| Annotated tag | `v26.12.21` (`22547b9c`, `origin/main` `ahead = 0`) |
+| `crates/aoq-wire` (`--release`) | `138/138` (`50` RW, `48` `be_offset_parity`) |
+| `arrow_blackboard_test.exs` | `79/79` |
+| ISO 20275 contract | `gleif_elf` `[A-Z0-9]{4}` |
+| Standing | `PARTIAL_ALIVE` |
+| `ga_eligible` | `false` |
+| `crypto_mode` | `SHA-512-CHAIN-PHASE0` |
+| `dcat_enabled` | `false` |
+| Exposure boundary | `OWNED_LOCAL_UNPLUGGABLE_ONLY` |
+
+Historical sections above (including the `2026-12-05` `Repository status` table at `ebc78c64`) are retained unchanged for provenance.

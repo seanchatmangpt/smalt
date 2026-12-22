@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [v26.12.21] - 2026-12-22
+
+Standing: `PARTIAL_ALIVE`, `ga_eligible = false`, `crypto_mode = "SHA-512-CHAIN-PHASE0"`, `dcat_enabled = false`, `OWNED_LOCAL_UNPLUGGABLE_ONLY`.
+
+### Verified / Tagged
+
+- Tagged `v26.12.21` on `main` (`22547b9c`, `ahead = 0`).
+- `crates/aoq-wire` `--release`: `138/138` (`50` RW, `48` `be_offset_parity`; full `0xBF→0x00` 192 B boundary-byte sweep, 13-span tiling, all-32 `magic`/`calver`/`gleif_elf` flips, all-64 `lease_epoch`/`frame_seq`, all-96 `aead_iv`, all-128 `prefix_tag`, all-512 `slab_sha512`).
+- `arrow_blackboard_test.exs`: `79/79`.
+
 ## [26.11.14] - 2026-11-14 GCP and AWS emulator surfaces
 
 Standing: UNVERIFIED. Tickets `docs/jira/v26.11.14/smalt-13.md`,
