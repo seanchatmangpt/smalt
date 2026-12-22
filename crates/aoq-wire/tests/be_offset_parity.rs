@@ -460,3 +460,36 @@ fn encode_decode_preserves_32b_nonce_and_label_binding() {
         assert_eq!(dec.slab_sha512, prefix.slab_sha512);
     }
 }
+
+#[test]
+fn encode_decode_preserves_epoch_and_seq_u64_max() {
+    let prefix = AoqPrefix {
+        profile_id: PROFILE_CNSA2_NSS,
+        flags: 0x0001,
+        gleif_elf: *b"US01",
+        payload_len: 64,
+        lease_epoch: u64::MAX,
+        frame_seq: u64::MAX - 1,
+        aead_iv: [0xAA; 12],
+        prefix_tag: [0xBB; 16],
+        slab_sha512: [0xCC; 64],
+        lease_nonce: [0xDD; 32],
+        label_binding: [0xEE; 32],
+    };
+
+    let mut wire = [0u8; AOQ_PREFIX_LEN];
+    prefix.encode(&mut wire).expect("valid prefix must encode");
+
+    assert_eq!(&wire[0x08..0x10], &[0xFF; 8]);
+    assert_eq!(
+        &wire[0x10..0x18],
+        &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE]
+    );
+    assert_eq!(&wire[0x08..0x10], &u64::MAX.to_be_bytes());
+    assert_eq!(&wire[0x10..0x18], &(u64::MAX - 1).to_be_bytes());
+
+    let decoded = AoqPrefix::decode(&wire).expect("encoded prefix must decode");
+    assert_eq!(decoded.lease_epoch, u64::MAX);
+    assert_eq!(decoded.frame_seq, u64::MAX - 1);
+    assert_eq!(decoded, prefix);
+}

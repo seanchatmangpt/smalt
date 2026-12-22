@@ -528,4 +528,16 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "clamp_u64/3" do
+    test "clamps a u64 value within inclusive bounds" do
+      for {val, lo, hi, expected} <- [
+            {5, 10, 20, 10},
+            {15, 10, 20, 15},
+            {25, 10, 20, 20}
+          ] do
+        assert ArrowBlackboard.clamp_u64(val, lo, hi) == expected
+      end
+    end
+  end
 end

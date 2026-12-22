@@ -340,6 +340,16 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless clamp of a `u64`-masked integer `x` to `[lo, hi]` (wrapping mod 2^64).
+
+  Matches `ArrowBbCore.clamp_u64/3`.
+  """
+  @spec clamp_u64(non_neg_integer(), non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def clamp_u64(x, lo, hi) when is_integer(x) and is_integer(lo) and is_integer(hi) do
+    min_u64(max_u64(x, lo), hi)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
