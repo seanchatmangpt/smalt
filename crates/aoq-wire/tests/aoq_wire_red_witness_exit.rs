@@ -392,3 +392,17 @@ fn red_witness_prefix_len_191_never_panics_and_truncates() {
         );
     }
 }
+
+#[test]
+fn red_witness_bad_magic_each_byte_refused() {
+    let buf = canonical_prefix(64);
+    for byte in 0..4 {
+        let mut bad = buf;
+        bad[byte] ^= 0x01;
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::BadMagic),
+            "magic mutation at byte {byte} must fail decode with BadMagic"
+        );
+    }
+}

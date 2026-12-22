@@ -553,4 +553,20 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "saturating_sub_u64/2" do
+    test "subtracts two u64 values and saturates at 0 on underflow" do
+      for {a, b, expected} <- [
+            {0, 0, 0},
+            {10, 3, 7},
+            {3, 10, 0},
+            {0, 1, 0},
+            {0xFFFF_FFFF_FFFF_FFFF, 0, 0xFFFF_FFFF_FFFF_FFFF},
+            {0xFFFF_FFFF_FFFF_FFFF, 1, 0xFFFF_FFFF_FFFF_FFFE},
+            {0, 0xFFFF_FFFF_FFFF_FFFF, 0}
+          ] do
+        assert ArrowBlackboard.saturating_sub_u64(a, b) == expected
+      end
+    end
+  end
 end

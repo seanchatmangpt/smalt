@@ -367,6 +367,22 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless saturating subtraction of two `u64`-masked integers.
+
+  Returns `max(band(a, @u64_max) - band(b, @u64_max), 0)`.
+  Matches `ArrowBbCore.saturating_sub_u64/2`.
+  """
+  @spec saturating_sub_u64(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def saturating_sub_u64(a, b) when is_integer(a) and is_integer(b) do
+    a = band(a, @u64_max)
+    b = band(b, @u64_max)
+    diff = a - b
+    underflow = band(bsr(diff, 64), 1)
+    keep_mask = band(underflow - 1, @u64_max)
+    band(diff, keep_mask)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
