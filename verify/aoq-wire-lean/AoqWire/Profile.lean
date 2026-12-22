@@ -1,15 +1,14 @@
 /-!
   AoqWire.Profile — Wire compliance profiles `0x0014` (`cnsa2Nss`) and `0x0015` (`euNatoHybrid`).
 
-  NOTE (verified cross-repo divergence on `0x0015`, unresolved):
-  - Here, `allowed .euNatoHybrid .blake3` is `true` (together with `.mlDsa65`, `.mlKem768`, and
-    `.slhDsa`, while `cnsa2Nss` algorithms return `false`), making `0x0014` and `0x0015` strictly
-    disjoint (`theorem profiles_disjoint`).
-  - In `chatman-lean-core/tks/lean/Tks/Profile.lean`, `0x0015` is named `dualHybrid`, sets
-    `allowed .dualHybrid .BLAKE3 = false` (line 84), and proves `blake3_always_forbidden` across
-    all profiles. It also permits `SHA512`, `MLKEM1024`, `MLDSA87`, `LMS`, and `XMSS` alongside
-    `SLHDSA`, `MLDSA65`, and `MLKEM768` (so `0x0014` and `0x0015` are not disjoint there).
-  No theorem or `allowed` match arm is altered by this documentation note.
+  NOTE (0x0015 aligned on legacy-hash prohibition; PQC-set disjointness intentional):
+  - Both here (`euNatoHybrid`) and in `chatman-lean-core/tks/lean/Tks/Profile.lean`
+    (`dualHybrid`, line 84), `0x0015` forbids the legacy hash (`allowed .euNatoHybrid .blake3 = false`,
+    `theorem blake3_always_forbidden`).
+  - `euNatoHybrid` intentionally stays strictly disjoint from `cnsa2Nss` (`0x0014`)
+    via `theorem profiles_disjoint` (permitting only `.mlDsa65`, `.mlKem768`, `.slhDsa`),
+    whereas `Tks.Profile.dualHybrid` permits the union of `cnsa2Nss` and hybrid PQC algs.
+  No `cnsa2Nss` arm or `Audit.lean:68` pin is altered.
 -/
 
 namespace AoqWire.Profile
@@ -46,7 +45,7 @@ def allowed : Profile → Alg → Bool
   | .cnsa2Nss, .mlDsa87       => true
   | .cnsa2Nss, .lmsVerifyOnly => true
   | .cnsa2Nss, _              => false
-  | .euNatoHybrid, .blake3    => true
+  | .euNatoHybrid, .blake3    => false
   | .euNatoHybrid, .mlDsa65   => true
   | .euNatoHybrid, .mlKem768  => true
   | .euNatoHybrid, .slhDsa    => true
@@ -61,5 +60,10 @@ theorem cnsa2_forbids_slhDsa   : allowed .cnsa2Nss .slhDsa = false := by decide
 theorem profiles_disjoint (a : Alg) :
     ¬ (allowed .cnsa2Nss a = true ∧ allowed .euNatoHybrid a = true) := by
   cases a <;> simp [allowed]
+
+theorem euNato_forbids_blake3 : allowed .euNatoHybrid .blake3 = false := by decide
+
+theorem blake3_always_forbidden (p : Profile) : allowed p .blake3 = false := by
+  cases p <;> rfl
 
 end AoqWire.Profile
