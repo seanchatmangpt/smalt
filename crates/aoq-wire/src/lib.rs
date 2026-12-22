@@ -175,74 +175,71 @@ impl AoqPrefix {
 /// `magic`, `calver`, `profile_id`, `flags`, `payload_len`, or `gleif_elf`.
 #[inline(never)]
 pub fn validate_header_ct(bytes: &[u8; AOQ_PREFIX_LEN]) -> u32 {
-    let magic_diff = (black_box(bytes[0] ^ AOQ_MAGIC[0]) as u32)
-        | (black_box(bytes[1] ^ AOQ_MAGIC[1]) as u32)
-        | (black_box(bytes[2] ^ AOQ_MAGIC[2]) as u32)
-        | (black_box(bytes[3] ^ AOQ_MAGIC[3]) as u32);
-    let bad_magic = (magic_diff | magic_diff.wrapping_neg()) >> 31;
+    macro_rules! ct_nz {
+        ($diff:expr) => {{
+            let d = black_box($diff);
+            let neg = black_box(d.wrapping_neg());
+            black_box((d | neg) >> 31)
+        }};
+    }
 
-    let calver = u32::from_be_bytes([
-        black_box(bytes[4]),
-        black_box(bytes[5]),
-        black_box(bytes[6]),
-        black_box(bytes[7]),
-    ]);
-    let calver_diff = calver ^ AOQ_CALVER_BCD;
-    let bad_calver = (calver_diff | calver_diff.wrapping_neg()) >> 31;
+    const EXPECTED_MAGIC: u32 = u32::from_be_bytes(AOQ_MAGIC);
+    let magic = black_box(u32::from_be_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3],
+    ]));
+    let bad_magic = ct_nz!(magic ^ black_box(EXPECTED_MAGIC));
 
-    let profile_id = u16::from_be_bytes([black_box(bytes[24]), black_box(bytes[25])]) as u32;
-    let p0_diff = profile_id ^ (PROFILE_CNSA2_NSS as u32);
-    let p1_diff = profile_id ^ (PROFILE_EU_NATO_HYBRID as u32);
-    let bad_p0 = (p0_diff | p0_diff.wrapping_neg()) >> 31;
-    let bad_p1 = (p1_diff | p1_diff.wrapping_neg()) >> 31;
-    let bad_profile = bad_p0 & bad_p1;
+    let calver = black_box(u32::from_be_bytes([
+        bytes[4], bytes[5], bytes[6], bytes[7],
+    ]));
+    let bad_calver = ct_nz!(calver ^ black_box(AOQ_CALVER_BCD));
 
-    let flags = u16::from_be_bytes([black_box(bytes[26]), black_box(bytes[27])]) as u32;
-    let flags_diff = flags & (!(FLAG_KNOWN_MASK as u32) & 0xFFFF);
-    let bad_flags = (flags_diff | flags_diff.wrapping_neg()) >> 31;
+    let profile_id = black_box(u16::from_be_bytes([bytes[24], bytes[25]]) as u32);
+    let bad_p0 = ct_nz!(profile_id ^ black_box(PROFILE_CNSA2_NSS as u32));
+    let bad_p1 = ct_nz!(profile_id ^ black_box(PROFILE_EU_NATO_HYBRID as u32));
+    let bad_profile = black_box(bad_p0 & bad_p1);
 
-    let payload_len = u32::from_be_bytes([
-        black_box(bytes[28]),
-        black_box(bytes[29]),
-        black_box(bytes[30]),
-        black_box(bytes[31]),
-    ]);
-    let bad_payload = ((AOQ_MAX_PAYLOAD as u64).wrapping_sub(payload_len as u64) >> 63) as u32;
+    let flags = black_box(u16::from_be_bytes([bytes[26], bytes[27]]) as u32);
+    let flags_mask = black_box(!(FLAG_KNOWN_MASK as u32) & 0xFFFF);
+    let bad_flags = ct_nz!(flags & flags_mask);
 
-    let elf_b0 = black_box(bytes[32]) as u32;
-    let elf_b1 = black_box(bytes[33]) as u32;
-    let elf_b2 = black_box(bytes[34]) as u32;
-    let elf_b3 = black_box(bytes[35]) as u32;
+    let payload_len = black_box(u32::from_be_bytes([
+        bytes[28], bytes[29], bytes[30], bytes[31],
+    ]));
+    let max_payload = black_box(AOQ_MAX_PAYLOAD as u64);
+    let payload_diff = black_box(max_payload.wrapping_sub(payload_len as u64));
+    let bad_payload = black_box((payload_diff >> 63) as u32);
 
-    let bad_elf_b0 = (((!(elf_b0.wrapping_sub(b'A' as u32) >> 31))
-        & (!((b'Z' as u32).wrapping_sub(elf_b0) >> 31)))
-        | ((!(elf_b0.wrapping_sub(b'0' as u32) >> 31))
-            & (!((b'9' as u32).wrapping_sub(elf_b0) >> 31))))
-        & 1
-        ^ 1;
-    let bad_elf_b1 = (((!(elf_b1.wrapping_sub(b'A' as u32) >> 31))
-        & (!((b'Z' as u32).wrapping_sub(elf_b1) >> 31)))
-        | ((!(elf_b1.wrapping_sub(b'0' as u32) >> 31))
-            & (!((b'9' as u32).wrapping_sub(elf_b1) >> 31))))
-        & 1
-        ^ 1;
-    let bad_elf_b2 = (((!(elf_b2.wrapping_sub(b'A' as u32) >> 31))
-        & (!((b'Z' as u32).wrapping_sub(elf_b2) >> 31)))
-        | ((!(elf_b2.wrapping_sub(b'0' as u32) >> 31))
-            & (!((b'9' as u32).wrapping_sub(elf_b2) >> 31))))
-        & 1
-        ^ 1;
-    let bad_elf_b3 = (((!(elf_b3.wrapping_sub(b'A' as u32) >> 31))
-        & (!((b'Z' as u32).wrapping_sub(elf_b3) >> 31)))
-        | ((!(elf_b3.wrapping_sub(b'0' as u32) >> 31))
-            & (!((b'9' as u32).wrapping_sub(elf_b3) >> 31))))
-        & 1
-        ^ 1;
-    let bad_elf = bad_elf_b0 | bad_elf_b1 | bad_elf_b2 | bad_elf_b3;
+    let ch_a_upper = black_box(b'A' as u32);
+    let ch_z_upper = black_box(b'Z' as u32);
+    let ch_0 = black_box(b'0' as u32);
+    let ch_9 = black_box(b'9' as u32);
 
-    let bad = black_box(bad_magic | bad_calver | bad_profile | bad_flags | bad_payload | bad_elf);
-    let mask = bad.wrapping_neg();
-    black_box(mask & 0xE812)
+    let mut bad_elf = black_box(0u32);
+    macro_rules! fold_elf_byte {
+        ($idx:expr) => {{
+            let b = black_box(bytes[$idx] as u32);
+            let lt_a = black_box(b.wrapping_sub(ch_a_upper) >> 31);
+            let gt_z = black_box(ch_z_upper.wrapping_sub(b) >> 31);
+            let not_az = black_box(lt_a | gt_z);
+            let lt_0 = black_box(b.wrapping_sub(ch_0) >> 31);
+            let gt_9 = black_box(ch_9.wrapping_sub(b) >> 31);
+            let not_09 = black_box(lt_0 | gt_9);
+            let bad_b = black_box(not_az & not_09);
+            bad_elf = black_box(bad_elf | bad_b);
+        }};
+    }
+    fold_elf_byte!(32);
+    fold_elf_byte!(33);
+    fold_elf_byte!(34);
+    fold_elf_byte!(35);
+
+    let bad_01 = black_box(bad_magic | bad_calver);
+    let bad_23 = black_box(bad_profile | bad_flags);
+    let bad_45 = black_box(bad_payload | bad_elf);
+    let bad = black_box(black_box(bad_01 | bad_23) | bad_45);
+    let mask = black_box(bad.wrapping_neg());
+    black_box(mask & black_box(0xE812u32))
 }
 
 /// Branchless, constant-time profile identifier predicate.
@@ -258,6 +255,20 @@ pub fn ct_profile_ok(profile_id: u16) -> u64 {
     let nz1 = (d1 | d1.wrapping_neg()) >> 63;
     let bad = black_box(nz0 & nz1);
     let ok = black_box(bad ^ 1);
+    black_box(ok.wrapping_neg())
+}
+
+/// Branchless, constant-time flags predicate.
+///
+/// Returns `0xFFFF_FFFF_FFFF_FFFF` iff `(flags & !FLAG_KNOWN_MASK) == 0`,
+/// else `0`.
+#[inline(never)]
+pub fn ct_flags_ok(flags: u16) -> u64 {
+    let f = black_box(flags as u64);
+    let mask = black_box(!(FLAG_KNOWN_MASK as u64));
+    let bad = black_box(f & mask);
+    let nz = black_box((bad | bad.wrapping_neg()) >> 63);
+    let ok = black_box(nz ^ 1);
     black_box(ok.wrapping_neg())
 }
 
@@ -365,5 +376,16 @@ mod tests {
         assert_eq!(ct_profile_ok(0x0013), 0);
         assert_eq!(ct_profile_ok(0x0016), 0);
         assert_eq!(ct_profile_ok(u16::MAX), 0);
+    }
+
+    #[test]
+    fn ct_flags_ok_accepts_known_and_rejects_unknown() {
+        assert_eq!(ct_flags_ok(0x0000), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_flags_ok(0x0001), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_flags_ok(FLAG_KNOWN_MASK), 0xFFFF_FFFF_FFFF_FFFF);
+        assert_eq!(ct_flags_ok(0x0010), 0);
+        assert_eq!(ct_flags_ok(0x0011), 0);
+        assert_eq!(ct_flags_ok(0x8000), 0);
+        assert_eq!(ct_flags_ok(u16::MAX), 0);
     }
 }

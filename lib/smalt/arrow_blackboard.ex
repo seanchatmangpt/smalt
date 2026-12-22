@@ -1,0 +1,358 @@
+defmodule Smalt.ArrowBlackboard do
+  @moduledoc """
+  Canonical 64-byte little-endian Arrow Blackboard header (`AOSL`) codec and
+  `0.20.3` outer-TLS-termination -> internal Blackboard slab boundary.
+
+  This module is pure Elixir with zero external dependencies and performs no
+  external allocations.
+
+  ## Wire layout (64 bytes, little-endian, 64-byte alignment contract)
+
+  | Offset | Size | Field | Constraint |
+  |--------|------|-------|------------|
+  | `0..4` | 4 | `magic` | Exact bytes `"AOSL"` (`[0x41, 0x4F, 0x53, 0x4C]`) |
+  | `4..8` | 4 | `flags` | `u32` LE, MUST equal `1` (`FLAG_ARROW_SLAB = 1 <<< 0`) |
+  | `8..16` | 8 | `offset_bytes` | `u64` LE, MUST be a multiple of `64` |
+  | `16..24` | 8 | `payload_len` | `u64` LE, MUST be `> 0` and `offset_bytes + payload_len <= 2^64 - 1` |
+  | `24..32` | 8 | `alignment_bytes` | `u64` LE, MUST equal `64` |
+  | `32..64` | 32 | `reserved` | `[u8; 32]`, MUST be all `0x00` |
+
+  Any validation, framing, overflow, alignment, or boundary violation returns
+  `{:error, 0xEB10}` (`60176`).
+
+  ## Companion frame sizes & posture
+
+    * `AoQ1 v4` header: `192` bytes (`3 × 64`)
+    * `PccfV2` envelope: `768` bytes (`12 × 64`)
+    * `AOD2` footer: `4800` bytes (`75 × 64`)
+    * `wasm-strip` posture: density ONLY (never secrecy)
+    * Lean core cross-reference: `ArrowBbCore` (`chatman-lean-core/lib/arrow_bb_core/`)
+    * Standing: `PARTIAL_ALIVE`, `ga_eligible = false`
+  """
+
+  import Bitwise, only: [<<<: 2]
+
+  @magic <<"AOSL">>
+  @header_bytes 64
+  @alignment_bytes 64
+  @flag_arrow_slab 1 <<< 0
+  @refusal_code 0xEB10
+  @u64_max 0xFFFF_FFFF_FFFF_FFFF
+  @zero_reserved <<0::256>>
+
+  @aoq1_v4_header_bytes 192
+  @pccf_v2_bytes 768
+  @aod2_footer_bytes 4800
+
+  @tls_profile "0.20.3"
+  @allowed_internal_ciphers ["AES-256-GCM", "AES-256-GMAC"]
+
+  @enforce_keys [:offset_bytes, :payload_len]
+  defstruct magic: @magic,
+            flags: @flag_arrow_slab,
+            offset_bytes: 0,
+            payload_len: 0,
+            alignment_bytes: @alignment_bytes,
+            reserved: @zero_reserved
+
+  @typedoc "Canonical 64-byte `AOSL` Arrow Blackboard header."
+  @type t :: %__MODULE__{
+          magic: <<_::32>>,
+          flags: non_neg_integer(),
+          offset_bytes: non_neg_integer(),
+          payload_len: non_neg_integer(),
+          alignment_bytes: non_neg_integer(),
+          reserved: <<_::256>>
+        }
+
+  @typedoc "Typed refusal returned on any `AOSL` or boundary violation (`60176`)."
+  @type refusal :: {:error, 0xEB10}
+
+  @doc "Canonical 4-byte `AOSL` magic (`<<0x41, 0x4F, 0x53, 0x4C>>`)."
+  @spec magic() :: <<_::32>>
+  def magic, do: @magic
+
+  @doc "Exact canonical `AOSL` header size in bytes (`64`)."
+  @spec header_bytes() :: 64
+  def header_bytes, do: @header_bytes
+
+  @doc "Required Blackboard slab alignment in bytes (`64`)."
+  @spec alignment_bytes() :: 64
+  def alignment_bytes, do: @alignment_bytes
+
+  @doc "Required slab flag bit (`1 <<< 0 == 1`)."
+  @spec flag_arrow_slab() :: 1
+  def flag_arrow_slab, do: @flag_arrow_slab
+
+  @doc "Refusal code returned on any `AOSL` or boundary violation (`0xEB10` / `60176`)."
+  @spec refusal_code() :: 0xEB10
+  def refusal_code, do: @refusal_code
+
+  @doc "Companion `AoQ1 v4` header size in bytes (`192 = 3 × 64`)."
+  @spec aoq1_v4_header_bytes() :: 192
+  def aoq1_v4_header_bytes, do: @aoq1_v4_header_bytes
+
+  @doc "Companion `PccfV2` envelope size in bytes (`768 = 12 × 64`)."
+  @spec pccf_v2_bytes() :: 768
+  def pccf_v2_bytes, do: @pccf_v2_bytes
+
+  @doc "Companion `AOD2` archival footer size in bytes (`4800 = 75 × 64`)."
+  @spec aod2_footer_bytes() :: 4800
+  def aod2_footer_bytes, do: @aod2_footer_bytes
+
+  @doc "Companion frame sizes in bytes (`AoQ1 v4`, `PccfV2`, `AOD2`)."
+  @spec companion_frame_sizes() :: %{
+          aoq1_v4_header: 192,
+          pccf_v2: 768,
+          aod2_footer: 4800
+        }
+  def companion_frame_sizes do
+    %{
+      aoq1_v4_header: @aoq1_v4_header_bytes,
+      pccf_v2: @pccf_v2_bytes,
+      aod2_footer: @aod2_footer_bytes
+    }
+  end
+
+  @doc "Quarantined outer TLS termination profile identifier (`\"0.20.3\"`)."
+  @spec tls_profile() :: String.t()
+  def tls_profile, do: @tls_profile
+
+  @doc "GA eligibility status for this boundary adapter (`false`)."
+  @spec ga_eligible?() :: false
+  def ga_eligible?, do: false
+
+  @doc "Current verification standing for this boundary adapter (`:PARTIAL_ALIVE`)."
+  @spec standing() :: :PARTIAL_ALIVE
+  def standing, do: :PARTIAL_ALIVE
+
+  @doc """
+  Boundary posture descriptor for the `0.20.3` outer-TLS-termination -> internal
+  Blackboard slab boundary.
+  """
+  @spec boundary_contract() :: map()
+  def boundary_contract do
+    %{
+      tls_profile: @tls_profile,
+      header_bytes: @header_bytes,
+      alignment_bytes: @alignment_bytes,
+      flag_arrow_slab: @flag_arrow_slab,
+      refusal_code: @refusal_code,
+      companion_frame_sizes: companion_frame_sizes(),
+      wasm_strip_posture: :density_only,
+      ga_eligible: false,
+      standing: :PARTIAL_ALIVE
+    }
+  end
+
+  @doc """
+  Construct and validate a canonical `Smalt.ArrowBlackboard` header struct.
+
+  Returns `{:ok, header}` or `{:error, 0xEB10}`.
+  """
+  @spec new(non_neg_integer(), pos_integer(), keyword()) :: {:ok, t()} | refusal()
+  def new(offset_bytes, payload_len, opts \\ [])
+
+  def new(offset_bytes, payload_len, opts) when is_list(opts) do
+    header = %__MODULE__{
+      magic: Keyword.get(opts, :magic, @magic),
+      flags: Keyword.get(opts, :flags, @flag_arrow_slab),
+      offset_bytes: offset_bytes,
+      payload_len: payload_len,
+      alignment_bytes: Keyword.get(opts, :alignment_bytes, @alignment_bytes),
+      reserved: Keyword.get(opts, :reserved, @zero_reserved)
+    }
+
+    with :ok <- validate(header) do
+      {:ok, header}
+    end
+  end
+
+  def new(_offset_bytes, _payload_len, _opts), do: {:error, @refusal_code}
+
+  @doc """
+  Validate a 4-tuple slab descriptor `(alignment_bytes, offset_bytes, flags, payload_len)`.
+
+  Returns `:ok` or `{:error, 0xEB10}`.
+  """
+  @spec validate_slab(term(), term(), term(), term()) :: :ok | refusal()
+  def validate_slab(alignment_bytes, offset_bytes, flags, payload_len)
+      when is_integer(alignment_bytes) and alignment_bytes == @alignment_bytes and
+             is_integer(flags) and flags == @flag_arrow_slab and
+             is_integer(offset_bytes) and offset_bytes >= 0 and offset_bytes <= @u64_max and
+             rem(offset_bytes, @alignment_bytes) == 0 and
+             is_integer(payload_len) and payload_len > 0 and payload_len <= @u64_max and
+             offset_bytes + payload_len <= @u64_max do
+    :ok
+  end
+
+  def validate_slab(_alignment_bytes, _offset_bytes, _flags, _payload_len),
+    do: {:error, @refusal_code}
+
+  @doc """
+  Validate that a `u64` byte value (offset or size) is 64-byte aligned.
+
+  Returns `:ok` or `{:error, 0xEB10}`.
+  """
+  @spec validate_align64(term()) :: :ok | refusal()
+  def validate_align64(bytes)
+      when is_integer(bytes) and bytes >= 0 and bytes <= @u64_max and
+             rem(bytes, @alignment_bytes) == 0 do
+    :ok
+  end
+
+  def validate_align64(_bytes), do: {:error, @refusal_code}
+
+  @doc """
+  Validate that a `u64` byte value (offset or size) is 128-byte aligned.
+
+  Returns `:ok` or `{:error, 0xEB10}`.
+  """
+  @spec validate_align128(term()) :: :ok | refusal()
+  def validate_align128(bytes)
+      when is_integer(bytes) and bytes >= 0 and bytes <= @u64_max and
+             rem(bytes, 128) == 0 do
+    :ok
+  end
+
+  def validate_align128(_bytes), do: {:error, @refusal_code}
+
+  @doc """
+  Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
+  (`0x414F534C`) Arrow Blackboard prefix header.
+
+  Returns `:ok` or `{:error, 0xEB10}`.
+  """
+  @spec validate_prefix_64(term()) :: :ok | refusal()
+  def validate_prefix_64(<<prefix::binary-size(@header_bytes), _rest::binary>>) do
+    case decode(prefix) do
+      {:ok, _header} -> :ok
+      {:error, @refusal_code} -> {:error, @refusal_code}
+    end
+  end
+
+  def validate_prefix_64(_raw), do: {:error, @refusal_code}
+
+  @doc """
+  Validate a `%Smalt.ArrowBlackboard{}` struct or equivalent map.
+
+  Returns `:ok` or `{:error, 0xEB10}`.
+  """
+  @spec validate(term()) :: :ok | refusal()
+  def validate(%{
+        magic: @magic,
+        flags: flags,
+        offset_bytes: offset_bytes,
+        payload_len: payload_len,
+        alignment_bytes: alignment_bytes,
+        reserved: @zero_reserved
+      }) do
+    validate_slab(alignment_bytes, offset_bytes, flags, payload_len)
+  end
+
+  def validate(_other), do: {:error, @refusal_code}
+
+  @doc """
+  Encode a validated header into its canonical 64-byte little-endian wire binary.
+
+  Returns `{:ok, <<_::512>>}` or `{:error, 0xEB10}`.
+  """
+  @spec encode(term()) :: {:ok, <<_::512>>} | refusal()
+  def encode(header) do
+    case validate(header) do
+      :ok ->
+        wire = <<
+          @magic::binary,
+          header.flags::little-unsigned-32,
+          header.offset_bytes::little-unsigned-64,
+          header.payload_len::little-unsigned-64,
+          header.alignment_bytes::little-unsigned-64,
+          @zero_reserved::binary
+        >>
+
+        {:ok, wire}
+
+      {:error, @refusal_code} ->
+        {:error, @refusal_code}
+    end
+  end
+
+  @doc "Alias for `encode/1`."
+  @spec to_le_bytes(term()) :: {:ok, <<_::512>>} | refusal()
+  def to_le_bytes(header), do: encode(header)
+
+  @doc """
+  Decode and validate an exact 64-byte little-endian `AOSL` header binary.
+
+  Rejects non-binaries, lengths other than `64` bytes, non-`AOSL` magic,
+  flags other than `1`, unaligned offsets, zero payload length, `u64` offset +
+  length overflow, alignment other than `64`, and non-zero reserved slack with
+  `{:error, 0xEB10}`.
+  """
+  @spec decode(term()) :: {:ok, t()} | refusal()
+  def decode(
+        <<
+          magic::binary-size(4),
+          flags::little-unsigned-32,
+          offset_bytes::little-unsigned-64,
+          payload_len::little-unsigned-64,
+          alignment_bytes::little-unsigned-64,
+          reserved::binary-size(32)
+        >>
+      ) do
+    header = %__MODULE__{
+      magic: magic,
+      flags: flags,
+      offset_bytes: offset_bytes,
+      payload_len: payload_len,
+      alignment_bytes: alignment_bytes,
+      reserved: reserved
+    }
+
+    with :ok <- validate(header) do
+      {:ok, header}
+    end
+  end
+
+  def decode(_other), do: {:error, @refusal_code}
+
+  @doc "Alias for `decode/1`."
+  @spec from_le_bytes(term()) :: {:ok, t()} | refusal()
+  def from_le_bytes(raw), do: decode(raw)
+
+  @doc """
+  Enforce the `0.20.3` outer-TLS-termination -> internal Blackboard slab
+  boundary over a 64-byte `AOSL` binary or `%Smalt.ArrowBlackboard{}` header.
+
+  Requires `outer_tls_terminated == true`; any boundary violation or malformed
+  header returns `{:error, 0xEB10}`.
+  """
+  @spec admit_boundary(term(), term()) :: {:ok, t()} | refusal()
+  def admit_boundary(true, raw) when is_binary(raw), do: decode(raw)
+
+  def admit_boundary(true, %__MODULE__{} = header) do
+    with :ok <- validate(header) do
+      {:ok, header}
+    end
+  end
+
+  def admit_boundary(_outer_tls_terminated, _header), do: {:error, @refusal_code}
+
+  @doc """
+  Enforce the `0.20.3` outer-TLS-termination -> internal Blackboard slab
+  boundary with an explicit internal cipher check (`"AES-256-GCM"` or
+  `"AES-256-GMAC"`).
+
+  Any violation returns `{:error, 0xEB10}`.
+  """
+  @spec admit_boundary(term(), term(), term()) :: {:ok, t()} | refusal()
+  def admit_boundary(true, cipher, header) when is_binary(cipher) do
+    if String.trim(cipher) in @allowed_internal_ciphers do
+      admit_boundary(true, header)
+    else
+      {:error, @refusal_code}
+    end
+  end
+
+  def admit_boundary(_outer_tls_terminated, _cipher, _header), do: {:error, @refusal_code}
+end

@@ -310,3 +310,13 @@ fn ct_profile_ok_accepts_only_0x0014_and_0x0015() {
         assert_eq!(aoq_wire::ct_profile_ok(rejected), 0);
     }
 }
+
+#[test]
+fn ct_flags_ok_allows_known_mask_and_refuses_reserved() {
+    assert_eq!(aoq_wire::ct_flags_ok(0x0000), u64::MAX);
+    assert_eq!(aoq_wire::ct_flags_ok(0x000F), u64::MAX);
+
+    for reserved in [0x0010u16, 0x8000, 0xFFFF] {
+        assert_eq!(aoq_wire::ct_flags_ok(reserved), 0);
+    }
+}

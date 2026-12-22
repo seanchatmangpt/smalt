@@ -364,7 +364,7 @@ defmodule Smalt.ArrowBlackboardTest do
     end
   end
 
-  describe "validate_align64/1 and validate_prefix_64/1" do
+  describe "validate_align64/1, validate_align128/1, and validate_prefix_64/1" do
     test "validate_align64/1 accepts 64-byte aligned u64 values and refuses others with 0xEB10" do
       for valid <- [0, 64, 128, 4096] do
         assert :ok == ArrowBlackboard.validate_align64(valid)
@@ -372,6 +372,16 @@ defmodule Smalt.ArrowBlackboardTest do
 
       for invalid <- [1, 63, 65, -1, "x"] do
         assert {:error, @refusal_code} == ArrowBlackboard.validate_align64(invalid)
+      end
+    end
+
+    test "validate_align128/1 accepts 128-byte aligned u64 values and refuses others with 0xEB10" do
+      for valid <- [0, 128, 256, 4096] do
+        assert :ok == ArrowBlackboard.validate_align128(valid)
+      end
+
+      for invalid <- [64, 192, 1, 127, 129, -1, "x"] do
+        assert {:error, @refusal_code} == ArrowBlackboard.validate_align128(invalid)
       end
     end
 

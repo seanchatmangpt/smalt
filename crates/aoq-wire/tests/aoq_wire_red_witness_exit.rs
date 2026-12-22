@@ -165,3 +165,23 @@ fn red_witness_lowercase_gleif_elf_ct_refused() {
         );
     }
 }
+
+#[test]
+fn red_witness_oversize_payload_ct_refused() {
+    let buf = canonical_prefix(AOQ_MAX_PAYLOAD as u32);
+    assert_eq!(aoq_wire::validate_header_ct(&buf), 0);
+    for payload_len in [65_537u32, u32::MAX] {
+        let mut bad = buf;
+        bad[28..32].copy_from_slice(&payload_len.to_be_bytes());
+        assert_eq!(
+            AoqPrefix::decode(&bad),
+            Err(WireError::PayloadTooLarge),
+            "oversize payload_len {payload_len} must fail decode"
+        );
+        assert_eq!(
+            aoq_wire::validate_header_ct(&bad),
+            0xE812,
+            "oversize payload_len {payload_len} must return 0xE812 from validate_header_ct"
+        );
+    }
+}
