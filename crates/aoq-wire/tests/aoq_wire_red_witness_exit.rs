@@ -613,3 +613,19 @@ fn red_witness_validate_header_ct_all_zero_and_all_ff_refused() {
         "validate_header_ct must refuse all-0xFF prefix"
     );
 }
+
+#[test]
+fn red_witness_validate_header_ct_alternating_55_aa_refused() {
+    let pattern_55 = [0x55u8; AOQ_PREFIX_LEN];
+    assert_eq!(
+        aoq_wire::validate_header_ct(&pattern_55),
+        0xE812,
+        "validate_header_ct must refuse alternating 0x55 prefix"
+    );
+    let pattern_aa = [0xAAu8; AOQ_PREFIX_LEN];
+    assert_eq!(
+        aoq_wire::validate_header_ct(&pattern_aa),
+        0xE812,
+        "validate_header_ct must refuse alternating 0xAA prefix"
+    );
+}

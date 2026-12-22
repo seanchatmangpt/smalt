@@ -855,4 +855,42 @@ defmodule Smalt.ArrowBlackboardTest do
       end
     end
   end
+
+  describe "swap_bytes_u64/1 and reverse_bits_u64/1" do
+    test "swap_bytes_u64/1 reverses the byte order of u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0x0100_0000_0000_0000},
+            {0x0123_4567_89AB_CDEF, 0xEFCD_AB89_6745_2301},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.swap_bytes_u64(input) == expected
+      end
+    end
+
+    test "reverse_bits_u64/1 reverses the bit order of u64 values" do
+      for {input, expected} <- [
+            {0, 0},
+            {1, 0x8000_0000_0000_0000},
+            {0x0123_4567_89AB_CDEF, 0xF7B3_D591_E6A2_C480},
+            {0xFFFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}
+          ] do
+        assert ArrowBlackboard.reverse_bits_u64(input) == expected
+      end
+    end
+
+    test "swap_bytes_u64/1 and reverse_bits_u64/1 are involutions" do
+      values = [
+        0,
+        1,
+        0x0123_4567_89AB_CDEF,
+        0xFFFF_FFFF_FFFF_FFFF
+      ]
+
+      for x <- values do
+        assert ArrowBlackboard.swap_bytes_u64(ArrowBlackboard.swap_bytes_u64(x)) == x
+        assert ArrowBlackboard.reverse_bits_u64(ArrowBlackboard.reverse_bits_u64(x)) == x
+      end
+    end
+  end
 end

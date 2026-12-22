@@ -528,6 +528,33 @@ defmodule Smalt.ArrowBlackboard do
   end
 
   @doc """
+  Branchless 64-bit byte swap (endianness reversal).
+
+  Matches `ArrowBbCore.swap_bytes_u64/1`.
+  """
+  @spec swap_bytes_u64(non_neg_integer()) :: non_neg_integer()
+  def swap_bytes_u64(v) when is_integer(v) do
+    v = band(v, @u64_max)
+    v = bor(bsr(band(v, 0xFF00_FF00_FF00_FF00), 8), band(v, 0x00FF_00FF_00FF_00FF) <<< 8)
+    v = bor(bsr(band(v, 0xFFFF_0000_FFFF_0000), 16), band(v, 0x0000_FFFF_0000_FFFF) <<< 16)
+    band(bor(bsr(v, 32), v <<< 32), @u64_max)
+  end
+
+  @doc """
+  Branchless 64-bit bit reversal.
+
+  Matches `ArrowBbCore.reverse_bits_u64/1`.
+  """
+  @spec reverse_bits_u64(non_neg_integer()) :: non_neg_integer()
+  def reverse_bits_u64(v) when is_integer(v) do
+    v = band(v, @u64_max)
+    v = bor(bsr(band(v, 0xAAAA_AAAA_AAAA_AAAA), 1), band(v, 0x5555_5555_5555_5555) <<< 1)
+    v = bor(bsr(band(v, 0xCCCC_CCCC_CCCC_CCCC), 2), band(v, 0x3333_3333_3333_3333) <<< 2)
+    v = bor(bsr(band(v, 0xF0F0_F0F0_F0F0_F0F0), 4), band(v, 0x0F0F_0F0F_0F0F_0F0F) <<< 4)
+    swap_bytes_u64(v)
+  end
+
+  @doc """
   Validate that a binary begins with a canonical 64-byte little-endian `AOSL`
   (`0x414F534C`) Arrow Blackboard prefix header.
 
