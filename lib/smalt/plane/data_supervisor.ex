@@ -74,7 +74,7 @@ defmodule Smalt.Plane.DataSupervisor do
         {Smalt.ConfidentialLedger.Supervisor, []},
         shutdown: 10_000
       )
-    ] ++ egress_tls_child() ++ aoq_child()
+    ] ++ egress_tls_child() ++ aoq_child() ++ fnox_host_child()
 
     Supervisor.init(children, strategy: :rest_for_one, max_restarts: 10, max_seconds: 5)
   end
@@ -142,6 +142,30 @@ defmodule Smalt.Plane.DataSupervisor do
       [
         Supervisor.child_spec(
           {Smalt.Aoq.Supervisor, []},
+          shutdown: 10_000
+        )
+      ]
+    else
+      []
+    end
+  end
+
+  # Zero-GCP fnox.io local hosting lane (default OFF, byte-identical boot).
+  # Supports platform/clearing/*.fnox.localhost (OPFS/Popcorn OTP 29 secure
+  # context without TLS) on loopback :4000 via Smalt.FnoxHostRouter.
+  defp fnox_host_child do
+    cfg = Application.get_env(:smalt, :fnox_local_host, [])
+
+    if Keyword.get(cfg, :enabled, false) do
+      port = Keyword.get(cfg, :port, 4000)
+
+      [
+        Supervisor.child_spec(
+          {Bandit,
+           plug: Smalt.FnoxHostRouter,
+           scheme: :http,
+           port: port,
+           ip: bind_ip()},
           shutdown: 10_000
         )
       ]
